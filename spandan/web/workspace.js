@@ -3,7 +3,7 @@
 const caseStages = [
   ['overview', 'Overview'], ['case', 'Complaint text'], ['graph', 'Accounts and timeline'],
   ['guidance', 'FIR'], ['investigation', 'Investigation'], ['chargesheet', 'Final report'],
-  ['supervision', 'Review and court'],
+  ['supervision', 'Review and court'], ['quality', 'Checks and questions'],
 ];
 
 function caseNavigation(id, view) {

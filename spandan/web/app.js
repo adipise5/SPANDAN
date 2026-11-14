@@ -26,6 +26,7 @@ const languageNames = new Intl.DisplayNames(['en'], {type: 'language'});
 const documentLanguages = ['en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'ne', 'mai', 'sa', 'sd', 'kok', 'mni', 'brx', 'doi', 'ks', 'sat', 'si', 'mul'];
 let current = {key: '', signature: '', passage: '', draft: false};
 let toastTimer;
+let workspaceSession;
 
 const safe = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -62,11 +63,13 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision|quality)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
 
 async function refresh(force = false) {
+  if (!workspaceSession) return;
+  if (await refreshAccountWorkspace(force)) return;
   const {key, view, passage} = route();
   if (key !== current.key || view !== current.view) current = {key, view, signature: '', passage, draft: false};
   if (current.routePassage !== passage) {
@@ -75,7 +78,7 @@ async function refresh(force = false) {
     current.passageFilter = 'all';
   }
   const state = current;
-  if (!force && state.draft) return;
+  if (!force && (state.draft || view === 'quality')) return;
   try {
     const url = key === 'home' || key === 'new' ? '/api/cases' :
       '/api/cases/' + key + (view === 'case' ? '' : '/' + view);
@@ -92,9 +95,22 @@ async function refresh(force = false) {
       view === 'overview' ? overviewView(data, key) :
       view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
       view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :
-      view === 'supervision' ? supervisionView(data, key) : caseView(data);
+      view === 'supervision' ? supervisionView(data, key) :
+      view === 'quality' ? qualityView(data, key) : caseView(data);
     const rootId = view === 'case' ? data.parent_case || key : key;
-    content.innerHTML = (Array.isArray(data) ? '' : caseNavigation(rootId, view)) + page;
+    content.innerHTML = (Array.isArray(data) ? '' : workspaceSession.principal?.role === 'legal' ?
+      legalCaseNavigation(rootId) : caseNavigation(rootId, view)) + page;
+    if (workspaceSession.principal?.role === 'legal') {
+      content.querySelectorAll('form[data-form]').forEach(form => {
+        const action = form.dataset.action;
+        if (!['approve', 'expert-audit', 'decision', 'filing', 'follow_up', 'step', 'applicability'].includes(action)) form.remove();
+        if (action === 'step') {
+          form.querySelectorAll('option').forEach(option => {
+            if (['in_progress', 'submitted', 'blocked', 'pending'].includes(option.value)) option.remove();
+          });
+        }
+      });
+    }
     prepareReviewForms();
     content.setAttribute('aria-busy', 'false');
     document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
@@ -181,6 +197,10 @@ function passageView(doc, p, base) {
     '<div class="comparison">' + panel('Original text', p.source) +
     (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') + '</div>';
   if (p.revision > 1 && p.effective_source !== p.source) section += panel('Text after your clarification', p.effective_source);
+  if (p.translation_reviews?.length) {
+    section += '<details class="fold" open><summary>Translation review</summary>' +
+      reviewHistory(p.translation_reviews) + '</details>';
+  }
   if (p.status === 'queued' || p.status === 'running') {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
   }
@@ -383,7 +403,6 @@ async function updateStatus() {
 }
 
 window.addEventListener('hashchange', () => refresh(true));
-refresh(true);
-updateStatus();
+loadWorkspace();
 setInterval(refresh, 1800);
 setInterval(updateStatus, 12000);

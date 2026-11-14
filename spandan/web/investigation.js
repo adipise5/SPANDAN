@@ -61,8 +61,14 @@ function updateCard(update, base, caseId) {
       evidence_changed: 'New evidence to consider'}[impact.status] || impact.status) + '</strong>' +
       (stale ? ' · Evidence changed since this review' : '') + '</p>' +
       guidanceList(impact.section_changes.map(change => safe(change.section + ' · ' + (change.before || 'not assessed') +
-        ' → ' + (change.after || 'not assessed')) + guidanceList(change.elements.map(element => safe(
-          element.id + ' · ' + (element.before || 'not assessed') + ' → ' + (element.after || 'not assessed')))))) +
+        ' → ' + (change.after || 'not assessed')) + guidanceList([
+        ...change.elements.map(element => safe(element.id + ' · ' + (element.before || 'not assessed') +
+          ' → ' + (element.after || 'not assessed'))),
+        ...(change.schedule_changes || []).map(item => safe(item.field.replaceAll('_', ' ') +
+          ' · ' + (item.before ?? 'unavailable') + ' → ' + (item.after ?? 'unavailable'))),
+        ...(change.exception_changes || []).map(item => safe('Exception ' + item.id +
+          ' · ' + (item.before || 'not raised') + ' → ' + (item.after || 'not raised')))
+      ]))) +
       guidanceList([...impact.affected_steps, ...impact.suggested_steps].map(step => safe(step.label + ' · ' + step.reason))) +
       (impact.action === 'revise_fir_draft' ? '<p><a href="#guidance/' + safe(caseId) + '">Review findings and prepare a revised draft</a></p>' : '') : '') +
     form + '</details>';

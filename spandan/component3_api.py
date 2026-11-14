@@ -148,7 +148,7 @@ def actor(request, supplied):
 
 
 def require_approver(request):
-    if request.app.state.pilot and request.state.principal['role'] != 'approver':
+    if request.app.state.pilot and request.state.principal['role'] not in ('approver', 'legal'):
         raise HTTPException(403, 'A pilot approver must authorize this action.')
 
 
@@ -183,6 +183,13 @@ def view(request: Request, case_id: str):
         graph = snapshot(conn, case_id)
         records = {kind: get_record(conn, case_id, kind)
                    for kind in ('analysis', 'review', 'draft', 'approval', 'registration')}
+        if request.app.state.pilot and records['analysis']:
+            records['legal_reviews'] = [
+                review for row in conn.execute(
+                    "SELECT body FROM guidance_records WHERE case_id=? AND kind='expert_review' ORDER BY rowid DESC",
+                    (case_id,))
+                if (review := json.loads(row['body']))['run_id'] == records['analysis']['id']
+            ][:20]
     records['graph_version'] = graph['version']
     records['pending'] = graph['pending']
     records['kb_configured'] = request.app.state.kb_dir is not None
@@ -349,7 +356,8 @@ def approve(request: Request, case_id: str, body: Approve):
 
 @router.post('/register', status_code=201)
 def register(request: Request, case_id: str, body: Register):
-    require_approver(request)
+    if request.app.state.pilot and request.state.principal['role'] not in ('officer', 'approver'):
+        raise HTTPException(403, 'An assigned officer must record registration.')
     if body.registered_at.utcoffset() is None:
         raise HTTPException(422, 'Registration time must include a time zone.')
     _, kb_digest, _ = release(request)

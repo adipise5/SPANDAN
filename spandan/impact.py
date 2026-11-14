@@ -15,6 +15,7 @@ from .intake import MAX_UPLOAD, IntakeError, extract, segment
 from .investigation import current_plan, plan_step, plan_steps, user
 
 router = APIRouter(prefix='/api/cases/{case_id}/investigation')
+IMPACT_VERSION = 'impact-v2'
 
 
 class Check(Input):
@@ -110,12 +111,45 @@ def comparison(baseline, assessment, accepted):
         new = after['outcome'] if after else None
         prior_elements = {e['id']: e['status'] for e in before['elements']} if before else {}
         next_elements = {e['id']: e['status'] for e in after['elements']} if after else {}
-        if old != new or prior_elements != next_elements or (key in accepted and new not in POSSIBLE):
+        before_schedule = (before or {}).get('schedule') or {}
+        after_schedule = (after or {}).get('schedule') or {}
+        schedule_changes = [
+            {'field': field, 'before': before_schedule.get(field), 'after': after_schedule.get(field)}
+            for field in ('cognizable', 'bailable', 'compoundable', 'triable_by', 'max_years', 'punishment')
+            if before_schedule.get(field) != after_schedule.get(field)
+        ]
+        previous_exceptions = {item['rule']['id']: item['assessment']['status']
+                               for item in (before or {}).get('exceptions', [])}
+        current_exceptions = {item['rule']['id']: item['assessment']['status']
+                              for item in (after or {}).get('exceptions', [])}
+        if (old != new or prior_elements != next_elements or schedule_changes
+                or previous_exceptions != current_exceptions or (key in accepted and new not in POSSIBLE)):
             changes.append({'section': key, 'before': old, 'after': new, 'selected': key in accepted,
+                            'schedule_changes': schedule_changes,
+                            'exception_changes': [
+                                {'id': identifier, 'before': previous_exceptions.get(identifier),
+                                 'after': current_exceptions.get(identifier)}
+                                for identifier in sorted(previous_exceptions.keys() | current_exceptions.keys())
+                                if previous_exceptions.get(identifier) != current_exceptions.get(identifier)
+                            ],
                             'elements': [{'id': k, 'before': prior_elements.get(k), 'after': next_elements.get(k)}
                                          for k in sorted(prior_elements.keys() | next_elements.keys())
                                          if prior_elements.get(k) != next_elements.get(k)]})
     return changes
+
+
+def assess_update(graph, kb, models, day, accepted, baseline, incident, runner=None):
+    def analyze_update():
+        return analyze(graph, kb, models, day, sorted(accepted), baseline.get('jurisdiction', 'unknown'),
+                       incident, strict_verification=True)
+
+    def compare_update(analysis):
+        return comparison(baseline, analysis, accepted)
+
+    if runner:
+        return runner(analyze_update, compare_update)
+    analysis = analyze_update()
+    return analysis, compare_update(analysis)
 
 
 def reference(conn, case_id):
@@ -160,6 +194,7 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
         'graph_version': graph['version'], 'registration_id': registration['id'] if registration else None,
         'baseline_id': baseline['id'] if baseline else None, 'relationship': body.relationship,
         'reason': body.reason, 'officer': officer, 'plan_id': plan['id'] if plan else None,
+        'impact_version': IMPACT_VERSION,
     }.items()):
         return previous
     latest_claims = cleared(graph)
@@ -205,9 +240,8 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
             graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in selected]}
         if len(selected) > 24:
             raise HTTPException(409, 'The incident exceeds the verification limit. Review its evidence scope.')
-        analysis = analyze(graph, kb, request.app.state.models, day, sorted(accepted),
-                           baseline.get('jurisdiction', 'unknown'), incident, strict_verification=True)
-        changes = comparison(baseline, analysis, accepted)
+        analysis, changes = assess_update(graph, kb, request.app.state.models, day, accepted, baseline, incident,
+                                          request.app.state.run_impact)
         unavailable = any(
             element['status'] == 'verification_unavailable'
             for f in analysis['findings']
@@ -235,7 +269,8 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
                                  'reason': 'Review whether this existing step still applies.', 'action': 'review_existing'}
                                 for key in sorted(existing.keys() - proposed_by_id.keys()))
     result = jsonable_encoder({
-        'update_id': update_id, 'status': status, 'action': action, 'relationship': body.relationship,
+        'update_id': update_id, 'impact_version': IMPACT_VERSION,
+        'status': status, 'action': action, 'relationship': body.relationship,
         'plan_id': plan['id'] if plan else None,
         'reason': body.reason, 'officer': officer, 'graph_version': graph['version'],
         'registration_id': registration['id'] if registration else None,
@@ -252,7 +287,8 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
             raise HTTPException(409, 'The case changed during analysis. Refresh and retry.')
         previous = get_record(conn, case_id, 'update_impact:' + update_id)
         if previous and all(previous.get(k) == result[k] for k in (
-            'graph_version', 'registration_id', 'baseline_id', 'relationship', 'reason', 'officer', 'status', 'plan_id'
+            'graph_version', 'registration_id', 'baseline_id', 'relationship', 'reason', 'officer', 'status', 'plan_id',
+            'impact_version',
         )) and previous['status'] != 'verification_pending':
             return previous
         saved = save(conn, case_id, 'update_impact:' + update_id, result)

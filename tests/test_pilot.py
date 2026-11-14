@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from datetime import date
 from pathlib import Path
@@ -15,12 +16,94 @@ from spandan.app import create_app
 from spandan.component3 import load_release
 from spandan.component3_api import Run, bind_incident
 from spandan.kb.pipeline import build_kb
-from spandan.pilot import Pilot
+from spandan.pilot import Pilot, password_hash
 from test_claims import WorkflowModels
 from test_kb import KBTestCase
 
 
 class PilotTests(KBTestCase):
+    def test_four_workspaces_scope_cases_and_preserve_review_roles(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kb = self.make_root(folder)
+            self.write_complete_synthetic_kb(kb)
+            build_kb(kb)
+            accounts = root / 'accounts.json'
+            password = 'only-for-this-test'
+            accounts.write_text(json.dumps({'bootstrap': {'role': 'admin', 'password_hash': password_hash(password)}}))
+            env = {'SPANDAN_MODE': 'pilot', 'SPANDAN_PILOT_ACCOUNTS': str(accounts),
+                   'SPANDAN_KB_REVIEW_KEY': '', 'SPANDAN_KB_REVIEW_DIR': str(kb)}
+            with patch.dict('os.environ', env), TestClient(create_app(root / 'data', WorkflowModels)) as client:
+                self.assertEqual(client.get('/').status_code, 200)
+                self.assertEqual(client.get('/api/accounts').status_code, 401)
+                admin = ('bootstrap', password)
+                for username, role, station in [('io', 'officer', 'alpha'), ('peer', 'officer', 'alpha'),
+                                                ('outside', 'officer', 'beta'), ('reviewer', 'legal', None),
+                                                ('linguist', 'translator', None)]:
+                    response = client.post('/api/accounts', auth=admin, json={
+                        'username': username, 'role': role, 'station': station, 'password': password,
+                    })
+                    self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(client.get('/api/cases', auth=admin).status_code, 403)
+                io = ('io', password)
+                response = client.post('/api/cases', auth=io, files={'file': ('case.txt', b'I saw a bicycle.')})
+                self.assertEqual(response.status_code, 202, response.text)
+                case = '/api/cases/' + response.json()['id']
+                share = case + '/investigation/access'
+                self.assertEqual(client.get(case, auth=('peer', password)).status_code, 404)
+                self.assertEqual(client.post(share, auth=io, json={'action': 'grant', 'principal': 'outside'}).status_code, 422)
+                for username in ('peer', 'reviewer', 'linguist'):
+                    self.assertEqual(client.post(share, auth=io, json={'action': 'grant', 'principal': username}).status_code, 200)
+                self.assertEqual(client.get(case, auth=('peer', password)).status_code, 200)
+                self.assertEqual(client.get('/api/cases', auth=('outside', password)).json(), [])
+                reviewer, linguist = ('reviewer', password), ('linguist', password)
+                self.assertEqual(client.get(case + '/guidance', auth=reviewer).status_code, 200)
+                self.assertEqual(client.post(case + '/guidance/register', auth=reviewer, json={}).status_code, 403)
+                self.assertEqual(client.get(case + '/original', auth=linguist).status_code, 403)
+                self.assertEqual(client.get(case + '/translation-review', auth=linguist).status_code, 200)
+                self.assertEqual(client.get('/api/kb-review', auth=linguist).status_code, 403)
+                quality = case + '/quality'
+                self.assertEqual(client.get(quality, auth=('outside', password)).status_code, 404)
+                self.assertEqual(client.get(quality, auth=linguist).status_code, 403)
+                metrics = client.get(quality, auth=reviewer).json()
+                self.assertEqual(metrics['checks']['intake']['total'], 1)
+                for _ in range(100):
+                    if not client.get(case + '/graph', auth=reviewer).json()['pending']:
+                        break
+                    time.sleep(.04)
+                else:
+                    self.fail('Complaint processing did not finish.')
+                search = {'topic': 'evidence', 'detail': 'detail-absent-from-this-case'}
+                answer = client.post(quality + '/question', auth=reviewer, json=search).json()
+                self.assertEqual((answer['status'], answer['sources']), ('unavailable', []))
+                feedback = {**search, 'fingerprint': answer['fingerprint'],
+                            'outcome': 'needs_correction', 'category': 'missing_evidence'}
+                result = client.post(quality + '/feedback', auth=reviewer, json=feedback)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(client.post(quality + '/feedback', auth=reviewer, json=feedback).status_code, 200)
+                answer = client.post(quality + '/question', auth=reviewer, json=search).json()
+                self.assertEqual(answer['status'], 'needs_review')
+                self.assertEqual(answer['corrections'], [{'category': 'missing_evidence', 'count': 1}])
+                stale = {**feedback, 'fingerprint': '0' * 64}
+                self.assertEqual(client.post(quality + '/feedback', auth=reviewer, json=stale).status_code, 409)
+                entry = client.get('/api/kb-review', auth=reviewer).json()['entries'][0]
+                review = {'table': 'law/provisions.jsonl', 'rule_id': entry['id'],
+                          'fingerprint': entry['fingerprint'], 'outcome': 'verified', 'note': 'Checked citation.'}
+                result = client.post('/api/kb-review', auth=reviewer, json=review)
+                self.assertEqual(result.status_code, 201, result.text)
+                self.assertEqual(result.json()['reviewer'], 'reviewer')
+                self.assertEqual(client.post('/api/kb-review', auth=reviewer,
+                                             json=review | {'fingerprint': '0' * 64}).status_code, 409)
+                response = client.post('/api/session', json={'username': 'linguist', 'password': password})
+                self.assertIn('HttpOnly', response.headers['set-cookie'])
+                self.assertEqual(client.get('/api/session').json()['principal']['role'], 'translator')
+                token = client.cookies.get('spandan_session')
+                self.assertEqual(client.delete('/api/session').status_code, 200)
+                self.assertIsNone(client.get('/api/session', headers={
+                    'Cookie': 'spandan_session=' + token}).json()['principal'])
+                self.assertEqual(client.patch('/api/accounts/linguist', auth=admin, json={'enabled': False}).status_code, 200)
+                self.assertEqual(client.get(case + '/translation-review', auth=linguist).status_code, 401)
+
     @unittest.skipUnless(shutil.which('openssl'), 'OpenSSL required')
     def test_review_signature_and_table_integrity(self):
         with tempfile.TemporaryDirectory() as folder:

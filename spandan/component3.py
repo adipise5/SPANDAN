@@ -7,6 +7,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -85,26 +86,32 @@ def tokens(text):
     return re.findall(r'[^\W_]+', text.casefold())
 
 
+@lru_cache(maxsize=4)
+def _keyword_index(units):
+    docs = {key: Counter(tokens(text)) for key, text, _ in units}
+    lengths = {key: sum(words.values()) for key, words in docs.items()}
+    avg = sum(lengths.values()) / max(1, len(docs))
+    postings = defaultdict(list)
+    for key, words in docs.items():
+        for term, count in words.items():
+            postings[term].append((key, count * 2.2 / (count + 1.2 * (.25 + .75 * lengths[key] / (avg or 1)))))
+    return {term: [(key, weight * math.log1p((len(docs) - len(entries) + .5) / (len(entries) + .5)))
+                   for key, weight in entries] for term, entries in postings.items()}
+
+
 def retrieve(queries, units, exact, semantic=None):
     """BM25 and explicit section matching, fused with reciprocal ranks."""
-    docs = {key: Counter(tokens(text)) for key, text, _ in units}
+    units = tuple(units)
+    postings = _keyword_index(units)
     targets = {key: target for key, _, target in units}
-    df = Counter(term for counts in docs.values() for term in counts)
-    avg = sum(map(lambda counts: sum(counts.values()), docs.values())) / max(1, len(docs))
+    explicit = sorted(key for key, target in targets.items() if target in exact and key == target)[:12]
     traces, merged = [], []
     for claim_id, query in queries:
-        terms = set(tokens(query))
-        scores = {}
-        for key, words in docs.items():
-            score = sum(
-                math.log1p((len(docs) - df[t] + .5) / (df[t] + .5))
-                * words[t] * 2.2 / (words[t] + 1.2 * (.25 + .75 * sum(words.values()) / (avg or 1)))
-                for t in terms & words.keys()
-            )
-            if score:
-                scores[key] = score
+        scores = defaultdict(float)
+        for term in sorted(set(tokens(query))):
+            for key, weight in postings.get(term, ()):
+                scores[key] += weight
         keyword = sorted(scores, key=lambda k: (-scores[k], k))[:12]
-        explicit = sorted(key for key, target in targets.items() if target in exact and key == target)[:12]
         meaning = semantic.get(query, []) if semantic else []
         fused = defaultdict(float)
         for ranking in (keyword, meaning, explicit):

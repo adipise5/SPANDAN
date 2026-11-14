@@ -93,11 +93,11 @@ def view(request: Request, case_id: str):
             'review_history': report_records(conn, case_id, 'report_review:%'),
             'approvals': approvals, 'court_events': report_records(conn, case_id, 'court_event'),
             'principal': user(request),
-            'can_review': not request.app.state.pilot or request.state.principal['role'] == 'approver',
+            'can_review': not request.app.state.pilot or request.state.principal['role'] in ('approver', 'legal'),
             'reviewers': [row['principal'] for row in conn.execute(
                 'SELECT principal FROM case_access WHERE case_id=? ORDER BY principal', (case_id,))
-                if request.app.state.pilot and request.app.state.pilot.accounts.get(row['principal'], {}).get('role')
-                == 'approver'],
+                if request.app.state.pilot and (request.app.state.pilot.account(row['principal'], conn) or {}).get('role')
+                in ('approver', 'legal')],
             'mode': 'pilot' if request.app.state.pilot else 'demo',
         }
 
@@ -112,7 +112,7 @@ def submit(request: Request, case_id: str, body: Submission):
         if pilot and officer != draft['officer']:
             raise HTTPException(403, 'The draft author must request this review.')
         reviewer = body.reviewer or ('demo-officer' if not pilot else '')
-        if pilot and (reviewer == draft['officer'] or pilot.accounts.get(reviewer, {}).get('role') != 'approver'
+        if pilot and (reviewer == draft['officer'] or (pilot.account(reviewer, conn) or {}).get('role') not in ('approver', 'legal')
                       or not can_access(conn, case_id, reviewer)):
             raise HTTPException(422, 'Assign a different pilot approver who has access to the case.')
         if review_for(conn, case_id, draft['id']):

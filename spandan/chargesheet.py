@@ -236,7 +236,7 @@ def view(request: Request, case_id: str):
                        for c in state['graph']['claims']],
             'evidence': state['evidence'], 'updates': [{'id': item['id'], 'kind': item['kind'],
                 'action': item['impact']['action'] if item['impact'] else 'pending'} for item in state['updates']],
-            'can_approve': not request.app.state.pilot or request.state.principal['role'] == 'approver'}
+            'can_approve': not request.app.state.pilot or request.state.principal['role'] in ('approver', 'legal')}
 
 
 @router.post('/draft', status_code=201)

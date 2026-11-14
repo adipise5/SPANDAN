@@ -42,6 +42,9 @@ class Store:
                     received_at TEXT NOT NULL, source_text TEXT NOT NULL,
                     mode TEXT NOT NULL, officer_language TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS case_stations (
+                    case_id TEXT PRIMARY KEY REFERENCES documents(id), station TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS passages (
                     document_id TEXT NOT NULL REFERENCES documents(id), id TEXT NOT NULL,
                     ordinal INTEGER NOT NULL, page INTEGER, start INTEGER NOT NULL, end INTEGER NOT NULL,
@@ -155,7 +158,7 @@ class Store:
                 conn.execute('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)',
                              (*key, now(), passage['effective_source'], encode(result)))
 
-    def list(self, principal=None):
+    def list(self, principal=None, *, station_scoped=False, station=None):
         with self.connection() as conn:
             rows = conn.execute('''
                 SELECT d.id, d.case_ref, d.filename, d.format, d.received_at, d.mode,
@@ -170,8 +173,9 @@ class Store:
                 WHERE own.document_id IS NULL AND (? IS NULL OR d.id IN (
                     SELECT case_id FROM case_access WHERE principal=?
                 ))
+                AND (NOT ? OR (SELECT station FROM case_stations WHERE case_id=d.id) IS ?)
                 GROUP BY d.id ORDER BY d.rowid DESC
-            ''', (principal, principal)).fetchall()
+            ''', (principal, principal, station_scoped, station)).fetchall()
             return [dict(row) for row in rows]
 
     def document(self, doc_id):

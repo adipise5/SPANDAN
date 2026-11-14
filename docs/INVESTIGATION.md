@@ -69,3 +69,34 @@ removals are shown for review. This stage does not apply them to the plan.
 Rechecks require the baseline KB version and support up to 24 selected
 claims per incident. Unresolved claim conflicts require officer review.
 Charge-sheet preparation remains a separate stage.
+
+## Run impact review with LangGraph
+
+Install the optional dependencies with `python -m pip install -r requirements-langgraph.txt`.
+Set `SPANDAN_IMPACT_ENGINE=langgraph` before starting SPANDAN to run the
+same-incident legal analysis and baseline comparison as two graph nodes.
+The existing API still checks the case version before committing the impact
+record. The inline runner is the default.
+
+This graph runs within the request. It has no persistent checkpointer or
+distributed workers. Measure agreement on reviewed examples and record
+end-to-end latency before enabling it for other workflows. Impact review
+now includes changes in the legal classification and assessed exceptions.
+
+## Checks and questions
+
+The case workspace displays verification status and open counts for complaint
+text, claims, section analysis, the FIR draft, investigation tasks, evidence
+updates and the police report. These counts describe the current case. Use
+reviewed fixtures to measure false alarms and missed errors.
+
+Questions summarize saved checks or quote checked case passages. An answer
+with insufficient evidence asks for more detail. An authenticated correction
+flags the exact answer version for subsequent readers. The case view groups
+correction signals to help reviewers select recurring failures for evaluation.
+
+For a verifier update, turn a reviewed failure into a de-identified test
+example, run the translation and claim evaluators on a separate held-out set,
+and compare missed errors, false alarms and latency. Legal and report checks
+also need fixtures reviewed by legal authorities. Changes to approved rules
+go through the signed KB release process.

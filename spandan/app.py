@@ -11,6 +11,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.concurrency import run_in_threadpool
+
+from .accounts import (
+    allows_case_route, can_open_case, install as install_accounts, review_rows,
+    router as accounts_router, session_principal, translation_entries,
+)
 
 from .claim_graph import GRAPH_VERSION, build as build_graph, validate_decision
 from .claim_store import audit_runs, case_rows, record_decision, retry_run
@@ -20,10 +26,11 @@ from .workspace import router as workspace_router
 from .claims import VERSION as CLAIMS_VERSION, claim_worker
 from .component3_api import install as install_guidance, router as guidance_router
 from .intake import MAX_PASSAGE, MAX_UPLOAD, IntakeError, extract, normalize, segment
-from .investigation import can_access, install as install_investigation, router as investigation_router
+from .investigation import install as install_investigation, router as investigation_router
 from .impact import router as impact_router
 from .models import NLI_DIR, NLI_FILES, LocalModels
 from .pilot import Pilot
+from .quality import install as install_quality, router as quality_router
 from .rules import Masker
 from .store import Conflict, Store
 from .validation import LANGUAGES, QUESTIONS, VALIDATOR_VERSION, Validator, passed_all_layers
@@ -125,6 +132,17 @@ class ClaimDecision(BaseModel):
 def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     @asynccontextmanager
     async def lifespan(app):
+        impact_engine = os.environ.get('SPANDAN_IMPACT_ENGINE', 'inline')
+        if impact_engine not in ('inline', 'langgraph'):
+            raise ValueError('SPANDAN_IMPACT_ENGINE must be inline or langgraph.')
+        if impact_engine == 'langgraph':
+            try:
+                from .impact_workflow import assess as run_impact
+            except ImportError as error:
+                raise RuntimeError('Install requirements-langgraph.txt to use the LangGraph impact engine.') from error
+            app.state.run_impact = run_impact
+        else:
+            app.state.run_impact = None
         app.state.pilot = Pilot.from_environment()
         store = Store(data_dir or os.environ.get('SPANDAN_DATA_DIR', 'data'))
         with _worker_lock(store.folder):
@@ -132,6 +150,8 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             with store.connection() as conn:
                 install_guidance(conn, bool(app.state.pilot))
                 install_investigation(conn)
+                install_accounts(conn)
+                install_quality(conn)
             app.state.kb_dir = kb_dir or os.environ.get('SPANDAN_KB_DIR')
             models = models_factory()
             stopping, wake, claim_wake = threading.Event(), threading.Event(), threading.Event()
@@ -157,6 +177,8 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     app.include_router(chargesheet_router)
     app.include_router(supervision_router)
     app.include_router(workspace_router)
+    app.include_router(accounts_router)
+    app.include_router(quality_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
     app.mount('/assets', StaticFiles(directory=WEB, check_dir=False), name='assets')
 
@@ -166,19 +188,37 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         fetch_site = request.headers.get('sec-fetch-site')
         if fetch_site == 'cross-site' or (origin and origin != f'{request.url.scheme}://{request.headers.get("host")}'):
             return JSONResponse({'detail': 'Open the app from its local address.'}, status_code=403)
-        if request.app.state.pilot and (request.url.path == '/' or request.url.path.startswith('/api/')):
-            principal = request.app.state.pilot.authenticate(request.headers.get('authorization', ''))
-            if not principal:
-                return JSONResponse({'detail': 'Pilot sign-in required.'}, status_code=401,
-                                    headers={'WWW-Authenticate': 'Basic realm="SPANDAN Pilot", charset="UTF-8"',
-                                             'Cache-Control': 'no-store'})
-            request.state.principal = principal
-            parts = request.url.path.split('/')
-            if len(parts) >= 4 and parts[1:3] == ['api', 'cases']:
+        pilot = request.app.state.pilot
+        path = request.url.path
+        if pilot and (path == '/' or path.startswith('/api/')):
+            def identify():
                 with request.app.state.store.connection() as conn:
-                    if not can_access(conn, parts[3], principal['id']):
-                        return JSONResponse({'detail': 'Case not found.'}, status_code=404,
-                                            headers={'Cache-Control': 'no-store'})
+                    return session_principal(pilot, conn, request) or pilot.authenticate(
+                        request.headers.get('authorization', ''), conn)
+
+            principal = await run_in_threadpool(identify)
+            public = path.rstrip('/') == '/api/session' or (
+                path == '/' and any(a['role'] == 'admin' for a in pilot.accounts.values()))
+            if not principal and not public:
+                headers = {'Cache-Control': 'no-store'}
+                if not any(a['role'] == 'admin' for a in pilot.accounts.values()):
+                    headers['WWW-Authenticate'] = 'Basic realm="SPANDAN Pilot", charset="UTF-8"'
+                return JSONResponse({'detail': 'Pilot sign-in required.'}, status_code=401,
+                                    headers=headers)
+            request.state.principal = principal
+            parts = path.rstrip('/').split('/')
+            if parts[1:3] == ['api', 'cases']:
+                role = principal['role']
+                if (len(parts) == 3 and (role == 'admin' or
+                        request.method == 'POST' and role != 'officer')) or (
+                        len(parts) >= 4 and not allows_case_route(role, request.method, parts[4:])):
+                    return JSONResponse({'detail': 'This action is restricted to the assigned workspace role.'},
+                                        status_code=403, headers={'Cache-Control': 'no-store'})
+                if len(parts) >= 4:
+                    with request.app.state.store.connection() as conn:
+                        if not can_open_case(conn, parts[3], principal):
+                            return JSONResponse({'detail': 'Case not found.'}, status_code=404,
+                                                headers={'Cache-Control': 'no-store'})
         if request.method == 'POST':
             length = request.headers.get('content-length')
             if length is None or not length.isdecimal():
@@ -216,8 +256,10 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
 
     @app.get('/api/cases')
     def cases(request: Request):
-        principal = request.state.principal['id'] if request.app.state.pilot else None
-        return request.app.state.store.list(principal)
+        principal = request.state.principal if request.app.state.pilot else None
+        return request.app.state.store.list(principal['id'] if principal else None,
+                                           station_scoped=bool(principal and principal['role'] == 'officer'),
+                                           station=principal['station'] if principal else None)
 
     @app.post('/api/cases', status_code=202)
     def create_case(request: Request, file: UploadFile = File(), case_ref: str = Form('', max_length=100),
@@ -226,12 +268,12 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                     parent_case: str = Form('', max_length=32), reporter: str = Form('', max_length=100),
                     source_language: Literal['', 'en'] = Form('')):
         store = request.app.state.store
-        principal = request.state.principal['id'] if request.app.state.pilot else None
+        principal = request.state.principal if request.app.state.pilot else None
         if parent_case:
             if not reporter.strip():
                 raise HTTPException(422, 'Enter the witness name or reference.')
             with store.connection() as conn:
-                if principal and not can_access(conn, parent_case, principal):
+                if principal and not can_open_case(conn, parent_case, principal):
                     raise HTTPException(404, 'Parent complaint not found.')
                 root = conn.execute('''
                     SELECT 1 FROM documents d WHERE d.id=? AND NOT EXISTS (
@@ -255,8 +297,13 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                 raise IntakeError('Split documents longer than 250 passages into smaller files.')
         except IntakeError as error:
             raise HTTPException(422, str(error)) from error
+        def assign_station(conn, case_id):
+            if principal and principal['station'] and not parent_case:
+                conn.execute('INSERT INTO case_stations VALUES (?, ?)', (case_id, principal['station']))
+
         key = store.create(filename, data, case_ref.strip(), mode, officer_language, blocks, passages,
-                           parent_case or None, reporter.strip(), source_language or None, owner=principal)
+                           parent_case or None, reporter.strip(), source_language or None,
+                           owner=principal['id'] if principal else None, on_create=assign_station)
         request.app.state.wake.set()
         return {'id': key, 'passages': len(passages)}
 
@@ -268,7 +315,17 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
 
     @app.get('/api/cases/{case_id}')
     def case_detail(request: Request, case_id: str):
-        return case_or_404(request, case_id)
+        case = case_or_404(request, case_id)
+        if request.app.state.pilot:
+            with request.app.state.store.connection() as conn:
+                conn.execute('BEGIN')
+                index = {row['id']: row for row in translation_entries(conn, case_id, include_statements=False)}
+                for passage in case['passages']:
+                    item = index.get(passage['id'])
+                    if item and item['revision'] == passage['revision']:
+                        passage['translation_reviews'] = review_rows(
+                            conn, 'translation', case_id + ':' + passage['id'], item['fingerprint'])
+        return case
 
     @app.get('/api/cases/{case_id}/original')
     def original(request: Request, case_id: str):

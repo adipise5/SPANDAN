@@ -8,10 +8,26 @@ from fastapi.testclient import TestClient
 
 from spandan.app import create_app
 from spandan.component3 import assess, law_gate
+from spandan.impact import comparison
 from spandan.kb.io import load_table, write_table
 from spandan.kb.pipeline import build_kb
 from test_claims import WorkflowModels
 from test_kb import KBTestCase, PROVISION_ID
+
+
+class ImpactComparisonTests(unittest.TestCase):
+    def test_classification_and_exception_changes_are_material(self):
+        before = {'provision': {'id': PROVISION_ID}, 'outcome': 'question_to_resolve',
+                  'elements': [{'id': 'test', 'status': 'reported'}],
+                  'schedule': {'cognizable': True, 'bailable': False},
+                  'exceptions': [{'rule': {'id': 'consent'}, 'assessment': {'status': 'missing'}}]}
+        after = {**before, 'schedule': {'cognizable': False, 'bailable': True}, 'exceptions': []}
+        old, new = {'findings': [before]}, {'findings': [after]}
+        self.assertEqual(comparison(old, old, set()), [])
+        change, = comparison(old, new, set())
+        self.assertEqual(change['elements'], [])
+        self.assertEqual(change['schedule_changes'][0], {'field': 'cognizable', 'before': True, 'after': False})
+        self.assertEqual(change['exception_changes'], [{'id': 'consent', 'before': 'missing', 'after': None}])
 
 
 class GuidanceModels(WorkflowModels):
@@ -95,6 +111,9 @@ class Component3Tests(KBTestCase):
                     'officer': 'Tester', 'reason': 'Verified original wording.',
                 })
                 self.assertEqual(review.status_code, 201, review.text)
+                response = client.post(base + '/quality/question', json={'topic': 'evidence', 'detail': 'red car'})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()['sources'][0]['quote'], claim['quote'])
                 run = client.post(guidance + '/analyze', json={
                     'officer': 'Tester', 'offence_date': '2026-10-05', 'exact_sections': [PROVISION_ID],
                 })
@@ -102,6 +121,9 @@ class Component3Tests(KBTestCase):
                 finding = run.json()['findings'][0]
                 self.assertEqual(finding['outcome'], 'possible')
                 self.assertEqual(finding['elements'][0]['claim_ids'], [claim['id']])
+                legal = client.post(base + '/quality/question', json={'topic': 'legal'}).json()
+                self.assertIn(PROVISION_ID, legal['lines'][0])
+                self.assertTrue(legal['sources'])
                 self.assertEqual(client.get(guidance + '/export').status_code, 409)
                 response = client.post(guidance + '/draft', json={
                     'run_id': run.json()['id'], 'officer': 'Tester',
@@ -209,6 +231,9 @@ class Component3Tests(KBTestCase):
                 })
                 self.assertEqual(recommended.status_code, 201, recommended.text)
                 approved = client.post(report_url + '/approve', json={'draft_id': draft_id})
+                quality = client.get(base + '/quality')
+                self.assertEqual(quality.status_code, 200, quality.text)
+                self.assertEqual(quality.json()['checks']['report']['status'], 'approved')
                 self.assertEqual(approved.status_code, 201, approved.text)
                 self.assertEqual(approved.json()['supervisory_review']['id'], recommended.json()['id'])
                 court = supervision + '/court-events'

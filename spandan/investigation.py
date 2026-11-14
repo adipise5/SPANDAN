@@ -12,6 +12,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import Field
 
+from .accounts import can_open_case
+
 from .claim_time import IST
 from .component3 import active
 from .component3_api import Input, get_record, release, save, snapshot
@@ -197,7 +199,7 @@ def view(request: Request, case_id: str):
                 'history': history(conn, case_id, plan['id']) if plan else {},
                 'evidence': evidence_for_plan(conn, case_id, plan['id']) if plan else [],
                 'can_share': any(a['principal'] == user(request) and a['role'] == 'owner' for a in access),
-                'can_complete': not request.app.state.pilot or request.state.principal['role'] == 'approver',
+                'can_complete': not request.app.state.pilot or request.state.principal['role'] in ('approver', 'legal'),
                 'access': access}
 
 
@@ -235,8 +237,11 @@ def change_access(request: Request, case_id: str, body: Share):
                              (case_id, user(request))).fetchone()
         if not owner:
             raise HTTPException(403, 'Only the case owner can change membership.')
-        if body.principal not in pilot.accounts or body.principal == user(request):
-            raise HTTPException(422, 'Select another configured pilot account.')
+        target = pilot.principal(body.principal, conn)
+        station = conn.execute('SELECT station FROM case_stations WHERE case_id=?', (case_id,)).fetchone()
+        if body.action == 'grant' and (not target or body.principal == user(request) or target['role'] == 'admin'
+                or (target['role'] == 'officer' and target['station'] != (station['station'] if station else None))):
+            raise HTTPException(422, 'Choose an active reviewer or another IO from this case’s police station.')
         if body.action == 'grant':
             conn.execute("INSERT OR IGNORE INTO case_access VALUES (?, ?, 'member')", (case_id, body.principal))
         else:
@@ -278,7 +283,7 @@ def check_values(fields, values, required):
 
 @router.post('/plans/{plan_id}/steps/{step_id}/applicability', status_code=201)
 def review_applicability(request: Request, case_id: str, plan_id: str, step_id: str, body: Applicability):
-    if request.app.state.pilot and request.state.principal['role'] != 'approver':
+    if request.app.state.pilot and request.state.principal['role'] not in ('approver', 'legal'):
         raise HTTPException(403, 'A pilot approver must resolve applicability.')
     with request.app.state.store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -293,6 +298,9 @@ def review_applicability(request: Request, case_id: str, plan_id: str, step_id: 
 
 @router.post('/plans/{plan_id}/steps/{step_id}', status_code=201)
 def update_step(request: Request, case_id: str, plan_id: str, step_id: str, body: StepUpdate):
+    if (request.app.state.pilot and request.state.principal['role'] == 'legal'
+            and body.status not in ('complete', 'reopened')):
+        raise HTTPException(403, 'An assigned IO must record investigation work.')
     with request.app.state.store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')
         step = plan_step(conn, case_id, plan_id, step_id)
@@ -309,8 +317,12 @@ def update_step(request: Request, case_id: str, plan_id: str, step_id: str, body
         spec = step['rule']['investigation']
         values = {key: value.strip() for key, value in body.values.items()}
         assignee = body.assignee or (previous or {}).get('assignee') or user(request)
-        if request.app.state.pilot and not can_access(conn, case_id, assignee):
-            raise HTTPException(422, 'The assigned officer needs access to this case.')
+        if request.app.state.pilot:
+            if request.state.principal['role'] == 'legal' and assignee != (previous or {}).get('assignee'):
+                raise HTTPException(403, 'An assigned IO must change the step assignment.')
+            target = request.app.state.pilot.principal(assignee, conn)
+            if not target or target['role'] not in ('officer', 'approver') or not can_open_case(conn, case_id, target):
+                raise HTTPException(422, 'The assigned officer needs access to this case.')
         ready = body.status in ('submitted', 'complete')
         check_values(spec['fields'], values, ready)
         if ready:
@@ -322,7 +334,7 @@ def update_step(request: Request, case_id: str, plan_id: str, step_id: str, body
             if not body.proof_confirmed or set(spec['attachment_kinds']) - kinds:
                 raise HTTPException(422, 'Confirm completion criteria and attach the required evidence.')
         if body.status in ('complete', 'reopened') and request.app.state.pilot:
-            if request.state.principal['role'] != 'approver':
+            if request.state.principal['role'] not in ('approver', 'legal'):
                 raise HTTPException(403, 'A pilot approver must complete or reopen this step.')
             if body.status == 'complete' and (not previous or previous['status'] != 'submitted'
                                               or previous['values'] != values):
@@ -380,8 +392,10 @@ def transfer(request: Request, case_id: str, evidence_id: str, body: Transfer):
             raise HTTPException(409, 'Custody changed. Refresh before recording another transfer.')
         if request.app.state.pilot and previous['holder'] != user(request):
             raise HTTPException(403, 'Only the recorded holder can record the next transfer.')
-        if request.app.state.pilot and not can_access(conn, case_id, body.holder):
-            raise HTTPException(422, 'The new holder needs access to this case.')
+        if request.app.state.pilot:
+            target = request.app.state.pilot.principal(body.holder, conn)
+            if not target or target['role'] not in ('officer', 'approver') or not can_open_case(conn, case_id, target):
+                raise HTTPException(422, 'The new holder must be an assigned officer.')
         event = conn.execute('INSERT INTO evidence_custody VALUES (NULL, ?, ?, ?, ?, ?, ?)',
                              (evidence_id, user(request), body.holder, 'transferred', body.note, now()))
         return {'id': event.lastrowid}

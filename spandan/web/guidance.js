@@ -18,7 +18,8 @@ function guidanceView(data, id) {
   const base = '/api/cases/' + safe(id) + '/guidance';
   const run = data.analysis;
   const pilot = data.mode === 'pilot';
-  const approver = !pilot || data.principal?.role === 'approver';
+  const approver = !pilot || ['approver', 'legal'].includes(data.principal?.role);
+  const officer = data.principal?.role !== 'legal';
   const draft = data.registration?.frozen_draft || data.draft;
   const freshRun = run?.graph_version === data.graph_version;
   const currentDraft = freshRun && draft?.run_id === run?.id && draft?.review_id === data.review?.id;
@@ -56,7 +57,7 @@ function guidanceView(data, id) {
       '<option value="inside">Inside</option><option value="outside">Outside</option></select></label></div>' +
       '<details class="fold"><summary>Check specific sections</summary><label class="field">BNS sections, separated by commas' +
       '<input name="exact_sections"></label></details>' + incident));
-  output += freshRun || data.registration ?
+  if (officer) output += freshRun || data.registration ?
     '<details class="fold"><summary>Run section checks again</summary>' + analysisForm + '</details>' : analysisForm;
   if (run) {
     const gate = run.law_gate;
@@ -90,6 +91,17 @@ function guidanceView(data, id) {
           ' · ' + citations(item.rule))) + '</details>';
     }).join('');
     output += card('Section findings', findings || '<p>No candidate findings.</p>');
+    const legalNotes = data.legal_reviews || [];
+    if (!officer || legalNotes.length) {
+      output += card('Legal review notes', legalNotes.map(row => '<p>' +
+        safe(row.reviewer + ' · ' + row.kind.replaceAll('_', ' ') + ' · ' + row.detail) +
+        '</p>').join('') + (officer ? '' : guidanceForm(base, 'expert-audit', 'Record legal issue',
+        '<input type="hidden" name="run_id" value="' + safe(run.id) + '">' +
+        '<label class="field">Issue<select name="kind"><option value="wrong_section">Wrong section</option>' +
+        '<option value="missed_section">Missed section</option><option value="wrong_element">Wrong element</option>' +
+        '<option value="wrong_classification">Wrong classification</option></select></label>' +
+        '<label class="field">Review note<textarea name="detail" maxlength="2000" required></textarea></label>')));
+    }
     if (run.similar_cases.length) {
       output += '<details class="fold"><summary>Similar past cases</summary>' + run.similar_cases.map(row => '<details class="fold"><summary>' +
         safe(row.case_id + ' · ' + row.outcome) + '</summary><p>Past practice, not a legal ruling.</p><p>' +
@@ -97,7 +109,7 @@ function guidanceView(data, id) {
         (pilot ? '' : row.documents.map((_, i) => '<a href="' + base + '/examples/' + encodeURIComponent(row.case_id) +
           '/' + i + '">Download example ' + (i + 1) + '</a> ').join('')) + '</details>').join('') + '</details>';
     }
-    if (freshRun && gate.status === 'in_scope' && !data.registration) {
+    if (officer && freshRun && gate.status === 'in_scope' && !data.registration) {
       const selected = data.review?.accepted || [];
       const decisions = run.findings.map(f => {
         const key = safe(f.provision.id);
@@ -126,19 +138,19 @@ function guidanceView(data, id) {
       safe(row.rule.field) + ' · ' + (row.value ? guidanceText(row.value) : 'Officer input needed')));
     const version = '<input type="hidden" name="draft_id" value="' + safe(draft.id) + '">';
     let actions = '';
-    if (data.registration || approved) {
+    if (officer && (data.registration || approved)) {
       actions += '<p><a class="button secondary" href="' + base + '/export" download="spandan-fir.json">Download approved record</a></p>';
     }
-    if (currentDraft && approver && !data.registration && !draft.missing.length) {
-      actions += approved ? guidanceForm(base, 'register', 'Record registration',
+    if (currentDraft && !data.registration && !draft.missing.length) {
+      if (approved && officer) actions += guidanceForm(base, 'register', 'Record registration',
         version + '<label class="field">FIR number<input name="fir_number" maxlength="100" required></label>' +
-        '<label class="field">Registration time (local)<input name="registered_at" type="datetime-local" required></label>') :
-        guidanceForm(base, 'approve', 'Approve this draft', version);
+        '<label class="field">Registration time (local)<input name="registered_at" type="datetime-local" required></label>');
+      if (!approved && approver) actions += guidanceForm(base, 'approve', 'Approve this draft', version);
     }
     output += card(data.registration ? 'Registered FIR · ' + safe(data.registration.fir_number) : 'FIR working draft',
       values + narrative + guidanceList(draft.missing.map(safe)) + actions);
   }
-  if (data.registration) {
+  if (data.registration && officer) {
     output += card('Registration feedback', guidanceForm(base, 'registration-feedback', 'Save note',
       '<label class="field">Type<select name="kind"><option value="read_back_confirmed">Read-back confirmed</option>' +
       '<option value="read_back_objection">Read-back objection</option><option value="discrepancy">Discrepancy</option>' +
@@ -169,6 +181,12 @@ async function submitGuidance(form, data) {
       .map(([key, value]) => [key.slice(7), value]));
     body.fields = Object.fromEntries([...data].filter(([key]) => key.startsWith('field:'))
       .map(([key, value]) => [key.slice(6), value]));
+  } else if (action === 'expert-audit') {
+    body.reviewer = body.officer;
+    delete body.officer;
+    body.run_id = data.get('run_id');
+    body.kind = data.get('kind');
+    body.detail = data.get('detail');
   } else if (action === 'registration-feedback') {
     body.kind = data.get('kind');
     body.detail = data.get('detail');
