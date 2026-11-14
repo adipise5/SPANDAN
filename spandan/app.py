@@ -14,9 +14,16 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .claim_graph import GRAPH_VERSION, build as build_graph, validate_decision
 from .claim_store import audit_runs, case_rows, record_decision, retry_run
+from .chargesheet import router as chargesheet_router
+from .supervision import router as supervision_router
+from .workspace import router as workspace_router
 from .claims import VERSION as CLAIMS_VERSION, claim_worker
+from .component3_api import install as install_guidance, router as guidance_router
 from .intake import MAX_PASSAGE, MAX_UPLOAD, IntakeError, extract, normalize, segment
+from .investigation import can_access, install as install_investigation, router as investigation_router
+from .impact import router as impact_router
 from .models import NLI_DIR, NLI_FILES, LocalModels
+from .pilot import Pilot
 from .rules import Masker
 from .store import Conflict, Store
 from .validation import LANGUAGES, QUESTIONS, VALIDATOR_VERSION, Validator, passed_all_layers
@@ -115,12 +122,17 @@ class ClaimDecision(BaseModel):
         return self
 
 
-def create_app(data_dir=None, models_factory=LocalModels):
+def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     @asynccontextmanager
     async def lifespan(app):
+        app.state.pilot = Pilot.from_environment()
         store = Store(data_dir or os.environ.get('SPANDAN_DATA_DIR', 'data'))
         with _worker_lock(store.folder):
             store.recover()
+            with store.connection() as conn:
+                install_guidance(conn, bool(app.state.pilot))
+                install_investigation(conn)
+            app.state.kb_dir = kb_dir or os.environ.get('SPANDAN_KB_DIR')
             models = models_factory()
             stopping, wake, claim_wake = threading.Event(), threading.Event(), threading.Event()
             worker = threading.Thread(target=_worker, args=(store, Validator(models), stopping, wake, claim_wake), daemon=True)
@@ -138,7 +150,13 @@ def create_app(data_dir=None, models_factory=LocalModels):
                 claim_thread.join()
                 models.close()
 
-    app = FastAPI(title='SPANDAN', version='0.2.0', lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title='SPANDAN', version='0.3.0', lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.include_router(guidance_router)
+    app.include_router(investigation_router)
+    app.include_router(impact_router)
+    app.include_router(chargesheet_router)
+    app.include_router(supervision_router)
+    app.include_router(workspace_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
     app.mount('/assets', StaticFiles(directory=WEB, check_dir=False), name='assets')
 
@@ -148,6 +166,19 @@ def create_app(data_dir=None, models_factory=LocalModels):
         fetch_site = request.headers.get('sec-fetch-site')
         if fetch_site == 'cross-site' or (origin and origin != f'{request.url.scheme}://{request.headers.get("host")}'):
             return JSONResponse({'detail': 'Open the app from its local address.'}, status_code=403)
+        if request.app.state.pilot and (request.url.path == '/' or request.url.path.startswith('/api/')):
+            principal = request.app.state.pilot.authenticate(request.headers.get('authorization', ''))
+            if not principal:
+                return JSONResponse({'detail': 'Pilot sign-in required.'}, status_code=401,
+                                    headers={'WWW-Authenticate': 'Basic realm="SPANDAN Pilot", charset="UTF-8"',
+                                             'Cache-Control': 'no-store'})
+            request.state.principal = principal
+            parts = request.url.path.split('/')
+            if len(parts) >= 4 and parts[1:3] == ['api', 'cases']:
+                with request.app.state.store.connection() as conn:
+                    if not can_access(conn, parts[3], principal['id']):
+                        return JSONResponse({'detail': 'Case not found.'}, status_code=404,
+                                            headers={'Cache-Control': 'no-store'})
         if request.method == 'POST':
             length = request.headers.get('content-length')
             if length is None or not length.isdecimal():
@@ -185,7 +216,8 @@ def create_app(data_dir=None, models_factory=LocalModels):
 
     @app.get('/api/cases')
     def cases(request: Request):
-        return request.app.state.store.list()
+        principal = request.state.principal['id'] if request.app.state.pilot else None
+        return request.app.state.store.list(principal)
 
     @app.post('/api/cases', status_code=202)
     def create_case(request: Request, file: UploadFile = File(), case_ref: str = Form('', max_length=100),
@@ -194,10 +226,13 @@ def create_app(data_dir=None, models_factory=LocalModels):
                     parent_case: str = Form('', max_length=32), reporter: str = Form('', max_length=100),
                     source_language: Literal['', 'en'] = Form('')):
         store = request.app.state.store
+        principal = request.state.principal['id'] if request.app.state.pilot else None
         if parent_case:
             if not reporter.strip():
                 raise HTTPException(422, 'Enter the witness name or reference.')
             with store.connection() as conn:
+                if principal and not can_access(conn, parent_case, principal):
+                    raise HTTPException(404, 'Parent complaint not found.')
                 root = conn.execute('''
                     SELECT 1 FROM documents d WHERE d.id=? AND NOT EXISTS (
                         SELECT 1 FROM witness_statements WHERE document_id=d.id
@@ -221,7 +256,7 @@ def create_app(data_dir=None, models_factory=LocalModels):
         except IntakeError as error:
             raise HTTPException(422, str(error)) from error
         key = store.create(filename, data, case_ref.strip(), mode, officer_language, blocks, passages,
-                           parent_case or None, reporter.strip(), source_language or None)
+                           parent_case or None, reporter.strip(), source_language or None, owner=principal)
         request.app.state.wake.set()
         return {'id': key, 'passages': len(passages)}
 
@@ -318,6 +353,8 @@ def create_app(data_dir=None, models_factory=LocalModels):
             if result['version'] != body.version:
                 raise Conflict('The graph changed. Reload it before recording a decision.')
             detail = body.model_dump(exclude={'version', 'target'})
+            if request.app.state.pilot:
+                detail['officer'] = request.state.principal['id']
             try:
                 validate_decision(result, body.target, detail)
             except (ValueError, ValidationError) as error:
@@ -338,7 +375,10 @@ def create_app(data_dir=None, models_factory=LocalModels):
 
     @app.post('/api/cases/{case_id}/passages/{passage_id}/review', status_code=202)
     def review(request: Request, case_id: str, passage_id: str, body: Review):
-        update = request.app.state.store.review(case_id, passage_id, body.model_dump())
+        detail = body.model_dump()
+        if request.app.state.pilot:
+            detail['officer'] = request.state.principal['id']
+        update = request.app.state.store.review(case_id, passage_id, detail)
         if update is None:
             raise HTTPException(404, 'Passage not found.')
         request.app.state.wake.set()
@@ -346,7 +386,10 @@ def create_app(data_dir=None, models_factory=LocalModels):
 
     @app.post('/api/cases/{case_id}/passages/{passage_id}/feedback', status_code=201)
     def feedback(request: Request, case_id: str, passage_id: str, body: Feedback):
-        key = request.app.state.store.add_feedback(case_id, passage_id, **body.model_dump())
+        detail = body.model_dump()
+        if request.app.state.pilot:
+            detail['officer'] = request.state.principal['id']
+        key = request.app.state.store.add_feedback(case_id, passage_id, **detail)
         if key is None:
             raise HTTPException(404, 'Passage not found.')
         return {'id': key}

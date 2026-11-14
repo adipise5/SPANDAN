@@ -79,6 +79,22 @@ class LocalModels:
     def close(self):
         self.client.close()
 
+    def embed(self, model, texts, inventory):
+        if model not in inventory or model.endswith('-cloud') or ':cloud' in model:
+            raise ModelError('The configured local embedding model is unavailable.')
+        try:
+            response = self.client.post('/api/embed', json={'model': model, 'input': texts, 'truncate': False})
+            response.raise_for_status()
+            vectors = np.asarray(response.json()['embeddings'], dtype=float)
+            if vectors.ndim != 2 or len(vectors) != len(texts) or not np.isfinite(vectors).all():
+                raise ValueError('Invalid embeddings')
+            norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+            if not np.all(norms > 0):
+                raise ValueError('Empty embeddings')
+            return vectors / norms
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as error:
+            raise ModelError('Local embedding failed.') from error
+
     def inventory(self):
         try:
             response = self.client.get('/api/tags', timeout=2)

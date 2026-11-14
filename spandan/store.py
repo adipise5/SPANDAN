@@ -107,7 +107,7 @@ class Store:
             conn.execute("UPDATE passages SET status = 'queued' WHERE status = 'running'")
 
     def create(self, filename, data, case_ref, mode, officer_language, blocks, passages, parent=None, reporter=None,
-               source_language=None):
+               source_language=None, owner=None, on_create=None):
         doc_id = uuid4().hex
         with self.connection() as conn:
             conn.execute('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -115,12 +115,16 @@ class Store:
                           digest(data), now(), '\n\n'.join(block for _, block in blocks), mode, officer_language))
             if parent:
                 conn.execute('INSERT INTO witness_statements VALUES (?, ?, ?)', (doc_id, parent, reporter))
+            elif owner:
+                conn.execute('INSERT INTO case_access VALUES (?, ?, ?)', (doc_id, owner, 'owner'))
             conn.executemany('''
                 INSERT INTO passages
                 (document_id, id, ordinal, page, start, end, source, effective_source, language_override)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', [(doc_id, p['id'], index, p['page'], p['start'], p['end'], p['source'], p['normalized'], source_language)
                   for index, p in enumerate(passages, 1)])
+            if on_create:
+                on_create(conn, doc_id)
         return doc_id
 
     def claim(self):
@@ -151,7 +155,7 @@ class Store:
                 conn.execute('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)',
                              (*key, now(), passage['effective_source'], encode(result)))
 
-    def list(self):
+    def list(self, principal=None):
         with self.connection() as conn:
             rows = conn.execute('''
                 SELECT d.id, d.case_ref, d.filename, d.format, d.received_at, d.mode,
@@ -163,9 +167,11 @@ class Store:
                 JOIN passages p ON p.document_id=d.id OR p.document_id IN (
                     SELECT document_id FROM witness_statements WHERE case_id=d.id
                 )
-                WHERE own.document_id IS NULL
+                WHERE own.document_id IS NULL AND (? IS NULL OR d.id IN (
+                    SELECT case_id FROM case_access WHERE principal=?
+                ))
                 GROUP BY d.id ORDER BY d.rowid DESC
-            ''').fetchall()
+            ''', (principal, principal)).fetchall()
             return [dict(row) for row in rows]
 
     def document(self, doc_id):

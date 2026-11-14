@@ -48,6 +48,48 @@ Open a complaint and choose **Claims and timeline**. Add typed witness statement
 
 `GET /api/cases/{id}/graph` returns the current graph and review items. `/graph/audit` includes model versions, repair rounds, retired runs and officer decisions. `/graph/handoff` releases only cleared claims and their supported links. Add `?finalize=true` to require all outstanding items to be resolved. To add a witness by API, post to `/api/cases` with the file, `parent_case`, and `reporter` fields.
 
+## Knowledge-base build pipeline
+
+The repository includes a separate citation-first pipeline for constructing the legal knowledge base used by later recommendation and drafting components. It creates the versioned JSONL folder structure, preserves official source files and checksums, extracts source text for verification, generates structural statute chunks and reports, validates provenance and cross-links, and produces deterministic release packages.
+
+```powershell
+.\.venv\Scripts\python.exe -m spandan.kb init spandan-kb --version kb_v1
+.\.venv\Scripts\python.exe -m spandan.kb validate spandan-kb
+```
+
+The tooling never invents legal rows, chooses between conflicting sources or marks content as legally approved. A populated release still requires official sources, cited authored rows, privacy review of historical examples and legal-expert approval. See [the pipeline guide](docs/KB_PIPELINE.md) for the complete workflow and commands.
+
+## Sections and FIR
+
+Open a case from **Cases** to see its **Overview** and suggested next action.
+Use the case tabs to return to complaint text, review accounts, or move between
+the FIR, investigation and final report.
+
+For a signed KB and authenticated approvals, see the [pilot workspace setup](docs/PILOT.md).
+After registration, open the [investigation workspace](docs/INVESTIGATION.md) for cited steps, evidence and custody history.
+Open **Charge-sheet preparation** from the investigation workspace to review evidence, assemble annexures, and approve a report version. See the [report setup guide](docs/CHARGESHEET.md).
+Open **Supervision and court** for report review and locally recorded court follow-up. See the [lifecycle coverage and setup guide](docs/LIFECYCLE.md).
+
+Set `SPANDAN_KB_DIR` to a validated KB folder before starting SPANDAN. Open a
+case, then choose **Sections and FIR** from **Details and timeline**. Confirm an
+offence date when the checked timeline cannot establish it. The section check
+uses cleared Phase 2 claims and shows the KB version, supporting quotes, missing
+details and schedule entries. Set `SPANDAN_EMBED_MODEL` to an installed local
+Ollama embedding model to include meaning search alongside keyword and exact
+section search.
+
+FIR drafting requires an approved template and approved drafting rules. Use
+`approved_sections`, `offence_date`, `received_at`, `narrative`, or
+`occurrence_place` as `filled_from` keys for automatic filling. Other template
+fields accept officer input. When a schedule row points to a punishment
+subsection, use `checklist_provisions` to link its element checklist explicitly.
+An officer approves a specific draft before export or recording registration.
+SPANDAN stores the registration locally as a frozen record.
+
+Optional expert audit endpoints under `/api/cases/{id}/guidance/expert-audit`
+require the bearer credential configured in `SPANDAN_EXPERT_TOKEN`. They expose
+the case guidance history and accept expert findings.
+
 ## Verification
 
 ```powershell

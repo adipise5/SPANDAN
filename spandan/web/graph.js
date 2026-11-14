@@ -59,32 +59,24 @@ function graphView(graph) {
   const focus = selected && graph.events.find(e => e.id === selected.id && selected.type === 'event');
   const visible = graph.events.length > 18 && !current.fullGraph
     ? neighborhood(graph, focus || graph.events[0]) : graph.events;
-  return '<a class="back" href="#case/' + safe(graph.case.id) + '">← Check complaint text</a>' +
-    '<div class="heading"><div><span class="eyebrow">2 of 2 · Details and timeline</span><h1>' +
+  return '<div class="heading"><div><h1>' +
     safe(graph.case.case_ref || graph.case.filename) + '</h1>' +
-    '<p>See what people said, when things happened, and which details need your help.</p></div><div class="actions">' +
+    '<p>Accounts and timeline</p></div><details class="fold page-tools"><summary>Downloads</summary><div class="actions">' +
     (checked ? '<a class="button secondary" download="spandan-claims.json" href="' + base + '/handoff">Download checked details</a>' : '') +
     '<button type="button" class="button secondary" data-case-refresh>Refresh</button>' +
-    '<a class="button secondary" download="spandan-claim-audit.json" href="' + base + '/audit">Download review record</a></div></div>' +
-    '<div class="metric-grid">' + metric('Details checked', checked) + metric('Groups to review', queue.length) +
-    metric('Sections to check first', blocked.length) + metric('Still being checked', processing) + '</div>' +
-    '<section class="case-next notice info" aria-label="What to do next"><strong>' +
-    (blocked.length || queue.length || processing ? 'Some details are still open' : 'Case review complete') + '</strong><p>' +
-    (blocked.length ? 'Start with the sections below. The app needs your help with the wording before it can use these sections in the case. ' : '') +
-    (queue.length ? 'Open an item under Needs your review to see what the app was unsure about. ' : '') +
-    (processing ? 'The app is still checking ' + processing + (processing === 1 ? ' section.' : ' sections.') : '') +
-    (!blocked.length && !queue.length && !processing ? 'Read or download the checked details below.' : '') + '</p>' +
-    (blocked.length || queue.length ? '<div class="actions">' + blocked.map(p => {
-      const source = graph.statements.find(doc => doc.id === p.document_id);
-      return '<a class="button secondary" href="' + passageUrl(p.document_id, p.passage_id) + '">' +
-        safe('Check section ' + p.passage_id + (source?.kind === 'witness' ? ' · ' + source.reporter : '')) + '</a>';
-    }).join('') + (queue.length ? '<button type="button" class="button secondary" data-review-jump>Go to items to review</button>' : '') +
-    '</div>' : '') + '</section>' +
+    '<a class="button secondary" download="spandan-claim-audit.json" href="' + base + '/audit">Download review record</a></div></details></div>' +
+    nextAction(blocked.length ? 'Check the original wording' : queue.length ? 'Review open questions' :
+      processing ? 'Checking case details' : 'Continue to FIR guidance',
+      blocked.length + ' text sections need review · ' + queue.length + ' review groups · ' + checked + ' details checked',
+      blocked.length ? '<a class="button" href="' + passageUrl(blocked[0].document_id, blocked[0].passage_id) +
+        '">Open first section</a>' : queue.length ? '<button type="button" class="button" data-review-jump>Go to review</button>' :
+        processing ? '' : caseAction('guidance', graph.case.id, 'Open FIR guidance')) +
     '<div class="graph-layout"><div class="graph-stack"><section class="card"><div class="card-title"><h2>Checked details</h2>' +
     '<p>Choose a detail to see the words it came from.</p></div>' +
     (cleared.length ? cleared.map(c => graphRow('claim', c.id, c.text, c.reporter + ' · ' + c.passage_id + ' · ' + claimState(c))).join('') :
       '<p class="card-body subtle">Details appear here once the app checks them or an officer confirms them.</p>') +
-    '</section><section class="card"><div class="card-title graph-header">' +
+    '</section><details class="fold card" data-graph-panel="timeline"' + (current.timelineOpen ? ' open' : '') +
+    '><summary>Open incident timeline</summary><div class="card-title graph-header">' +
     '<div><h2>Timeline</h2><p>' + (graph.events.length === 1 ? 'One event has been checked so far.' :
       'Each row shows one account. Events with no known order appear on the right.') + '</p></div>' +
     (graph.events.length > 18 ? '<button type="button" class="button secondary" data-graph-toggle="true">' +
@@ -92,11 +84,12 @@ function graphView(graph) {
     '<div class="graph-legend"><span><i></i> Order shown by words or times</span><span class="hyp"><i></i> Possible link</span>' +
     '<span class="hearsay"><i></i> Heard from someone</span><span class="conflict"><i></i> Accounts disagree</span></div>' +
     (visible.length ? timeline(graph, visible) : '<div class="empty"><h3>No checked events yet</h3><p>Events appear as their details are checked.</p></div>') +
-    '</section><section class="card"><div class="card-title"><h2>People, places and things</h2><p>Choose a name to see where it appears.</p></div>' +
+    '</details><details class="fold card" data-graph-panel="entities"' + (current.entitiesOpen ? ' open' : '') +
+    '><summary>People, places and things</summary>' +
     '<div class="card-body graph-entities">' +
     (graph.entities.map(e => graphButton('entity', e.id, e.label + (e.identity === 'unidentified' ? ' · unidentified' : ''), 'entity-chip')).join('') ||
       '<p class="subtle">People, objects, places and times will appear here.</p>') +
-    '</div></section>' + sources(graph) + '</div><div class="graph-stack">' +
+    '</div></details>' + sources(graph) + '</div><div class="graph-stack">' +
     '<section class="card" id="case-evidence"><div class="card-title"><h2>What the original says</h2></div>' +
     '<div class="card-body">' + inspector(graph, selected, base) + '</div></section>' +
     '<section class="card" id="review-queue" tabindex="-1"><div class="card-title"><h2>Needs your review</h2><p>Open a group to see what needs checking in that part of the account.</p></div>' +
@@ -374,7 +367,9 @@ document.addEventListener('click', event => {
   if (button.dataset.graphToggle) current.fullGraph = !current.fullGraph;
   else current.graphSelection = {type: button.dataset.graphType, id: button.dataset.graphId};
   const scroll = content.querySelector('.timeline-scroll')?.scrollLeft || 0;
-  content.innerHTML = graphView(current.data);
+  current.timelineOpen = Boolean(content.querySelector('[data-graph-panel="timeline"]')?.open);
+  current.entitiesOpen = Boolean(content.querySelector('[data-graph-panel="entities"]')?.open);
+  content.innerHTML = caseNavigation(current.data.case.id, 'graph') + graphView(current.data);
   prepareReviewForms();
   const timeline = content.querySelector('.timeline-scroll');
   if (timeline) timeline.scrollLeft = scroll;

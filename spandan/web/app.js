@@ -62,7 +62,7 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(case|graph)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
 
@@ -77,7 +77,10 @@ async function refresh(force = false) {
   const state = current;
   if (!force && state.draft) return;
   try {
-    const data = await request(key === 'home' || key === 'new' ? '/api/cases' : '/api/cases/' + key + (view === 'graph' ? '/graph' : ''));
+    const url = key === 'home' || key === 'new' ? '/api/cases' :
+      '/api/cases/' + key + (view === 'case' ? '' : '/' + view);
+    const data = await request(url);
+    if (view === 'investigation') data.updates = await request(url + '/updates');
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
     const signature = JSON.stringify(data);
     if (!force && signature === state.signature) return;
@@ -85,10 +88,17 @@ async function refresh(force = false) {
     if (!force && (content.contains(document.activeElement) || content.querySelector('details[open]'))) return;
     state.signature = signature;
     state.data = data;
-    content.innerHTML = Array.isArray(data) ? dashboard(data, key === 'new') : view === 'graph' ? graphView(data) : caseView(data);
+    const page = Array.isArray(data) ? dashboard(data, key === 'new') :
+      view === 'overview' ? overviewView(data, key) :
+      view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
+      view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :
+      view === 'supervision' ? supervisionView(data, key) : caseView(data);
+    const rootId = view === 'case' ? data.parent_case || key : key;
+    content.innerHTML = (Array.isArray(data) ? '' : caseNavigation(rootId, view)) + page;
     prepareReviewForms();
     content.setAttribute('aria-busy', 'false');
-    document.querySelector('#breadcrumb').textContent = view === 'graph' ? 'Details and timeline' : key === 'new' ? 'New complaint' : key === 'home' ? 'Complaints' : 'Check complaint text';
+    document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
+      caseStages.find(([stage]) => stage === view)?.[1] || 'Cases';
     document.querySelector('#nav-cases').classList.toggle('active', key !== 'new');
     document.querySelector('#nav-new').classList.toggle('active', key === 'new');
   } catch (error) {
@@ -120,21 +130,16 @@ function sourceLanguageControl() {
 }
 
 function dashboard(cases, isNew) {
-  const count = key => cases.reduce((sum, item) => sum + item[key], 0);
-  const rows = cases.map(item => '<a class="case-row" href="#case/' + safe(item.id) + '"><div><strong>' +
+  if (isNew) return '<a class="back" href="#">← Cases</a><div class="single-form">' + uploadCard() + '</div>';
+  const ordered = [...cases].sort((a, b) => Number(Boolean(b.review)) - Number(Boolean(a.review)));
+  const rows = ordered.map(item => '<a class="case-row" href="#overview/' + safe(item.id) + '"><div><strong>' +
     safe(item.case_ref || item.filename) + '</strong><small>' + safe(item.case_ref ? item.filename + ' · ' : '') +
     safe(timestamp(item.received_at)) + ' · ' + item.passed + ' of ' + item.total + ' sections checked</small></div>' +
-    badge(item.review ? 'clarify' : item.pending ? 'running' : 'pass') + '</a>').join('');
-  return '<div class="heading"><div><h1>' +
-    (isNew ? 'Add a complaint' : 'Complaints') + '</h1>' +
-    '<p>See which complaints need your attention.</p></div>' +
-    (isNew ? '<a class="button secondary" href="#">View cases</a>' : '<a class="button" href="#new">＋ New complaint</a>') + '</div>' +
-    '<div class="metric-grid">' + metric('Complaints', cases.length) + metric('Sections checked', count('passed')) +
-    metric('Sections to review', count('review')) + metric('Still being checked', count('pending')) + '</div>' +
-    '<div class="layout"><section class="card"><div class="card-title"><h2>Complaint register</h2>' +
-    '<p>Open a complaint to see the original text and any questions to answer.</p></div>' +
-    (rows || '<div class="empty"><span aria-hidden="true">▤</span><h3>No complaints yet</h3><p>Upload a typed document to start a case.</p></div>') +
-    '</section>' + uploadCard() + '</div>';
+    (item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
+      '<span class="status pass">Text checked</span>') + '</a>').join('');
+  return '<div class="heading"><h1>Cases</h1><a class="button" href="#new">New complaint</a></div>' +
+    '<section class="card" aria-label="Case list">' + (rows || '<div class="empty"><h2>No cases yet</h2>' +
+      '<p>Start with a new complaint.</p></div>') + '</section>';
 }
 
 function caseView(doc) {
@@ -144,19 +149,18 @@ function caseView(doc) {
   const visible = current.passageFilter === 'review' ? passages.filter(needsIntake) : passages;
   const selected = visible.find(p => p.id === current.passage) || visible.find(needsIntake) || visible[0];
   const base = '/api/cases/' + safe(doc.id);
-  return '<a class="back" href="#">← Complaints</a><div class="heading"><div><span class="eyebrow">1 of 2 · Check the text</span><h1>' +
+  return '<div class="heading"><div><h1>' +
     safe(doc.case_ref || doc.filename) + '</h1><p>' + safe(doc.case_ref ? doc.filename + ' · ' : '') +
-    safe(doc.mode === 'live' ? 'Available for questions now' : 'Follow up later') + '</p></div><div class="actions">' +
-    '<a class="button" href="#graph/' + safe(doc.parent_case || doc.id) + '">See details and timeline</a>' +
+    safe(doc.mode === 'live' ? 'Available for questions now' : 'Follow up later') + '</p></div>' +
+    '<details class="fold page-tools"><summary>File and downloads</summary><div class="actions">' +
     '<button type="button" class="button secondary" data-case-refresh>Refresh</button>' +
     '<a class="button secondary" href="' + base + '/original">Original file</a>' +
     (passed ? '<a class="button secondary" download="spandan-checked.json" href="' + base + '/handoff' +
       (passed === passages.length ? '?finalize=true">Download checked text' : '">Download checked sections') + '</a>' : '') +
-    '</div></div><div class="case-meta"><span>Received ' + safe(timestamp(doc.received_at)) + '</span></div>' +
-    '<div class="metric-grid">' + metric('Text sections', passages.length) + metric('Text checked', passed) +
-    metric('Sections to review', review) + metric('Still being checked', passages.length - passed - review) + '</div>' +
-    '<p class="notice info">' + (review ? safe(review === 1 ? 'One section needs your help. ' : review + ' sections need your help. ') : '') +
-    'The app looks for case details in the sections it has checked.</p>' +
+    '</div></details></div>' +
+    nextAction(review ? 'Check the highlighted text' : passed < passages.length ? 'Checking the complaint' : 'Review the accounts',
+      passed + ' of ' + passages.length + ' sections checked' + (review ? ' · ' + review + ' need review' : ''),
+      !review && passed === passages.length ? caseAction('graph', doc.parent_case || doc.id, 'Review accounts') : '') +
     '<div class="review-layout"><section class="card"><div class="card-title"><h2>Complaint text</h2>' +
     '<div class="review-filters">' + [['all', 'All sections'], ['review', 'Needs review']].map(([filter, label]) =>
       '<button type="button" class="button secondary" data-passage-filter="' + filter + '" aria-pressed="' +
@@ -308,14 +312,34 @@ content.addEventListener('submit', async event => {
   submit.disabled = true;
   current.draft = true;
   try {
-    if (type === 'upload' || type === 'witness') {
+    if (type === 'supervision') {
+      await submitSupervision(form, data);
+      current.draft = false;
+      await refresh(true);
+      notify('Case review record saved.');
+    } else if (type === 'chargesheet') {
+      await submitChargesheet(form, data);
+      current.draft = false;
+      await refresh(true);
+      notify('Police report record saved.');
+    } else if (type === 'investigation') {
+      await submitInvestigation(form, data);
+      current.draft = false;
+      await refresh(true);
+      notify('Investigation record saved.');
+    } else if (type === 'guidance') {
+      const result = await submitGuidance(form, data);
+      current.draft = false;
+      await refresh(true);
+      notify(result.reason || 'Guidance record saved.');
+    } else if (type === 'upload' || type === 'witness') {
       const created = await request('/api/cases', {method: 'POST', body: data});
       current.draft = false;
       if (type === 'witness') {
         await refresh(true);
         notify('Witness statement added. The app will check it next.');
       } else {
-        location.hash = 'case/' + created.id;
+        location.hash = 'overview/' + created.id;
         notify('Complaint added. The app will start checking it.');
       }
     } else {
