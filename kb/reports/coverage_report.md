@@ -6,14 +6,14 @@ Generated mechanically from the current JSONL tables. It does not constitute leg
 
 | File | Rows |
 | --- | ---: |
-| `sources/sources.jsonl` | 3 |
-| `law/provisions.jsonl` | 1059 |
+| `sources/sources.jsonl` | 6 |
+| `law/provisions.jsonl` | 1234 |
 | `law/schedule.jsonl` | 247 |
 | `law/elements.jsonl` | 68 |
 | `law/exceptions.jsonl` | 0 |
 | `law/neighbours.jsonl` | 0 |
 | `law/old_new_map.jsonl` | 0 |
-| `law/special_law_detection.jsonl` | 0 |
+| `law/special_law_detection.jsonl` | 5 |
 | `procedure/procedure_rules.jsonl` | 7 |
 | `procedure/evidence_requirements.jsonl` | 0 |
 | `fir/fir_fields.jsonl` | 11 |
@@ -21,7 +21,7 @@ Generated mechanically from the current JSONL tables. It does not constitute leg
 | `fir/missing_info.jsonl` | 4 |
 | `interpretation/judgments.jsonl` | 0 |
 | `language/glossary.jsonl` | 11 |
-| `corpus/chunks.jsonl` | 1201 |
+| `corpus/chunks.jsonl` | 1376 |
 | `cases/historical_cases.jsonl` | 0 |
 | `tests/golden_cases.jsonl` | 0 |
 

@@ -126,6 +126,8 @@ On a labelled set of 45 incidents (`python -m spandan.evaluate_retrieval kb`):
 | Element checklists | 68 elements, 31 offences | Drafted from the statute (`kb/authoring/draft_rules.py`); the offences most cited in real Gujarat FIRs |
 | Retrieval aids | 142 | Generated and NLI-filtered (`kb/authoring/retrieval_aids.py`); tier 5, not law |
 | FIR template, drafting rules, procedure steps, glossary | 36 | Drafted from BNSS sections 173, 176, 180, 105, 47, 51, 193 |
+| Gujarat Prohibition Act, 1949 | 175 sections | Official Gujarat government print (as modified to 2015), parsed from its arrangement of sections; the 2017 amendment is registered and flagged |
+| Special-law detection | 5 rules | Prohibition Act sections 65, 66, 85 and Motor Vehicles Act sections 184, 185, 3/181 (cited from the 2019 Amendment Act) |
 
 Every authored row is a **draft pending legal review**. `kb/scope.json` lists the offences this release covers;
 other offences are retrieved but withheld at analysis. A pilot loads only legally approved rows from a signed
@@ -176,7 +178,7 @@ KB changes, the approval no longer matches and the draft must be checked again.
   independently labelled held-out set, so accuracy is not yet measured. 4B models on a CPU hold many passages
   for the officer; larger models (`gemma3:12b`) pass more when a GPU is available.
 - The KB is a draft. Legal review and signing are needed before a pilot. Special laws common in Gujarat FIRs
-  (Gujarat Prohibition Act, Motor Vehicles Act) are not yet in the KB.
+  are only partly covered: the Motor Vehicles Act is detected and cited, but its consolidated text is not in the KB.
 - One workstation, one model server. Shared deployment needs a job queue,
   identity integration and backups.
 - Typed text only: there is no OCR or handwriting support.

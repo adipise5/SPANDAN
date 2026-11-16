@@ -98,7 +98,7 @@ class SourceRecord(KBModel):
 
 
 class ProvisionRow(RuleRow):
-    act: Literal['BNS', 'BNSS', 'BSA']
+    act: Literal['BNS', 'BNSS', 'BSA', 'GPA']  # GPA: Gujarat Prohibition Act, 1949
     section: NonEmpty
     subsection: str | None = Field(default=None, min_length=1, max_length=100)
     title: NonEmpty
@@ -292,7 +292,7 @@ class ChunkRow(KBModel):
     text: NonEmpty
     source_id: Identifier
     locator: NonEmpty
-    act: Literal['BNS', 'BNSS', 'BSA'] | None = None
+    act: Literal['BNS', 'BNSS', 'BSA', 'GPA'] | None = None
     provisions: list[Identifier] = Field(default_factory=list)
     kind: Literal['statute', 'judgment', 'sop', 'handbook', 'form', 'commentary']
     authority_tier: AuthorityTier

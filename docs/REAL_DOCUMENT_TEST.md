@@ -97,4 +97,31 @@ The workstation that will run SPANDAN has an i7 CPU, 16 GB RAM and no GPU, so mo
 there is also no swapping: both models and the embedding model stay in RAM. `SPANDAN_CPU_ONLY=1` reproduces
 this on a machine with a GPU.
 
-Results are recorded below as the evaluation runs.
+### CPU bake-off (20 real passages)
+
+| Model | Untranslated | Romanized | L1 numbers pass | Time per passage (CPU) | Reading the output |
+|---|---|---|---|---|---|
+| `gemma3:4b` | 0 | 0 | 19 | 18 s | Best meaning on narrative; one empty result; stray Devanagari in a name |
+| `qwen3:4b` | 0 | 1 | 17 | 14 s | Better with names in header lines; garbled two narrative passages |
+
+Chosen: `gemma3:4b` writes, `qwen3:4b` checks. Both mistranslated "પીધેલ હાલત" (in a drunken state), which is now
+in the police vocabulary.
+
+### End to end on CPU (theft FIR and rash-driving FIR)
+
+| FIR | Passages | Passed every check | Time |
+|---|---|---|---|
+| Theft | 15 | 5 | about 18 min |
+| Rash driving | 13 | 4 | about 28 min |
+
+**Claims are the weak stage with 4B models.** The first run cleared 1 of 5 claims: the writer and checker worded
+fields differently, and multi-passage batches failed to parse. After recording wording differences instead of
+failing on them and extracting one passage per call: 18 claims, 1 cleared. Most of the rest put actor or object
+words in a field that are not in the quote (for example "unknown person"), which the grounding check correctly
+rejects. A stricter extraction prompt did not help (14 claims, 2 cleared). With so few cleared claims, section
+analysis found the registered section among its candidates for the theft FIR but could not confirm the elements,
+and had no evidence for the rash-driving FIR.
+
+**Takeaway.** On a CPU-only workstation, SPANDAN reliably holds what it cannot verify, but most of the work still
+goes to the officer. The design scales with the hardware: the same pipeline with `gemma3:12b` on a GPU passed
+nearly half of the passages of the best FIR.

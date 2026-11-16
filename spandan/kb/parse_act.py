@@ -165,5 +165,76 @@ def main(argv):
     print(json.dumps({**report, 'untitled_count': len(report['untitled'])}))
 
 
+
+TOC_LINE = re.compile(r'^(\d{1,3}(?:-?[A-Z]{1,2})?)\.\s+(\S.*?)\s+\d{1,3}\s*$')
+FOOTNOTE = re.compile(r'^\s*\d{1,2}\.\s+(?:These|This|That|For |Subs|Ins|Omitted|Added|See |The (?:words?|brackets|figures|letters|clause|section|proviso)|Clause|Sub-|Section \d|Rep|Renumbered|In section)', re.I)
+
+
+def parse_toc_act(text, effective_from, act):
+    """For Acts printed with an arrangement of sections (State prints): titles come from the arrangement table,
+    and each section is located in the body in arrangement order, skipping footnote lines."""
+    lines = text.split('\n')
+    toc, body_from = [], 0
+    for index, line in enumerate(lines):
+        match = TOC_LINE.match(' '.join(line.split()))
+        if match:
+            toc.append((match[1], match[2].rstrip('.')))
+            body_from = index + 1
+        elif toc and index - body_from > 40:
+            break  # the arrangement table has ended
+    offsets, position = [], 0
+    for index, line in enumerate(lines):
+        offsets.append(position)
+        position += len(line) + 1
+    starts, cursor = [], body_from
+    for section, title in toc:
+        pattern = re.compile(r'^\s*(?:\d{1,2}\[)?' + re.escape(section) + r'\.\s*(?:\d{1,2}\[)?(?:\(|[A-Z“"\[])')
+        for index in range(cursor, len(lines)):
+            if pattern.match(lines[index]) and not FOOTNOTE.match(lines[index]):
+                starts.append((section, title, index))
+                cursor = index + 1
+                break
+    provisions, missing = [], [s for s, _ in toc if s not in {s for s, _, _ in starts}]
+    for i, (section, title, line_index) in enumerate(starts):
+        end_line = starts[i + 1][2] if i + 1 < len(starts) else len(lines)
+        spans, current = [], None
+        for j in range(line_index, end_line):
+            line = lines[j]
+            junk = (not line.strip() or FOOTNOTE.match(line) or HEADER.match(line.strip()) or PAGE.match(line)
+                    or CHAPTER.match(' '.join(line.split()).rstrip('.').upper()))
+            if junk:
+                if current:
+                    spans.append(current)
+                    current = None
+                continue
+            start, end = offsets[j], offsets[j] + len(line)
+            current = [current[0] if current else start, end]
+        if current:
+            spans.append(current)
+        merged = []
+        for span in spans:
+            if merged and not text[merged[-1][1]:span[0]].strip():
+                merged[-1][1] = span[1]
+            else:
+                merged.append(span)
+        body_text = ' '.join(' '.join(text[a:b] for a, b in merged).split())
+        kind = 'offence' if re.search(r'shall,? (?:on conviction, )?be punish', body_text) else 'provision'
+        body = [{'start': a, 'end': b} for a, b in merged]
+        provisions.append({'id': f'{act}:{section}', 'section': section, 'title': ' '.join(title.split()),
+                           'kind': kind, 'locator': f'Section {section}', 'effective_from': effective_from,
+                           'body': body[0] if len(body) == 1 else body})
+    return provisions, {'sections': len(starts), 'arrangement': len(toc), 'not_found': missing}
+
+
+def main_toc(argv):
+    root, source_id, act, effective_from, out = argv
+    raw = (Path(root) / 'sources' / 'extracted' / f'{source_id}.txt').read_bytes()
+    provisions, report = parse_toc_act(raw.decode('utf-8'), effective_from, act)
+    Path(out).write_text(json.dumps({'source_id': source_id, 'act': act,
+                                     'extracted_sha256': hashlib.sha256(raw).hexdigest(),
+                                     'provisions': provisions}, ensure_ascii=False, indent=1), encoding='utf-8')
+    print(json.dumps(report))
+
+
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    (main_toc if '--toc' in sys.argv else main)([a for a in sys.argv[1:] if a != '--toc'])
