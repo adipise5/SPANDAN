@@ -44,9 +44,9 @@ def pdf(text):
 class FixedModels:
     a, b, verifier = 'first', 'second', 'first'
 
-    def __init__(self, a='I saw a red car.', b=None, fail=False):
-        self.translations = {'Translation A': a, 'Translation B': b or a}
-        self.fail = fail
+    def __init__(self, a='I saw a red car.', fail=False, review=None, source_object='blue car'):
+        self.translations = {'Translation A': a}
+        self.fail, self.review, self.source_object = fail, review, source_object
 
     def inventory(self):
         return {self.a: 'a-version', self.b: 'b-version'}
@@ -55,15 +55,19 @@ class FixedModels:
         pass
 
     def chat(self, model, role, instruction, data, schema, trace, inventory, budget):
+        trace.append({'role': role})
         if self.fail:
             raise ModelError('Local model unavailable.')
         if role == 'Language identification':
             return schema(language='en', confidence=0.99)
         if role in self.translations:
             return schema(id=data['id'], english=self.translations[role])
+        if role == 'Independent review':
+            issues = [{'slot': self.review[0], 'detail': self.review[1]}] if self.review else []
+            return schema.model_validate({'faithful': not issues, 'issues': issues})
         if role.startswith('Frame '):
             text = data['passage']
-            object_ = 'blue car' if role == 'Frame source' and data['language'] == 'Hindi' else 'red car'
+            object_ = self.source_object if role == 'Frame source' and data['language'] == 'Hindi' else 'red car'
             return schema.model_validate({'ambiguous': False, 'statements': [
                 {'evidence': text, 'speaker': 'I', 'evidentiality': 'direct', 'polarity': 'affirmed', 'tense': 'past',
                  'actor': 'I', 'act': 'see', 'object': object_, 'quantity': None, 'certainty': None,
@@ -81,7 +85,7 @@ class ValidationTests(unittest.TestCase):
     def run_passage(self, models, source='मैंने नीली गाड़ी देखी।'):
         passage = {'id': 'H01', 'effective_source': source, 'start': 0, 'end': len(source),
                    'page': None, 'document_hash': 'synthetic', 'language_override': 'hi'}
-        return Validator(models).run(passage, Masker([source]), [], 'en')
+        return Validator(models).check(passage, Masker([source]), [], 'en')
 
     def test_pdf_and_word_preserve_typed_text(self):
         complaint = 'I saw a red car.'
@@ -116,6 +120,27 @@ class ValidationTests(unittest.TestCase):
                          value_anchors('On 12/03/2024 at 18:30\n1) Complainant'))
         self.assertEqual(value_anchors('Section 37(1)'), [('quantity', '37'), ('quantity', '1')])
 
+    def test_single_model_mode_translates_once_and_checks_against_source(self):
+        class SingleModel(FixedModels):
+            b = 'first'
+
+            def chat(self, model, role, instruction, data, schema, trace, inventory, budget):
+                if role == 'Language identification':
+                    return schema(language='hi', confidence=0.99)
+                if role == 'Translation B':
+                    raise AssertionError('single-model mode must not ask for a second translation')
+                result = super().chat(model, role, instruction, data, schema, trace, inventory, budget)
+                if role.startswith('Frame '):
+                    for statement in result.statements:
+                        statement.object = 'red car'
+                return result
+
+        result = self.run_passage(SingleModel(), 'मैंने लाल गाड़ी देखी।')
+        self.assertEqual(result['verdict'], 'pass')
+        checks = result['attempts'][-1]['checks']
+        self.assertIn('Single model', [c['name'] for c in checks if c['layer'] == 'L2'])
+        self.assertEqual(result['checked_english'], 'I saw a red car.')
+
     def test_renamed_word_file_is_read_by_content(self):
         self.assertEqual(extract('report.doc', docx('I saw a red car.'))[0][1], 'I saw a red car.')
 
@@ -130,16 +155,23 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(check_anchors('I paid ₹5,000. I received ₹500.', 'I paid ₹500. I received ₹5,000.')[0]['ok'])
         self.assertTrue(check_anchors('५ अक्टूबर २०२६ को रात करीब २ बजे', 'On 5 October 2026 at about 2 AM')[0]['ok'])
 
-    def test_one_direction_is_insufficient_for_added_detail(self):
-        result = self.run_passage(FixedModels(b='I saw a red car and a knife.'))
-        self.assertEqual(result['verdict'], 'clarify')
-        self.assertTrue(any(check['layer'] == 'L2' and not check['ok'] for check in result['attempts'][0]['checks']))
+    def test_independent_review_holds_a_material_difference(self):
+        result = self.run_passage(FixedModels(source_object='red car', review=('object', 'The English adds a knife.')))
+        self.assertEqual((result['verdict'], result['slot']), ('clarify', 'object'))
+        self.assertTrue(any(c['layer'] == 'L2' and not c['ok'] for c in result['attempts'][-1]['checks']))
+        self.assertNotIn('checked_english', result)
 
-    def test_agreement_cannot_pass_a_shared_wrong_slot(self):
+    def test_independent_review_passes_a_faithful_translation(self):
+        result = self.run_passage(FixedModels(source_object='red car'))
+        self.assertEqual(result['verdict'], 'pass')
+        self.assertTrue(passed_all_layers(result))
+        self.assertIn('Independent review', [c['name'] for c in result['attempts'][-1]['checks']])
+
+    def test_source_check_holds_a_wrong_slot_before_review(self):
         result = self.run_passage(FixedModels())
-        self.assertEqual(result['slot'], 'object')
-        self.assertEqual(result['verdict'], 'clarify')
-        self.assertTrue(any(check['layer'] == 'L2' and check['ok'] for check in result['attempts'][0]['checks']))
+        self.assertEqual((result['verdict'], result['slot']), ('clarify', 'object'))
+        roles = [call['role'] for attempt in result['attempts'] for call in attempt['calls']]
+        self.assertNotIn('Independent review', roles)
         self.assertNotIn('checked_english', result)
 
     def test_handoff_gate_requires_all_four_recorded_layers(self):

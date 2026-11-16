@@ -26,7 +26,7 @@ from .component3_api import install as install_guidance, router as guidance_rout
 from .intake import MAX_PASSAGE, MAX_UPLOAD, IntakeError, extract, normalize, segment
 from .investigation import install as install_investigation, router as investigation_router
 from .impact import router as impact_router, run_impact_check
-from .models import NLI_DIR, NLI_FILES, LocalModels
+from .models import NLI_DIR, NLI_FILES, LocalModels, models_available, single_model
 from .pilot import Pilot
 from .pipeline import Busy, Pipeline
 from .quality import install as install_quality, router as quality_router
@@ -215,10 +215,10 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         available = models.inventory()
         required = list(dict.fromkeys((models.a, models.b, models.verifier)))
         nli = all((NLI_DIR / file).is_file() for file in NLI_FILES)
-        independent = bool(available.get(models.a) and available.get(models.b) and available[models.a] != available[models.b])
-        return {'ready': nli and independent and all(model in available for model in required),
+        configured = models_available(models, available)
+        return {'ready': nli and configured and all(model in available for model in required),
                 'models': [{'name': model, 'ready': model in available} for model in required],
-                'nli': nli, 'independent': independent, 'validator_version': VALIDATOR_VERSION,
+                'nli': nli, 'single_model': single_model(models), 'validator_version': VALIDATOR_VERSION,
                 'claim_version': CLAIMS_VERSION, 'graph_version': GRAPH_VERSION}
 
     @app.get('/api/cases')

@@ -25,17 +25,14 @@ class Fixture(Response):
     source: str = Field(min_length=1, max_length=MAX_PASSAGE)
     error_type: str | None = None
     critical: bool = False
-    a: str | None = None
-    b: str | None = None
+    a: str | None = None  # labelled candidate English for model A; omit for a live smoke sample
 
     @model_validator(mode='after')
     def check_fixture(self):
         if self.language not in LANGUAGES:
             raise ValueError('Fixture language must be officer-confirmed.')
-        if (self.a is None) != (self.b is None):
-            raise ValueError('Provide both labelled candidates or omit both for a live smoke sample.')
         if self.error_type is not None and (self.a is None or self.language == 'en'):
-            raise ValueError('Injected errors require two candidates and a translated source.')
+            raise ValueError('Injected errors require a labelled candidate and a translated source.')
         if self.critical and not self.error_type:
             raise ValueError('Critical fixtures require an error type.')
         return self
@@ -46,7 +43,7 @@ class EvaluationModels(LocalModels):
 
     def chat(self, model, role, instruction, data, schema, trace, models, budget=700):
         if schema is Translation and self.fixture.a is not None:
-            english = self.fixture.a if role == 'Translation A' else self.fixture.b
+            english = self.fixture.a
             trace.append({'role': role, 'model': 'held-out candidate', 'response_hash': digest(english)})
             return Translation(id=data['id'], english=english)
         return super().chat(model, role, instruction, data, schema, trace, models, budget)
@@ -63,7 +60,7 @@ def evaluate(fixtures):
         for fixture in fixtures:
             models.fixture = fixture
             source = normalize(fixture.source)
-            result = validator.run({'id': fixture.id, 'effective_source': source, 'start': 0, 'end': len(source),
+            result = validator.check({'id': fixture.id, 'effective_source': source, 'start': 0, 'end': len(source),
                                     'page': None, 'document_hash': digest(fixture.complaint),
                                     'language_override': fixture.language},
                                    Masker([source]), [], 'en')

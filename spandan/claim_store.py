@@ -5,7 +5,7 @@ from .rules import digest
 from .store import encode, now
 from .validation import passed_all_layers
 
-BATCH_SIZE = 5
+BATCH_SIZE = 25  # passages per claim run; extraction is chunked inside
 
 
 def _input(row):

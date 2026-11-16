@@ -19,12 +19,14 @@ IDENTIFIERS = {
     'PHONE': r'(?<![\d+])(?:\+91[ -]?)?\d(?:[ -]?\d){9}(?![ -]?\d)',
 }
 MARKERS = {
-    # 'no' before '.', ':', '#' or a digit is the abbreviation for number ("FIR No. 12"), not a negation.
+    # 'no' before '.', ':', '#', '-' or a digit is the abbreviation for number ("FIR No. 12"), not a negation.
     'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહિ|વગર|ન',
-                 r"not|never|no(?!\s*[.:#]|\s*\d)|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
+                 r"not|never|no(?!\s*[.:#-]|\s*\d)|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
     'approximation': ('लगभग|करीब|तकरीबन|आसपास', 'લગભગ|આશરે|આસપાસ', 'approximately|about|around|roughly|or so'),
     'uncertainty': ('शायद|संभवतः|मुझे लगता है|मुझे शक है', 'કદાચ|સંભવતઃ|મને લાગે છે|મને શંકા છે', r"maybe|perhaps|possibly|might|may|I think|I suspect|I am unsure|I'm unsure|I am not sure"),
-    'reported speech': ('बताया कि|कहा कि|बताया|कहा|सुना', 'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું', 'told|said|reported|according to|heard'),
+    'reported speech': ('बताया कि|कहा कि|बताया|कहा|सुना|अनुसार|मुताबिक',
+                        'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું|મુજબ|પ્રમાણે',
+                        'told|said|reported|according to|as per|heard'),
 }
 WORDS = {
     **dict(zip('शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस'.split(), range(21))),
@@ -34,6 +36,10 @@ WORDS = {
     'पांच': 5, 'सौ': 100, 'સો': 100, 'hundred': 100, 'हजार': 1000, 'हज़ार': 1000, 'હજાર': 1000, 'thousand': 1000,
     'लाख': 100000, 'લાખ': 100000, 'lakh': 100000, 'करोड़': 10000000, 'કરોડ': 10000000, 'crore': 10000000,
     'तीस': 30, 'ચાળીશ': 40, 'ચાળીસ': 40, 'चालीस': 40, 'पचास': 50, 'પચાસ': 50,
+    **dict(zip('ત્રીસ સાઠ સિત્તેર એંસી નેવું'.split(), (30, 60, 70, 80, 90))),
+    **dict(zip('साठ सत्तर अस्सी नब्बे'.split(), (60, 70, 80, 90))),
+    # Gujarati 'about N' forms (દસેક = about ten); the approximation itself is checked separately.
+    **dict(zip('પાંચેક દસેક પંદરેક વીસેક પચીસેક ત્રીસેક ચાળીસેક પચાસેક સોએક'.split(), (5, 10, 15, 20, 25, 30, 40, 50, 100))),
 }
 MONTHS = dict(zip('january february march april may june july august september october november december'.split(), range(1, 13)))
 MONTHS.update(zip('जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर'.split(), range(1, 13)))
@@ -48,7 +54,7 @@ FORM_CLOCK = r'(?:ક\.|કલાક|कलाक|घंटे)\s*:?\s*([01]?\d|
 ENUMERATOR = regex.compile(r'(?m)^[ 	]*[(\[]?(?:\d{1,2}|[a-z]|\p{Gujarati}{1,2}|\p{Devanagari}{1,2})[)\].][ 	]+')
 NUMBER = r'\d+(?:[,.]\d+)*(?:st|nd|rd|th)?'
 BOUNDARY = r'[\p{L}\p{M}\p{N}]'
-QUANTITY = regex.compile(fr'(?<!{BOUNDARY})(?:{NUMBER}|{NUMBER_TOKEN})(?!{BOUNDARY})', regex.I)
+QUANTITY = regex.compile(fr'(?<!{BOUNDARY})(?:{NUMBER}|{NUMBER_TOKEN})(?!{BOUNDARY})(?!-wheeler)', regex.I)
 CURRENCIES = r'₹|Rs\.?|INR|rupees?|रुपये|रुपए|रुपया|रु\.?|રૂપિયા|રૂપિયો'
 
 

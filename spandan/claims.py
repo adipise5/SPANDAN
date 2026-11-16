@@ -5,11 +5,12 @@ from typing import Literal
 
 from pydantic import Field
 
-from .models import NLI_REVISION, ModelError, Response
+from .models import NLI_REVISION, ModelError, Response, models_available
 from .rules import digest, marker_anchors, value_anchors
 
 VERSION = 'claims-v3'
 MAX_REPAIRS = 2
+CHUNK = 5  # passages per extraction call
 NLI_THRESHOLD = 0.75
 LOGGER = logging.getLogger('spandan.claims')
 REPORTED = re.compile(r'\b(?:told (?:me|us)|said that|heard from|according to|reported that|'
@@ -380,19 +381,23 @@ class ClaimExtractor:
         return runs
 
     def _attempt(self, items, feedback, inventory, trace):
-        if not inventory.get(self.models.a) or not inventory.get(self.models.b) or (
-            inventory[self.models.a] == inventory[self.models.b]
-        ):
-            raise ModelError('Claim extraction requires two distinct installed local models.')
-        raw = self.models.chat(self.models.a, 'Claim extraction', EXTRACT, {'passages': [
-            {'id': item['id'], 'english': item['english'],
-             'repair_feedback': feedback.get(item['id'], [])} for item in items
-        ]}, Batch, trace, inventory, 2700)
+        if not models_available(self.models, inventory):
+            raise ModelError('The configured local claim models are unavailable.')
+        # Model A extracts five passages per call; model B verifies only after all extraction, so the GPU
+        # swaps models once per round instead of once per call.
+        parts_by_id = {}
+        for offset in range(0, len(items), CHUNK):
+            raw = self.models.chat(self.models.a, 'Claim extraction', EXTRACT, {'passages': [
+                {'id': item['id'], 'english': item['english'],
+                 'repair_feedback': feedback.get(item['id'], [])} for item in items[offset:offset + CHUNK]
+            ]}, Batch, trace, inventory, 2700)
+            for part in raw.passages:
+                parts_by_id.setdefault(part.id, []).append(part)
         results, issues = {}, {}
         ready = []
         for item in items:
             identifier = item['id']
-            parts = [part for part in raw.passages if part.id == identifier]
+            parts = parts_by_id.get(identifier, [])
             results[identifier] = []
             issues[identifier] = []
             if len(parts) != 1:

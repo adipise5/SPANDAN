@@ -198,12 +198,33 @@ def _validate(validator, passage, peers):
 
 
 def verify_translation(state: CaseState, runtime: Runtime[Context]):
+    """Model A translates and checks every queued passage; then model B reviews them all in one pass.
+
+    Ordering the work by model means an 8 GB GPU swaps models twice per batch, not twice per passage."""
     ctx, checked = runtime.context, {'pass': 0, 'clarify': 0}
     while not ctx.stopping.is_set() and (job := ctx.store.claim(state['case_id'])):
-        passage, peers = job
-        result = _validate(ctx.validator, passage, peers)
-        ctx.store.finish(passage, result)
-        checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
+        batch = []
+        while job and len(batch) < 40:
+            passage, peers = job
+            result = _validate(ctx.validator, passage, peers)
+            if result['verdict'] == 'review':
+                batch.append((passage, result))
+            else:
+                ctx.store.finish(passage, result)
+                checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
+            job = None if ctx.stopping.is_set() or len(batch) >= 40 else ctx.store.claim(state['case_id'])
+        if job:  # claimed but not processed: put it back in the queue
+            ctx.store.release(job[0])
+        try:
+            ctx.validator.review([result for _, result in batch])
+        except Exception as error:
+            LOGGER.error('Independent review failed internally (%s).', type(error).__name__)
+        for passage, result in batch:
+            if result['verdict'] == 'review':  # review did not complete
+                result.update(verdict='clarify', slot='service', question=QUESTIONS[passage['officer_language']]['service'],
+                              reason='The independent review could not complete. Recheck this passage.')
+            ctx.store.finish(passage, result)
+            checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
     update = {'stage': 'verify_translation'}
     if any(checked.values()):
         update['log'] = _log('verify_translation', passed=checked['pass'], held=checked['clarify'])

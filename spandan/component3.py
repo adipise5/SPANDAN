@@ -15,7 +15,7 @@ from pydantic import Field
 
 from .kb.io import load_tables
 from .kb.validate import validate_kb
-from .models import ModelError, NLI_REVISION, Response
+from .models import ModelError, NLI_REVISION, Response, models_available
 from .rules import digest
 
 VERSION = 'component3-v1'
@@ -171,7 +171,7 @@ def assess(rows, claims, models, trace, pilot=False):
                            'claim_ids': [], 'quotes': [],
                            'reason': 'Support has not been verified.'} for row in rows}
     inventory = models.inventory() if rows else {}
-    if not claims or not inventory.get(models.a) or not inventory.get(models.b) or inventory[models.a] == inventory[models.b]:
+    if not claims or not models_available(models, inventory):
         return results
     evidence = [{'id': c['id'], 'quote': c['quote'], 'kind': c['kind'], 'polarity': c['polarity'],
                  'evidentiality': c['evidentiality'], 'certainty': c['certainty']} for c in claims.values()]

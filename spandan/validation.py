@@ -5,13 +5,12 @@ import unicodedata
 import regex
 
 from .intake import MAX_PASSAGE, script_spans
-from .models import (NLI_REVISION, PROMPT_VERSION, Entailment, Frames, Language, ModelError,
-                     Translation)
+from .models import (PROMPT_VERSION, Frames, Language, ModelError, Review, Translation, models_available,
+                     single_model)
 from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, value_anchors
 
-VALIDATOR_VERSION = 'typed-validator-v1'
+VALIDATOR_VERSION = 'typed-validator-v2'
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
-NLI_THRESHOLD = 0.8
 CRITICAL = ('speaker', 'evidentiality', 'polarity', 'actor', 'act', 'object', 'quantity')
 MAJOR = ('certainty', 'time', 'place', 'manner', 'tense')
 SLOTS = CRITICAL + MAJOR
@@ -85,6 +84,19 @@ LANGUAGE_PROMPT = (
     'mixed in the same passage and und if uncertain. '
     'Use confidence 0.95 when clear or 0.5 when uncertain.'
 )
+# Police and legal vocabulary common in Gujarat FIRs and chargesheets. The models confused several of these
+# in the real-document test (for example પંચો as "five", કલમ as "clause").
+POLICE_TERMS = (
+    'Police terms: ફરિયાદી/ફરીયાદી = complainant; આરોપી = accused; સાહેદ = witness; પંચ/પંચો = panch witnesses '
+    '(independent witnesses, not the number five); પંચનામું = panchnama (spot record); મુદ્દામાલ = seized property; '
+    'ગુનો = offence; ગુ.ર.નં. = crime register number; કલમ = section; મુજબ = under/as per; ઇ.પી.કો. = IPC; '
+    'બી.એન.એસ. = BNS; પ્રોહી = Prohibition Act; એમ.વી. એક્ટ = Motor Vehicles Act; પો.સ્ટે. = police station; '
+    'અ.હે.કો. = armed head constable; હે.કો. = head constable; પો.કો. = police constable; પો.સ.ઇ. = PSI '
+    '(sub-inspector); પો.ઇ. = inspector; બ.નં. = buckle number; મો.નં. = mobile number; રજી.નં. = registration number; '
+    'મો.સા. = motorcycle; ઇસમ = person; સદરી = the said (person); તા. = date before a date, taluka before a place; '
+    'જી. = district; ગામ = village; ધરપકડ = arrest; જામીન = bail; ઇજા = injury; '
+    'Hindi: शिकायतकर्ता = complainant; अभियुक्त/आरोपी = accused; गवाह = witness; धारा = section; थाना = police station. '
+)
 TRANSLATION_PROMPT = (
     'Translate only the source into faithful English. Return the same passage id. '
     'Keep each ⟦TAG1⟧-style token exactly as written, at each occurrence. Do not expand it. '
@@ -92,8 +104,19 @@ TRANSLATION_PROMPT = (
     'reported speech, manner, doubt and ambiguity. Translate quantities into Arabic digits where possible. '
     'Use any neighbor text only to resolve references already clear in the source. Never copy neighbor facts, '
     'interpret what the law says, add explanations or complete gaps. For an ambiguous expression keep it ambiguous. '
+    'Translate every word into English; never return Gujarati or Hindi in Latin letters. '
     'Gujarati vocabulary examples: જોયા means saw, લઈ ગયા means took away, સાંભળ્યું means heard. '
-    'Hindi vocabulary examples: देखा means saw, सुना means heard, ले गया means took away.'
+    'Hindi vocabulary examples: देखा means saw, सुना means heard, ले गया means took away. '
+    + POLICE_TERMS
+)
+REVIEW_PROMPT = (
+    'You independently check a translation of one passage from an Indian police document into English. '
+    'Compare meaning, not style or word order. Report an issue only for a material difference: a person, action, '
+    'object, number, amount, date, time or place that is changed, missing or added; a lost or added negation; '
+    'changed certainty; a change in who said, saw or heard what; or source text left untranslated. '
+    'Tokens like ⟦TAG1⟧ are placeholders for protected values; the glossary gives their meaning. '
+    'For each issue give the slot and a short detail. Set faithful to true only when there are no issues. '
+    + POLICE_TERMS
 )
 FRAME_PROMPT = (
     'Extract every atomic material statement from this one passage. Evidence must be an exact continuous '
@@ -202,6 +225,20 @@ def _slot_keys(statement):
     return values
 
 
+ROMANIZED = regex.compile(r'\b(?:che|chhe|hatu|hati|hata|hoy|nathi|nahi|tatha|ane|thi|nu|ni|na|ne|ma|par|ke|jyare|'
+                           r'hai|tha|thi|aur|ki|ka|ko|se|mein)\b', regex.I)
+
+
+def _transliterated(text):
+    """Romanized Gujarati/Hindi: many diacritic letters (ā, ī, ṇ) or common Indic function words in Latin script."""
+    words = regex.findall(r'\p{L}+', text)
+    if len(words) < 6:
+        return False
+    marked = sum(bool(regex.search(r'[āīūṛṇṅñśṣḍṭḥṁēō]', word, regex.I)) for word in words)
+    function = len(ROMANIZED.findall(text))
+    return marked / len(words) > 0.15 or function / len(words) > 0.2
+
+
 def _structure(source, candidate, passage_id):
     expected = collections.Counter(TOKEN.findall(source))
     actual = collections.Counter(TOKEN.findall(candidate.english))
@@ -214,6 +251,8 @@ def _structure(source, candidate, passage_id):
         _check('English and length', not regex.search(r'[^\p{Script=Latin}\p{Common}\p{Inherited}]', candidate_text)
                and (input_length < 8 or 0.25 <= ratio <= 5),
                'The candidate uses English script and has a plausible length.', length_ratio=round(ratio, 2)),
+        _check('Translated, not transliterated', not _transliterated(candidate_text),
+               'The candidate is English rather than romanized Indic text.', 'statement'),
         _check('Protected values', expected == actual, 'Every protected value returns unchanged at each occurrence.',
                'quantity', expected=dict(expected), observed=dict(actual)),
     )
@@ -257,9 +296,59 @@ class Validator:
         record.update(verdict=verdict, reason=reason, slot=slot,
                       machine_ms=round(1000 * (time.monotonic() - started)),
                       question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
-        if verdict == 'pass':
+        if verdict == 'pass' and item.get('needs_review'):
+            record.update(verdict='review', question=None, officer_language=officer_language)
+        elif verdict == 'pass':
             record['checked_english'] = masker.restore(item['translations']['A'])
         return record
+
+    def check(self, passage, masker, context, officer_language):
+        """Run one passage through every layer, including model B's review."""
+        record = self.run(passage, masker, context, officer_language)
+        self.review([record])
+        return record
+
+    def review(self, records):
+        """L2: model B independently reviews model A's English for each record that passed L0, L1 and L3.
+
+        Called once for a whole batch so the GPU loads model B once rather than once per passage."""
+        inventory = None
+        for record in records:
+            if record['verdict'] != 'review':
+                continue
+            inventory = inventory or self.models.inventory()
+            item = record['attempts'][-1]
+            code = record['language']['language']
+            language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
+            started = time.monotonic()
+            try:
+                result = self.models.chat(self.models.b, 'Independent review', REVIEW_PROMPT,
+                                          {'language': language, 'source': record['masked_source'],
+                                           'english': item['translations']['A'], 'glossary': record['glossary']},
+                                          Review, item['calls'], inventory, 500)
+                issues = [issue.model_dump() for issue in result.issues]
+                ok = result.faithful and not issues
+                slot = issues[0]['slot'] if issues else 'statement'
+                _layer(item, 'L2', _check('Independent review', ok,
+                                          'Model B, from a different model family, found the English faithful.'
+                                          if ok else 'Model B found a material difference from the source.',
+                                          slot, issues=issues))
+                verdict = 'pass' if ok else 'clarify'
+                reason = 'Every required layer passed.' if ok else 'Independent review: ' + (
+                    issues[0]['detail'] if issues else 'the English is not faithful to the source.')
+            except ModelError as error:
+                _layer(item, 'Runtime', _check('Local inference', False, str(error), 'service'))
+                verdict, slot, reason = 'clarify', 'service', str(error)
+            item.update(verdict=verdict, reason=reason)
+            restore = {**record['vault'], **record['glossary']}
+            record.update(verdict=verdict, slot=slot, reason=reason,
+                          machine_ms=record['machine_ms'] + round(1000 * (time.monotonic() - started)),
+                          question=QUESTIONS[record.pop('officer_language')][slot] if verdict == 'clarify' else None)
+            if verdict == 'pass':
+                record['checked_english'] = TOKEN.sub(lambda m: restore.get(m[0], m[0]), item['translations']['A'])
+            else:
+                record.pop('officer_language', None)
+        return records
 
     def _attempt(self, passage, source, context, glossary, item, record, feedback):
         if len(passage['effective_source']) > MAX_PASSAGE:
@@ -288,50 +377,41 @@ class Validator:
             return 'clarify', 'language', 'The source language needs confirmation.'
 
         if language.language == 'en':
-            translations = {path: Translation(id=passage['id'], english=source) for path in ('A', 'B')}
+            translation = Translation(id=passage['id'], english=source)
             item['translation_method'] = 'English source carried through verbatim'
         else:
             # Verify model IDs as well as names so a local alias cannot impersonate independence.
-            if not models.get(self.models.a) or not models.get(self.models.b):
-                raise ModelError('Both local translation models must be available.')
-            if models[self.models.a] == models[self.models.b]:
-                raise ModelError('Translation paths must use two different local model versions.')
+            if not models_available(self.models, models):
+                raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mul': 'Code mixed'}.get(language.language, language.language)
-            data = {'id': passage['id'], 'source': source, 'language': label, 'language_code': language.language,
-                    'retry_feedback': feedback}
-            translations = {}
-            for path, model in [('A', self.models.a), ('B', self.models.b)]:
-                request = {**data, 'context_only': context} if path == 'A' else data
-                translations[path] = chat(model, f'Translation {path}', TRANSLATION_PROMPT, request, Translation, 900)
-            item['translation_method'] = 'Two independent local models'
+            translation = chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
+                               {'id': passage['id'], 'source': source, 'language': label,
+                                'language_code': language.language, 'retry_feedback': feedback,
+                                'context_only': context}, Translation, 900)
+            item['translation_method'] = 'Model A'
 
-        item['translations'] = {path: result.english for path, result in translations.items()}
-        l0 = [_check(f'Path {path} · {check["name"]}', check['ok'], check['detail'], check['slot'],
+        item['translations'] = {'A': translation.english}
+        l0 = [_check(f'Path A · {check["name"]}', check['ok'], check['detail'], check['slot'],
                      **{k: v for k, v in check.items() if k not in ('name', 'ok', 'detail', 'slot')})
-              for path, candidate in translations.items() for check in _structure(source, candidate, passage['id'])]
+              for check in _structure(source, translation, passage['id'])]
         if not _layer(item, 'L0', *l0):
             failure = next(check for check in l0 if not check['ok'])
             return 'retry', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
 
-        l1 = [{**check, 'name': f'Path {path} · {check["name"]}'}
-              for path, result in translations.items() for check in check_anchors(source, result.english)]
+        l1 = [{**check, 'name': f'Path A · {check["name"]}'} for check in check_anchors(source, translation.english)]
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
             return 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
 
-        a, b = translations['A'].english, translations['B'].english
-        if a == b:
-            _layer(item, 'L2', _check('Bidirectional equivalence', True, 'Both English strings are identical.'))
-            a_frames = None
+        a = translation.english
+        a_frames = None
+        if language.language == 'en':
+            _layer(item, 'L2', _check('Independent review', True, 'English source is carried through unchanged.'))
+        elif single_model(self.models):
+            _layer(item, 'L2', _check('Single model', True,
+                                      'One model is configured; L1 and L3 compare its English with the source.'))
         else:
-            a_frames = self._frames(chat, 'A', a, 'en', glossary, item)
-            b_frames = self._frames(chat, 'B', b, 'en', glossary, item)
-            if not _layer(item, 'L2', _check('English statement coverage',
-                                             _grounded(a, a_frames) and _grounded(b, b_frames),
-                                             'Exact evidence quotes cover both English candidates.')):
-                return 'retry', 'statement', 'The verifier did not account for all English statement text.'
-            if not self._compare_english(chat, item, a_frames, b_frames):
-                return 'clarify', 'statement', 'The English translations do not support each other in both directions.'
+            item['needs_review'] = True  # model B reviews after all model A work is done (see review())
 
         source_frames = self._frames(chat, 'source', source, language.language, glossary, item)
         # English is passed through exactly. The same source frame applies by identity.
@@ -361,36 +441,6 @@ class Validator:
                        'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 1350)
         item['frames'][label] = frames.model_dump()
         return frames
-
-    def _compare_english(self, chat, item, a_frames, b_frames):
-        a = [s.evidence for s in a_frames.statements]
-        b = [s.evidence for s in b_frames.statements]
-        if len(a) != len(b):
-            return _layer(item, 'L2', _check('Statement pairing', False,
-                                             'One candidate has unmatched statements.', counts=[len(a), len(b)]))
-        pairs = [(x, y) for x in a for y in b]
-        nonidentical = list(dict.fromkeys((x, y) for x, y in pairs if _compact(x) != _compact(y)))
-        scores = self.models.entailment([direction for x, y in nonidentical for direction in ((x, y), (y, x))]) if nonidentical else []
-        report = {}
-        for index, (x, y) in enumerate(nonidentical):
-            forward, reverse = scores[2 * index:2 * index + 2]
-            passed = all(s['entailment'] >= NLI_THRESHOLD for s in (forward, reverse))
-            borderline = all(s['contradiction'] < 0.15 and s['entailment'] >= 0.45 for s in (forward, reverse))
-            fallback = None
-            if borderline and not passed and len(pairs) <= 9:
-                result = chat(None, 'Borderline entailment',
-                              'Decide whether each statement entails the other in both directions. '
-                              'Every factual detail, role, uncertainty and negation must agree. Unknown means false.',
-                              {'A': x, 'B': y}, Entailment, 100)
-                fallback = result.model_dump()
-                passed = result.forward and result.reverse
-            report[x, y] = {'A': x, 'B': y, 'forward': forward, 'reverse': reverse,
-                            'fallback': fallback, 'ok': passed}
-        alignment = _match(a, b, lambda x, y: _compact(x) == _compact(y) or report[x, y]['ok'])
-        return _layer(item, 'L2', _check('Bidirectional entailment', alignment is not None,
-                                         'Every English statement must have a mutually entailed counterpart.',
-                                         nli_version=NLI_REVISION, threshold=NLI_THRESHOLD,
-                                         scores=list(report.values()), alignment=alignment))
 
     @staticmethod
     def _compare_source(item, source_frames, english_frames):

@@ -150,6 +150,12 @@ class Store:
             ''', (row['document_id'],)).fetchall()
             return dict(row), [dict(peer) for peer in peers]
 
+    def release(self, passage):
+        """Return a claimed passage to the queue without a result."""
+        with self.connection() as conn:
+            conn.execute("UPDATE passages SET status='queued' WHERE document_id=? AND id=? AND revision=? AND status='running'",
+                         (passage['document_id'], passage['id'], passage['revision']))
+
     def finish(self, passage, result):
         key = (passage['document_id'], passage['id'], passage['revision'])
         with self.connection() as conn:
