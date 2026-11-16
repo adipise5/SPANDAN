@@ -20,12 +20,12 @@ IDENTIFIERS = {
 }
 MARKERS = {
     # 'no' before '.', ':', '#', '-' or a digit is the abbreviation for number ("FIR No. 12"), not a negation.
-    'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહિ|વગર|ન',
+    'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહી|નહિ|નહોતો|નહોતી|નહોતું|નહોતા|વગર|ન',
                  r"not|never|no(?!\s*[.:#-]|\s*\d)|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
     'approximation': ('लगभग|करीब|तकरीबन|आसपास', 'લગભગ|આશરે|આસપાસ', 'approximately|about|around|roughly|or so'),
     'uncertainty': ('शायद|संभवतः|मुझे लगता है|मुझे शक है', 'કદાચ|સંભવતઃ|મને લાગે છે|મને શંકા છે', r"maybe|perhaps|possibly|might|may|I think|I suspect|I am unsure|I'm unsure|I am not sure"),
     'reported speech': ('बताया कि|कहा कि|बताया|कहा|सुना|अनुसार|मुताबिक',
-                        'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું|મુજબ|પ્રમાણે',
+                        'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું|મુજબની|મુજબનું|મુજબના|મુજબ|પ્રમાણે',
                         'told|said|reported|according to|as per|heard'),
 }
 WORDS = {
@@ -207,17 +207,42 @@ def marker_anchors(text):
     return [category for _, category in sorted(markers)]
 
 
+def digit_numbers(text):
+    """Every number written in digits, normalised: '૦૮/૩૦' -> 8, 30; '5,000' -> 5000; English month names -> numbers."""
+    text = ENUMERATOR.sub(' ', _ascii_digits(TOKEN.sub(' ', text))).casefold()
+    numbers = [_number(match) for match in re.findall(r'\d+(?:,\d{2,3})*(?:\.\d+)?', text)]
+    numbers += [str(MONTHS[month]) for month in re.findall(r'\b(' + '|'.join(
+        m for m in MONTHS if m.isascii()) + r')\b', text)]
+    return collections.Counter(numbers)
+
+
+def money(text):
+    return [value for role, value in value_anchors(text) if role == 'amount']
+
+
+# Markers whose loss is critical in both directions; for the others the English must keep what the source has.
+STRICT_MARKERS = ('polarity',)
+
+
 def check_anchors(source, candidate):
-    expected_values, actual_values = value_anchors(source), value_anchors(candidate)
+    """L1: no number written in digits may be dropped or changed, amounts keep their order, and meaning markers
+    survive. Number words, times written in words and other additions are judged by model B (L2)."""
+    expected, observed = digit_numbers(source), digit_numbers(candidate)
+    missing = expected - observed
+    expected_money, observed_money = money(source), money(candidate)
     expected_markers, actual_markers = marker_anchors(source), marker_anchors(candidate)
+    lost = collections.Counter(expected_markers) - collections.Counter(actual_markers)
+    added = {label: n for label, n in (collections.Counter(actual_markers) - collections.Counter(expected_markers)).items()
+             if label in STRICT_MARKERS}
+    marker_slot = next((slot for label, slot in [('polarity', 'polarity'), ('reported speech', 'evidentiality'),
+                                                 ('uncertainty', 'certainty'), ('approximation', 'certainty')]
+                        if label in lost or label in added), 'statement')
     return [
-        {'name': 'Values and roles', 'ok': expected_values == actual_values,
-         'detail': 'Numbers, amounts, dates and times retain their role and order.',
-         'expected': expected_values, 'observed': actual_values, 'slot': 'quantity'},
-        {'name': 'Meaning markers', 'ok': expected_markers == actual_markers,
-         'detail': 'Negation, approximation, uncertainty and reported-speech markers match in order.',
-         'expected': expected_markers, 'observed': actual_markers, 'slot': next(
-             (slot for label, slot in [('polarity', 'polarity'), ('reported speech', 'evidentiality'),
-                                       ('uncertainty', 'certainty'), ('approximation', 'certainty')]
-              if expected_markers.count(label) != actual_markers.count(label)), 'statement')},
+        {'name': 'Values and roles', 'ok': not missing and [v for v in observed_money if v in expected_money] == expected_money,
+         'detail': 'Every number in the source appears in the English, and amounts keep their order.',
+         'expected': sorted(expected.elements()), 'observed': sorted(observed.elements()),
+         'missing': sorted(missing.elements()), 'slot': 'quantity'},
+        {'name': 'Meaning markers', 'ok': not lost and not added,
+         'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
+         'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
     ]

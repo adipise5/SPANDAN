@@ -11,9 +11,6 @@ from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, value_anc
 
 VALIDATOR_VERSION = 'typed-validator-v2'
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
-CRITICAL = ('speaker', 'evidentiality', 'polarity', 'actor', 'act', 'object', 'quantity')
-MAJOR = ('certainty', 'time', 'place', 'manner', 'tense')
-SLOTS = CRITICAL + MAJOR
 LANGUAGE_MINIMUM = 0.85
 LANGUAGES = {'en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or',
              'as', 'ks', 'kok', 'ne', 'sa', 'sd', 'mai', 'doi', 'brx', 'mni', 'sat', 'si', 'mul'}
@@ -100,6 +97,7 @@ POLICE_TERMS = (
 TRANSLATION_PROMPT = (
     'Translate only the source into faithful English. Return the same passage id. '
     'Keep each ⟦TAG1⟧-style token exactly as written, at each occurrence. Do not expand it. '
+    'Never add a ⟦…⟧ token that is not in the source. '
     'Transliterate proper names. Preserve speaker, tense, roles, amounts, dates, negation, '
     'reported speech, manner, doubt and ambiguity. Translate quantities into Arabic digits where possible. '
     'Use any neighbor text only to resolve references already clear in the source. Never copy neighbor facts, '
@@ -174,27 +172,6 @@ def passed_all_layers(result):
     )
 
 
-def _match(left, right, accepts):
-    """Find a one-to-one matching, even when several statements look similar."""
-    if len(left) != len(right):
-        return None
-    owners = {}
-
-    def assign(index, seen):
-        for other, item in enumerate(right):
-            if other in seen or not accepts(left[index], item):
-                continue
-            seen.add(other)
-            if other not in owners or assign(owners[other], seen):
-                owners[other] = index
-                return True
-        return False
-
-    return sorted((i, j) for j, i in owners.items()) if all(
-        assign(i, set()) for i in range(len(left))
-    ) else None
-
-
 def _grounded(text, frames):
     compact = _compact(text)
     covered = set()
@@ -206,23 +183,6 @@ def _grounded(text, frames):
         covered.update(range(start, start + len(quote)))
     return all(index in covered for index, char in enumerate(compact)
                if unicodedata.category(char)[0] in 'LMN')
-
-
-def _slot_keys(statement):
-    values = {slot: _key(getattr(statement, slot)) for slot in SLOTS}
-    quantity = value_anchors(values['quantity'])
-    if len(quantity) == 1 and regex.fullmatch(r'[\p{L}\d,.\s-]+', values['quantity']):
-        values['quantity'] = quantity[0][1]
-    # Move an explicit leading object count into the quantity field.
-    embedded = regex.fullmatch(r'(\d+|[a-z]+) (.+)', values['object'])
-    if embedded and (embedded[1].isdigit() or embedded[1] in WORDS):
-        count = value_anchors(embedded[1])
-        if len(count) == 1 and values['quantity'] in ('', count[0][1]):
-            values['quantity'], values['object'] = count[0][1], embedded[2]
-    evidence_counts = value_anchors(statement.evidence)
-    if not values['quantity'] and len(evidence_counts) == 1 and evidence_counts[0][0] == 'quantity':
-        values['quantity'] = evidence_counts[0][1]
-    return values
 
 
 ROMANIZED = regex.compile(r'\b(?:che|chhe|hatu|hati|hata|hoy|nathi|nahi|tatha|ane|thi|nu|ni|na|ne|ma|par|ke|jyare|'
@@ -237,6 +197,22 @@ def _transliterated(text):
     marked = sum(bool(regex.search(r'[āīūṛṇṅñśṣḍṭḥṁēō]', word, regex.I)) for word in words)
     function = len(ROMANIZED.findall(text))
     return marked / len(words) > 0.15 or function / len(words) > 0.2
+
+
+def _script_language(spans):
+    """Decide the language from the script when it is unambiguous; otherwise return None and ask model A."""
+    counts = collections.Counter()
+    for span in spans:
+        if span['script'] not in ('Common', 'Other'):
+            counts[span['script']] += span['end'] - span['start']
+    total = sum(counts.values())
+    if not total:
+        return None
+    if counts['Gujarati'] / total >= 0.6:
+        return Language(language='gu', confidence=0.95)
+    if counts['Latin'] / total >= 0.98:
+        return Language(language='en', confidence=0.95)
+    return None  # Devanagari can be Hindi, Marathi or Nepali; mixed text needs a model
 
 
 def _structure(source, candidate, passage_id):
@@ -263,6 +239,9 @@ class Validator:
         self.models = models
 
     def run(self, passage, masker, context, officer_language):
+        """Phase A (model A, the writer): language, translation, then the rule checks L0 and L1.
+
+        A passage that clears phase A gets verdict 'review' and waits for review() (model B, the checker)."""
         original = passage['effective_source']
         source = masker.mask(original)
         record = {
@@ -283,7 +262,7 @@ class Validator:
             item = {'number': attempt, 'checks': [], 'calls': [], 'translations': {}, 'frames': {}}
             record['attempts'].append(item)
             try:
-                verdict, slot, reason = self._attempt(passage, source, context, masker.glossary, item, record, feedback)
+                verdict, slot, reason = self._write(passage, source, context, item, record, feedback)
             except ModelError as error:
                 verdict, slot, reason = 'retry', 'service', str(error)
                 _layer(item, 'Runtime', _check('Local inference', False, reason, slot))
@@ -296,61 +275,85 @@ class Validator:
         record.update(verdict=verdict, reason=reason, slot=slot,
                       machine_ms=round(1000 * (time.monotonic() - started)),
                       question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
-        if verdict == 'pass' and item.get('needs_review'):
-            record.update(verdict='review', question=None, officer_language=officer_language)
-        elif verdict == 'pass':
-            record['checked_english'] = masker.restore(item['translations']['A'])
+        if verdict == 'review':
+            record['officer_language'] = officer_language
         return record
 
     def check(self, passage, masker, context, officer_language):
-        """Run one passage through every layer, including model B's review."""
+        """Run one passage through both phases."""
         record = self.run(passage, masker, context, officer_language)
         self.review([record])
         return record
 
     def review(self, records):
-        """L2: model B independently reviews model A's English for each record that passed L0, L1 and L3.
+        """Phase B (model B, the checker): L3 source comparison and L2 independent review.
 
-        Called once for a whole batch so the GPU loads model B once rather than once per passage."""
+        Called once for a whole batch so an 8 GB GPU loads model B once rather than once per passage."""
         inventory = None
         for record in records:
             if record['verdict'] != 'review':
                 continue
             inventory = inventory or self.models.inventory()
             item = record['attempts'][-1]
-            code = record['language']['language']
-            language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
             started = time.monotonic()
             try:
-                result = self.models.chat(self.models.b, 'Independent review', REVIEW_PROMPT,
-                                          {'language': language, 'source': record['masked_source'],
-                                           'english': item['translations']['A'], 'glossary': record['glossary']},
-                                          Review, item['calls'], inventory, 500)
-                issues = [issue.model_dump() for issue in result.issues]
-                ok = result.faithful and not issues
-                slot = issues[0]['slot'] if issues else 'statement'
-                _layer(item, 'L2', _check('Independent review', ok,
-                                          'Model B, from a different model family, found the English faithful.'
-                                          if ok else 'Model B found a material difference from the source.',
-                                          slot, issues=issues))
-                verdict = 'pass' if ok else 'clarify'
-                reason = 'Every required layer passed.' if ok else 'Independent review: ' + (
-                    issues[0]['detail'] if issues else 'the English is not faithful to the source.')
+                verdict, slot, reason = self._check(record, item, inventory)
             except ModelError as error:
                 _layer(item, 'Runtime', _check('Local inference', False, str(error), 'service'))
                 verdict, slot, reason = 'clarify', 'service', str(error)
             item.update(verdict=verdict, reason=reason)
-            restore = {**record['vault'], **record['glossary']}
+            officer_language = record.pop('officer_language', 'en')
             record.update(verdict=verdict, slot=slot, reason=reason,
                           machine_ms=record['machine_ms'] + round(1000 * (time.monotonic() - started)),
-                          question=QUESTIONS[record.pop('officer_language')][slot] if verdict == 'clarify' else None)
+                          question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
             if verdict == 'pass':
+                restore = {**record['vault'], **record['glossary']}
                 record['checked_english'] = TOKEN.sub(lambda m: restore.get(m[0], m[0]), item['translations']['A'])
-            else:
-                record.pop('officer_language', None)
         return records
 
-    def _attempt(self, passage, source, context, glossary, item, record, feedback):
+    def _check(self, record, item, inventory):
+        def chat(model, role, instruction, data, schema, budget=700):
+            return self.models.chat(self.models.b, role, instruction, data, schema, item['calls'], inventory, budget)
+
+        source, english = record['masked_source'], item['translations']['A']
+        code = record['language']['language']
+        glossary = record['glossary']
+        # L3: model B breaks the checked English into statements, each tied to an exact quote. The claims stage
+        # uses these statements. (Comparing statements extracted separately from Gujarati and English, slot by
+        # slot, failed on correct translations in the real-document test; L2 judges source fidelity instead.)
+        for frame_attempt in range(2):  # one retry if the statements miss part of the text
+            english_frames = self._frames(chat, 'A', english, 'en', glossary, item)
+            covered = _grounded(english, english_frames)
+            if covered or frame_attempt:
+                break
+        if not _layer(item, 'L3', _check('English statement coverage', covered,
+                                         'Every part of the English is covered by an exactly quoted statement.')):
+            return 'clarify', 'statement', 'The checker could not account for every statement in the English.'
+        if not _layer(item, 'L3', _check('Factual ambiguity', not english_frames.ambiguous,
+                                         'The checker found no unresolved ambiguity.')):
+            return 'clarify', 'statement', 'The checker found an unresolved ambiguity.'
+
+        if code == 'en':
+            _layer(item, 'L2', _check('Independent review', True, 'English source is carried through unchanged.'))
+            return 'pass', 'statement', 'Every required layer passed.'
+        if single_model(self.models):
+            _layer(item, 'L2', _check('Single model', True,
+                                      'One model is configured; L1 and L3 compare its English with the source.'))
+            return 'pass', 'statement', 'Every required layer passed.'
+        language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
+        result = chat(None, 'Independent review', REVIEW_PROMPT,
+                      {'language': language, 'source': source, 'english': english, 'glossary': glossary}, Review, 500)
+        issues = [issue.model_dump() for issue in result.issues]
+        ok = result.faithful and not issues
+        slot = issues[0]['slot'] if issues else 'statement'
+        _layer(item, 'L2', _check('Independent review', ok,
+                                  'Model B, from a different model family, found the English faithful.'
+                                  if ok else 'Model B found a material difference from the source.', slot, issues=issues))
+        if ok:
+            return 'pass', 'statement', 'Every required layer passed.'
+        return 'clarify', slot, 'Independent review: ' + (issues[0]['detail'] if issues else 'the English is not faithful.')
+
+    def _write(self, passage, source, context, item, record, feedback):
         if len(passage['effective_source']) > MAX_PASSAGE:
             return 'clarify', 'length', 'The passage exceeds the supported verification window.'
         if TOKEN.search(passage['effective_source']):
@@ -358,16 +361,13 @@ class Validator:
         models = self.models.inventory()
         trace = item['calls']
 
-        def chat(model, role, instruction, data, schema, budget=700):
-            return self.models.chat(model or self.models.verifier, role, instruction, data, schema, trace, models, budget)
-
         if passage['language_override']:
-            override = passage['language_override']
-            language = Language(language=override, confidence=1.0)
+            language = Language(language=passage['language_override'], confidence=1.0)
         else:
-            language = chat(self.models.verifier, 'Language identification', LANGUAGE_PROMPT,
-                            {'passage': source, 'scripts': sorted({span['script'] for span in record['script_spans']
-                                                                   if span['script'] != 'Common'})}, Language, 100)
+            language = _script_language(record['script_spans']) or self.models.chat(
+                self.models.a, 'Language identification', LANGUAGE_PROMPT,
+                {'passage': source, 'scripts': sorted({span['script'] for span in record['script_spans']
+                                                       if span['script'] != 'Common'})}, Language, trace, models, 100)
         record['language'] = {**language.model_dump(), 'confirmed': bool(passage['language_override'])}
         valid_language = language.language in LANGUAGES and language.confidence >= LANGUAGE_MINIMUM
         if language.language == 'en' and regex.search(r'[^\p{Script=Latin}\p{Common}\p{Inherited}]', TOKEN.sub('', source)):
@@ -384,10 +384,10 @@ class Validator:
             if not models_available(self.models, models):
                 raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mul': 'Code mixed'}.get(language.language, language.language)
-            translation = chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
-                               {'id': passage['id'], 'source': source, 'language': label,
-                                'language_code': language.language, 'retry_feedback': feedback,
-                                'context_only': context}, Translation, 900)
+            translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
+                                           {'id': passage['id'], 'source': source, 'language': label,
+                                            'language_code': language.language, 'retry_feedback': feedback},
+                                           Translation, trace, models, 900)
             item['translation_method'] = 'Model A'
 
         item['translations'] = {'A': translation.english}
@@ -402,36 +402,7 @@ class Validator:
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
             return 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
-
-        a = translation.english
-        a_frames = None
-        if language.language == 'en':
-            _layer(item, 'L2', _check('Independent review', True, 'English source is carried through unchanged.'))
-        elif single_model(self.models):
-            _layer(item, 'L2', _check('Single model', True,
-                                      'One model is configured; L1 and L3 compare its English with the source.'))
-        else:
-            item['needs_review'] = True  # model B reviews after all model A work is done (see review())
-
-        source_frames = self._frames(chat, 'source', source, language.language, glossary, item)
-        # English is passed through exactly. The same source frame applies by identity.
-        if language.language == 'en':
-            a_frames = source_frames
-            item['frames']['A'] = source_frames.model_dump()
-        elif a_frames is None:
-            a_frames = self._frames(chat, 'A', a, 'en', glossary, item)
-        coverage_note = ('The source frame covers the unchanged English text.' if language.language == 'en' else
-                         'Separately extracted frames account for the source and checked English.')
-        if not _layer(item, 'L3', _check('Source and English evidence coverage',
-                                         _grounded(source, source_frames) and _grounded(a, a_frames), coverage_note)):
-            return 'retry', 'statement', 'The verifier did not account for all source or English statement text.'
-        if not _layer(item, 'L3', _check('Factual ambiguity', not (source_frames.ambiguous or a_frames.ambiguous),
-                                         'The verifier found no unresolved ambiguity.')):
-            return 'clarify', 'statement', 'The verifier found an unresolved ambiguity.'
-        failure = self._compare_source(item, source_frames, a_frames)
-        if failure:
-            return 'clarify', failure, f'The source and English disagree on the {failure} slot.'
-        return 'pass', 'statement', 'Every required layer passed.'
+        return 'review', 'statement', 'Waiting for the independent check.'
 
     @staticmethod
     def _frames(chat, label, text, language, glossary, item):
@@ -441,25 +412,3 @@ class Validator:
                        'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 1350)
         item['frames'][label] = frames.model_dump()
         return frames
-
-    @staticmethod
-    def _compare_source(item, source_frames, english_frames):
-        source = [_slot_keys(statement) for statement in source_frames.statements]
-        english = [_slot_keys(statement) for statement in english_frames.statements]
-        if len(source) != len(english):
-            _layer(item, 'L3', _check('Statement count', False, 'The source and English have different statement counts.',
-                                      counts=[len(source), len(english)]))
-            return 'statement'
-        alignment = _match(source, english, lambda a, b: a == b)
-        if alignment is None:
-            closest = min(((a, b) for a in source for b in english if a != b),
-                          key=lambda pair: sum(pair[0][s] != pair[1][s] for s in SLOTS),
-                          default=None)
-            mismatches = [s for s in SLOTS if closest and closest[0][s] != closest[1][s]]
-            slot = mismatches[0] if mismatches else 'statement'
-            _layer(item, 'L3', _check('Material slots', False, 'No one-to-one slot match exists.',
-                                      slot, differing_slots=mismatches))
-            return slot
-        _layer(item, 'L3', _check('Material slots', True, 'All critical and major slots match by statement.',
-                                  alignment=alignment, compared_slots=SLOTS))
-        return None

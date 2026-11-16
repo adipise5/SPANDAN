@@ -167,12 +167,13 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(passed_all_layers(result))
         self.assertIn('Independent review', [c['name'] for c in result['attempts'][-1]['checks']])
 
-    def test_source_check_holds_a_wrong_slot_before_review(self):
+    def test_statements_come_from_the_english_and_source_fidelity_from_review(self):
         result = self.run_passage(FixedModels())
-        self.assertEqual((result['verdict'], result['slot']), ('clarify', 'object'))
+        self.assertEqual(result['verdict'], 'pass')
         roles = [call['role'] for attempt in result['attempts'] for call in attempt['calls']]
-        self.assertNotIn('Independent review', roles)
-        self.assertNotIn('checked_english', result)
+        self.assertIn('Frame A', roles)
+        self.assertNotIn('Frame source', roles)
+        self.assertIn('Independent review', roles)
 
     def test_handoff_gate_requires_all_four_recorded_layers(self):
         result = {'verdict': 'pass', 'checked_english': 'I saw a red car.', 'attempts': [

@@ -181,6 +181,25 @@ def _fragment(text):
     return len(text) < SHORT_FRAGMENT and (not TERMINAL.search(text) or (INDIC.search(text) and len(text) < 25))
 
 
+def _split_long(block, spans):
+    """Split a passage longer than the verification window at the last clause break (comma, semicolon) before it.
+
+    Real FIR narratives often run one comma-chained sentence for well over 750 characters."""
+    result = []
+    for start, end in spans:
+        while end - start > MAX_PASSAGE:
+            window = block[start:start + MAX_PASSAGE]
+            cut = max(window.rfind(mark) for mark in (',', ';', '،', ' –', ' -'))
+            cut = cut + 1 if cut > MAX_PASSAGE // 3 else window.rfind(' ')
+            if cut <= 0:
+                break
+            result.append((start, start + cut))
+            start += cut
+            start += len(block[start:end]) - len(block[start:end].lstrip())
+        result.append((start, end))
+    return result
+
+
 def _merge_fragments(block, spans):
     """Join short fragments to a neighbouring passage so each passage carries enough context."""
     merged = []
@@ -218,7 +237,7 @@ def segment(blocks):
                 page_passages[-1] = (page_passages[-1][0], end)
             else:
                 page_passages.append((start, end))
-        page_passages = _merge_fragments(block, page_passages)
+        page_passages = _split_long(block, _merge_fragments(block, page_passages))
         for start, end in page_passages:
             raw = block[start:end]
             passages.append({'id': f'H{len(passages) + 1:02}', 'page': page, 'start': offset + start,

@@ -15,7 +15,7 @@ def main():
     models = LocalModels()
     try:
         installed = models.inventory()
-        for model in dict.fromkeys((models.a, models.b, models.verifier)):
+        for model in dict.fromkeys((models.a, models.b)):
             if model.endswith('-cloud') or ':cloud' in model:
                 raise SystemExit('Select downloadable local Ollama models.')
             if model not in installed:

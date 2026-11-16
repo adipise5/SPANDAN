@@ -89,11 +89,11 @@ def models_available(models, inventory):
 
 class LocalModels:
     def __init__(self):
-        self.a = os.environ.get('SPANDAN_MODEL_A', 'qwen3:8b')
-        # Leave SPANDAN_MODEL_B unset for single-model mode (the default).
-        self.b = os.environ.get('SPANDAN_MODEL_B') or self.a
-        self.verifier = os.environ.get('SPANDAN_VERIFIER', self.a)
-        self.client = httpx.Client(base_url=OLLAMA, trust_env=False, timeout=httpx.Timeout(55, connect=2))
+        # Model A writes (translation, claim extraction); model B, from a different family, checks.
+        # Chosen in a bake-off on real Gujarati FIRs: see docs/REAL_DOCUMENT_TEST.md.
+        self.a = os.environ.get('SPANDAN_MODEL_A', 'gemma3:12b')
+        self.b = os.environ.get('SPANDAN_MODEL_B', 'qwen3:8b')
+        self.client = httpx.Client(base_url=OLLAMA, trust_env=False, timeout=httpx.Timeout(300, connect=2))
 
     def close(self):
         self.client.close()
