@@ -1,0 +1,61 @@
+# Setup and configuration
+
+## Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SPANDAN_PORT` | `8765` | Port on 127.0.0.1 |
+| `SPANDAN_DATA_DIR` | `data` | Case database, uploads and pipeline checkpoints. One app process per folder |
+| `SPANDAN_MODEL_A` / `SPANDAN_MODEL_B` | `qwen2.5:3b` / `llama3.2:3b` | Two different local Ollama models |
+| `SPANDAN_VERIFIER` | model A | Model used for language ID and statement frames |
+| `SPANDAN_NLI_DIR` | `models/nli` | MiniLM NLI model (downloaded by `spandan.setup_models`) |
+| `SPANDAN_KB_DIR` | unset | Validated legal KB. Required for sections, FIR, plan and report |
+| `SPANDAN_EMBED_MODEL` | unset | Optional Ollama embedding model to add meaning search to section retrieval |
+| `SPANDAN_MODE` | `demo` | `pilot` turns on accounts and a signed KB |
+
+## Legal knowledge base
+
+Build and validate a KB with `python -m spandan.kb` (see
+[KB_PIPELINE.md](KB_PIPELINE.md)). Later stages read these optional objects
+from approved rows:
+
+- **FIR template.** `fir/fir_fields.jsonl` and `fir/drafting_rules.jsonl`.
+  The `filled_from` keys `approved_sections`, `offence_date`, `received_at`,
+  `narrative` and `occurrence_place` fill automatically. Other fields need
+  officer input.
+- **Investigation steps.** Add `investigation` to a row in
+  `procedure/procedure_rules.jsonl` with `instructions`, `prerequisites`,
+  `fields` (`id`, `label`, `kind`, `required`), `attachment_kinds`,
+  `due_days_after_registration` and `requires_confirmation`. An empty
+  `applies_to` list makes the step general.
+- **Police report.** Add one approved procedure row with a `report_template`
+  object (`fields`). Evidence requirements can declare `annexure_kind` and
+  `applies_to_elements`.
+
+## Pilot mode
+
+Pilot mode adds sign-in, four roles and a signed KB. Use a new data folder.
+
+| Variable | Value |
+|---|---|
+| `SPANDAN_MODE` | `pilot` |
+| `SPANDAN_PILOT_ACCOUNTS` | JSON file with a bootstrap admin: `{"admin": {"role": "admin", "password_hash": "…"}}`. Create the hash with `spandan.pilot.password_hash` |
+| `SPANDAN_KB_REVIEW_KEY` | Public key (PEM) that verifies `RELEASE.sig` |
+| `SPANDAN_KB_REVIEW_DIR` | Draft KB for the legal review workspace |
+
+| Role | Can do |
+|---|---|
+| Investigating officer | Opens complaints, works assigned cases in their station, records registration, grants case access |
+| Legal authority | Reviews KB rows, approves FIR drafts and reports, supervises |
+| Translation reviewer | Compares source and machine translation on assigned cases |
+| Administrator | Manages accounts only, with no access to case content |
+
+To sign a reviewed release, set `status` to `approved` and `reviewed_by` in
+`RELEASE.json`, then sign it away from the workstation:
+
+```sh
+openssl dgst -sha256 -sign review-private.pem -out RELEASE.sig RELEASE.json
+```
+
+Use fictional data until the models, the KB and the workstation have been
+evaluated and approved.

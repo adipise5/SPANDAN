@@ -54,6 +54,9 @@ AUTOMATIC = {
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
+# Which officer gates may start which automatic action.
+ALLOWED = {'review_fir': ('analyze', 'check_impact'), 'start_plan': ('check_impact',), 'investigate': ('check_impact',),
+           'police_report': ('check_impact',)}
 
 
 def _recent(old, new):
@@ -253,10 +256,14 @@ def _gate(name):
     def node(state: CaseState):
         decision = interrupt({'stage': name, 'waiting_for': GATES[name]}) or {}
         action = decision.get('action', 'recheck')
-        update = {'stage': name, 'request': decision if action in ACTIONS else None}
-        if action != 'recheck':
-            update['log'] = _log(name, action=action, by=decision.get('officer'))
-        return Command(goto=ACTIONS.get(action, 'verify_translation'), update=update)
+        if action == 'recheck':
+            return Command(goto='verify_translation', update={'stage': name})
+        if action not in ALLOWED.get(name, ()):
+            refused = {'request_id': decision.get('id'), 'error': {
+                'status': 409, 'detail': f'Finish "{GATES[name]}" before running this step.'}}
+            return Command(goto='verify_translation', update={'stage': name, 'outcome': refused})
+        return Command(goto=ACTIONS[action], update={'stage': name, 'request': decision,
+                                                      'log': _log(name, action=action, by=decision.get('officer'))})
     node.__name__ = name
     return node
 
@@ -269,7 +276,8 @@ def build():
         graph.add_node(name, _action_node(name))
         graph.add_edge(name, 'verify_translation')
     for name in GATES:
-        graph.add_node(name, _gate(name), destinations=('verify_translation', *ACTIONS.values()))
+        actions = tuple(ACTIONS[action] for action in ALLOWED.get(name, ()))
+        graph.add_node(name, _gate(name), destinations=('verify_translation', *actions))
     graph.add_edge(START, 'verify_translation')
     graph.add_edge('verify_translation', 'extract_claims')
     graph.add_conditional_edges('extract_claims', next_gate, ['verify_translation', *GATES, END])
