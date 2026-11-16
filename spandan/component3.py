@@ -363,8 +363,12 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
         not pair[1]['sections_confirmed_by_expert'], pair[1]['outcome'] == 'unknown', -pair[0], pair[1]['case_id']))[:5]]
     result['questions'] = list(dict.fromkeys(result['questions']))
     result['routes'] = routing(result['findings'], rows('procedure/procedure_rules.jsonl'), jurisdiction)
-    result['fir_fields'] = [r for r in rows('fir/fir_fields.jsonl') if r['status'] == 'approved']
-    result['drafting_rules'] = [r for r in rows('fir/drafting_rules.jsonl') if r['status'] == 'approved']
+    # Pilot releases contain approved rows only (see load_release). A demo may use a draft template, which the
+    # workspace labels as not legally approved.
+    result['fir_fields'] = [r for r in rows('fir/fir_fields.jsonl') if r['status'] in ('approved', 'draft', 'ready_for_review')]
+    result['drafting_rules'] = [r for r in rows('fir/drafting_rules.jsonl')
+                                if r['status'] in ('approved', 'draft', 'ready_for_review')]
+    result['template_approved'] = all(r['status'] == 'approved' for r in result['fir_fields'] + result['drafting_rules'])
     return result
 
 

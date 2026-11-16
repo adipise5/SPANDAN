@@ -13,6 +13,9 @@ from .pipeline import PipelineError, _extract_document, _file_sha256, _inside
 from .schema import ProvisionRow
 
 
+PAGE_JOIN = ' … '
+
+
 class Span(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     start: int = Field(ge=0)
@@ -30,7 +33,7 @@ class ProvisionBoundary(BaseModel):
     effective_from: str
     effective_to: str | None = None
     version: int = 1
-    body: Span
+    body: Span | list[Span]  # several spans when printing artefacts (page headers, margin notes) interrupt a section
     provisos: list[Span] = Field(default_factory=list)
     explanations: list[Span] = Field(default_factory=list)
     illustrations: list[Span] = Field(default_factory=list)
@@ -60,6 +63,9 @@ def import_statute(root, manifest_path):
         raise PipelineError('Extracted text differs from the registered original. Run extract again.')
 
     def get_text(span):
+        if isinstance(span, list):
+            # Pieces separated by page breaks; each stays verbatim, joined with PAGE_JOIN.
+            return PAGE_JOIN.join(get_text(part) for part in span)
         if not span.start < span.end <= len(text):
             raise PipelineError('Statute boundary is outside the extracted text.')
         value = re.sub(r'(?m)^--- PAGE \d+ ---$', '', text[span.start:span.end]).strip()

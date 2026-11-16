@@ -124,6 +124,21 @@ RULE_PATHS = {
 }
 
 OFFENCE_KINDS = {'offence', 'punishment', 'offence_definition', 'penalty'}
+# Tables a draft release may leave empty; an empty one is reported as a warning, not an error.
+OPTIONAL_TABLES = {
+    'interpretation/judgments.jsonl', 'cases/historical_cases.jsonl', 'tests/golden_cases.jsonl',
+    'law/old_new_map.jsonl', 'law/special_law_detection.jsonl', 'language/glossary.jsonl',
+    'law/exceptions.jsonl', 'law/neighbours.jsonl', 'procedure/evidence_requirements.jsonl',
+}
+
+
+def load_scope(root):
+    """Offences this release covers, from scope.json. None means every BNS offence is in scope."""
+    path = Path(root) / 'scope.json'
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding='utf-8'))
+    return set(data.get('offences', []))
 ACTIVE_STATUSES = {'draft', 'approved', 'conflict', 'ready_for_review'}
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 OLD_PROVISION = re.compile(r'^(?:IPC|CrPC|IEA|Evidence(?: Act)?):', re.I)
@@ -227,7 +242,10 @@ def _load_rows(
                 else:
                     global_ids[identity] = row
         if populated == 0:
-            report.add('error', 'file.empty', 'Required JSONL file contains no rows.', path=relative)
+            if relative in OPTIONAL_TABLES:
+                report.add('warning', 'file.empty_optional', 'Optional JSONL file contains no rows.', path=relative)
+            else:
+                report.add('error', 'file.empty', 'Required JSONL file contains no rows.', path=relative)
     return loaded
 
 
@@ -546,7 +564,9 @@ def _statute_text_checks(
                 continue
             entries = values if isinstance(values, list) else [values]
             for index, value in enumerate(entries):
-                if value and not any(_normalise_text(str(value)) in corpus for corpus in corpora):
+                # ' … ' joins verbatim pieces that a page break separated; each piece must be present.
+                pieces = [piece for piece in str(value).split(' … ') if piece.strip()] if value else []
+                if value and not all(any(_normalise_text(piece) in corpus for corpus in corpora) for piece in pieces):
                     report.add(
                         'error', 'statute.text_mismatch',
                         'Statutory text is not present verbatim (ignoring extraction whitespace) in its cited source.',
@@ -571,7 +591,7 @@ def _source_text(root: Path, source: Mapping[str, Any]) -> str | None:
         return None
 
 
-def _coverage_checks(data: Mapping[str, list[_Row]], report: ValidationReport) -> None:
+def _coverage_checks(data: Mapping[str, list[_Row]], report: ValidationReport, scope=None) -> None:
     provisions = {row.identifier: row for row in _rows(data, 'law/provisions.jsonl') if row.identifier}
     for act in ('BNS', 'BNSS', 'BSA'):
         if not any(row.data.get('act') == act for row in provisions.values()):
@@ -589,6 +609,17 @@ def _coverage_checks(data: Mapping[str, list[_Row]], report: ValidationReport) -
         identifier for identifier, row in provisions.items()
         if str(row.data.get('act', '')).upper() == 'BNS' and _key(row.data.get('kind')) in OFFENCE_KINDS
     }
+    if scope is not None:
+        unknown = sorted(scope - bns_offences)
+        for provision in unknown:
+            report.add('error', 'scope.unknown', 'scope.json names a provision that is not a BNS offence.',
+                       path='scope.json', row_id=provision)
+        outside = sorted(bns_offences - scope)
+        if outside:
+            report.add('info', 'coverage.out_of_scope',
+                       f'{len(outside)} BNS offences are outside this release scope; analysis withholds them.',
+                       path='scope.json', count=len(outside))
+        bns_offences = bns_offences & scope
     for provision in sorted(bns_offences - schedule_by_provision):
         row = provisions[provision]
         report.add(
@@ -927,7 +958,7 @@ def validate_kb(
     _link_checks(data, report)
     _duplicate_checks(data, report)
     _statute_text_checks(folder, data, sources, report)
-    _coverage_checks(data, report)
+    _coverage_checks(data, report, load_scope(folder))
     _old_law_checks(folder, data, report)
     _privacy_checks(folder, data, report)
     _release_checks(folder, sources, report)
