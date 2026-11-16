@@ -244,7 +244,7 @@ function sources(graph) {
     rows + '<div class="card-body"><details class="fold"><summary>Add witness statement</summary>' +
     '<form data-form="witness"><input type="hidden" name="parent_case" value="' + safe(graph.case.id) + '">' +
     '<label class="field">Witness name or reference<input name="reporter" maxlength="100" required></label>' +
-    '<label class="field">Typed statement<input name="file" type="file" accept=".pdf,.docx,.txt" required></label>' +
+    '<label class="field">Typed statement<input name="file" type="file" accept=".pdf,.docx,.doc,.txt" required></label>' +
     sourceLanguageControl() +
     '<div class="field-grid"><label class="field">Can you ask the witness questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
     '<option value="deferred">No, follow up later</option></select></label><label class="field">Language for follow-up questions' +

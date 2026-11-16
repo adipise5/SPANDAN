@@ -1,5 +1,9 @@
 import io
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unicodedata
 from pathlib import Path
 from xml.etree import ElementTree
@@ -17,6 +21,12 @@ SCRIPTS = ('Devanagari', 'Gujarati', 'Bengali', 'Gurmukhi', 'Oriya', 'Tamil', 'T
 SCRIPT_PATTERN = regex.compile('|'.join(fr'(?P<{s}>\p{{Script={s}}}+)' for s in SCRIPTS) + r'|(?P<Other>\p{L}+?)|(?P<Common>.)', regex.DOTALL)
 DEPENDENT = re.compile(r'^(?:but|however|he|she|they|it|then|and|लेकिन|परंतु|उसने|वह|फिर|और|પણ|પરંતુ|તેણે|તે|પછી|અને)(?!\w)', re.I)
 ABBREVIATION = re.compile(r'(?:\b(?:mr|mrs|ms|dr|shri|smt|no|st|approx|rs|a\.m|p\.m|e\.g|i\.e)|\b[A-Z])\.$', re.I)
+# Dotted abbreviations common in Gujarati and Hindi police forms (date, number, police station, IPC, rupees...).
+INDIC_ABBREVIATION = regex.compile(r'(?:^|[\s(.])(?:તા|નં|પો|સ્ટે|ઇ|પી|કો|રૂ|ગુ|ર|વ|મુ|શ્રી|જી|ડી|એ|સી|એમ|એસ|આઇ|ઓ|દિ|सं|ता|पु|रु|श्री|भा|द|वि|धा)\.$')
+LIST_NUMBER = re.compile(r'(?:^|\n)\s*\(?\d{1,3}\.$')
+TERMINAL = re.compile(r'[.।॥!?][”’"\']*$')
+INDIC = regex.compile(r'[\p{Gujarati}\p{Devanagari}]')
+SHORT_FRAGMENT = 60
 
 
 class IntakeError(ValueError):
@@ -50,9 +60,66 @@ def _docx(data):
     return '\n\n'.join(paragraphs)
 
 
+def _legacy_doc(data):
+    soffice = os.environ.get('SPANDAN_SOFFICE') or shutil.which('soffice')
+    word = False
+    if not soffice and os.name == 'nt':
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r'Word.Application\CLSID'):
+                word = True
+        except FileNotFoundError:
+            pass
+        candidate = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'LibreOffice/program/soffice.com'
+        if candidate.is_file():
+            soffice = str(candidate)
+    if not (word or soffice):
+        raise IntakeError('Install Microsoft Word or LibreOffice to import .doc files, or save the file as .docx.')
+    if not data.startswith(bytes.fromhex('D0CF11E0A1B11AE1')):
+        raise IntakeError('The uploaded file is not a legacy Word document.')
+    with tempfile.TemporaryDirectory(prefix='spandan-doc-', ignore_cleanup_errors=True) as temporary:
+        folder = Path(temporary)
+        source = folder / 'complaint.doc'
+        output = folder / 'complaint.docx'
+        source.write_bytes(data)
+        if word:
+            script = Path(__file__).with_name('legacy_word.ps1')
+            command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                       '-File', str(script), str(source), str(output)]
+        else:
+            command = _libreoffice_command(soffice, source, folder)
+        try:
+            subprocess.run(command, capture_output=True, check=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise IntakeError('The local Word converter failed. Save this document as .docx and upload it again.') from error
+        if not output.is_file() or output.stat().st_size > MAX_UPLOAD:
+            raise IntakeError('The local converter did not produce a readable Word document.')
+        return _docx(output.read_bytes())
+
+
+def _libreoffice_command(soffice, source, folder):
+    profile = folder / 'profile/user'
+    profile.mkdir(parents=True)
+    (profile / 'registrymodifications.xcu').write_text('''<?xml version="1.0"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting">
+<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+<item oor:path="/org.openoffice.Office.Writer/Content/Update">
+<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>''', encoding='utf-8')
+    return [soffice, f'-env:UserInstallation={profile.parent.as_uri()}', '--headless',
+            '--convert-to', 'docx', '--outdir', str(folder), str(source)]
+
+
 def extract(filename, data):
     """Return extracted text blocks and their source page, if available."""
     suffix = Path(filename).suffix.lower()
+    # Real files are often renamed: trust the content signature over the extension.
+    if suffix in ('.doc', '.docx'):
+        if data.startswith(b'PK'):
+            suffix = '.docx'
+        elif data.startswith(bytes.fromhex('D0CF11E0A1B11AE1')):
+            suffix = '.doc'
     try:
         if suffix == '.pdf':
             if not data.startswith(b'%PDF-'):
@@ -71,10 +138,12 @@ def extract(filename, data):
                 blocks.append((index, block))
         elif suffix == '.docx':
             blocks = [(None, _docx(data))]
+        elif suffix == '.doc':
+            blocks = [(None, _legacy_doc(data))]
         elif suffix == '.txt':
             blocks = [(None, data.decode('utf-8-sig'))]
         else:
-            raise IntakeError('Use a typed .pdf, .docx or UTF-8 .txt file. Save older .doc files as .docx.')
+            raise IntakeError('Use a typed .pdf, .docx, .doc, or UTF-8 .txt file.')
     except IntakeError:
         raise
     except Exception as error:
@@ -106,6 +175,23 @@ def script_spans(text):
     return spans
 
 
+def _fragment(text):
+    """A form label or field value rather than a sentence: too short to verify on its own."""
+    text = text.strip()
+    return len(text) < SHORT_FRAGMENT and (not TERMINAL.search(text) or (INDIC.search(text) and len(text) < 25))
+
+
+def _merge_fragments(block, spans):
+    """Join short fragments to a neighbouring passage so each passage carries enough context."""
+    merged = []
+    for start, end in spans:
+        if merged and (_fragment(block[merged[-1][0]:merged[-1][1]]) or _fragment(block[start:end]))                 and end - merged[-1][0] <= MAX_PASSAGE:
+            merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def segment(blocks):
     """Keep precise offsets into the extracted text, preserving original whitespace."""
     passages = []
@@ -115,7 +201,8 @@ def segment(blocks):
         start = 0
         for match in re.finditer(r'[।॥!?]+[\u201d\u2019\"\']*|\.(?=\s|$)|\n\s*\n', block):
             end = match.end()
-            if match.group() == '.' and ABBREVIATION.search(block[max(0, end - 12):end]):
+            if match.group() == '.' and any(rule.search(block[max(0, end - 12):end])
+                                            for rule in (ABBREVIATION, INDIC_ABBREVIATION, LIST_NUMBER)):
                 continue
             boundaries.append((start, end))
             start = end
@@ -131,6 +218,7 @@ def segment(blocks):
                 page_passages[-1] = (page_passages[-1][0], end)
             else:
                 page_passages.append((start, end))
+        page_passages = _merge_fragments(block, page_passages)
         for start, end in page_passages:
             raw = block[start:end]
             passages.append({'id': f'H{len(passages) + 1:02}', 'page': page, 'start': offset + start,

@@ -129,7 +129,7 @@ function uploadCard() {
   return '<section class="card"><div class="card-title"><h2>New complaint</h2>' +
     '<p>Add a typed complaint to start checking it.</p></div><div class="card-body">' +
     '<form data-form="upload"><label class="field">Complaint document' +
-    '<input name="file" type="file" accept=".pdf,.docx,.txt" required><small>PDF, DOCX or TXT · Up to 10 MB</small></label>' +
+    '<input name="file" type="file" accept=".pdf,.docx,.doc,.txt" required><small>PDF, DOCX, DOC or TXT · Up to 10 MB</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
     sourceLanguageControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +

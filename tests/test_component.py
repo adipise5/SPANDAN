@@ -98,6 +98,20 @@ class ValidationTests(unittest.TestCase):
         for passage in passages:
             self.assertEqual(source[passage['start']:passage['end']], passage['source'])
 
+    def test_form_fragments_and_gujarati_abbreviations_stay_together(self):
+        # Synthetic form text: dotted abbreviations and one-line fields must not become separate passages.
+        source = ('1. જિલ્લો: અમદાવાદ\n\nપો.સ્ટે.: નમૂના\n\nતા. 01/01/2026 ના રોજ ફરિયાદીએ જણાવ્યું કે '
+                  'તેમની સાયકલ ઘર પાસેથી ચોરાઈ ગઈ છે.\n\nI waited.')
+        passages = segment([(None, source)])
+        self.assertEqual(len(passages), 2)
+        self.assertTrue(passages[0]['source'].startswith('1. જિલ્લો'))
+        self.assertTrue(passages[0]['source'].endswith('છે.'))
+        for passage in passages:
+            self.assertEqual(source[passage['start']:passage['end']], passage['source'])
+
+    def test_renamed_word_file_is_read_by_content(self):
+        self.assertEqual(extract('report.doc', docx('I saw a red car.'))[0][1], 'I saw a red car.')
+
     def test_missing_protected_value_retries_then_holds(self):
         result = self.run_passage(FixedModels(), 'मैंने ९८२५० १२३४५ देखा।')
         self.assertEqual([attempt['verdict'] for attempt in result['attempts']], ['retry', 'clarify'])
