@@ -30,7 +30,7 @@ def _input(row):
     return item
 
 
-def next_batch(store):
+def next_batch(store, case_id):
     with store.connection() as conn:
         rows = conn.execute('''
             WITH ready AS (
@@ -42,10 +42,11 @@ def next_batch(store):
                 LEFT JOIN claim_runs c ON c.document_id=p.document_id AND c.passage_id=p.id
                     AND c.revision=p.revision
                 WHERE p.status='pass' AND c.document_id IS NULL
+                    AND COALESCE(w.case_id, d.id) = ?
             )
             SELECT * FROM ready WHERE document_id=(SELECT document_id FROM ready ORDER BY queue LIMIT 1)
             ORDER BY queue LIMIT ?
-        ''', (BATCH_SIZE,)).fetchall()
+        ''', (case_id, BATCH_SIZE)).fetchall()
     return [item for row in rows if (item := _input(row))]
 
 

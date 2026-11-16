@@ -1,6 +1,4 @@
-import logging
 import os
-import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
@@ -23,20 +21,19 @@ from .claim_store import audit_runs, case_rows, record_decision, retry_run
 from .chargesheet import router as chargesheet_router
 from .supervision import router as supervision_router
 from .workspace import router as workspace_router
-from .claims import VERSION as CLAIMS_VERSION, claim_worker
-from .component3_api import install as install_guidance, router as guidance_router
+from .claims import VERSION as CLAIMS_VERSION
+from .component3_api import install as install_guidance, router as guidance_router, run_analysis
 from .intake import MAX_PASSAGE, MAX_UPLOAD, IntakeError, extract, normalize, segment
 from .investigation import install as install_investigation, router as investigation_router
-from .impact import router as impact_router
+from .impact import router as impact_router, run_impact_check
 from .models import NLI_DIR, NLI_FILES, LocalModels
 from .pilot import Pilot
+from .pipeline import Busy, Pipeline
 from .quality import install as install_quality, router as quality_router
-from .rules import Masker
 from .store import Conflict, Store
-from .validation import LANGUAGES, QUESTIONS, VALIDATOR_VERSION, Validator, passed_all_layers
+from .validation import LANGUAGES, VALIDATOR_VERSION, passed_all_layers
 
 WEB = Path(__file__).parent / 'web'
-LOGGER = logging.getLogger('spandan')
 
 
 @contextmanager
@@ -50,31 +47,6 @@ def _worker_lock(folder):
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
-
-
-def _worker(store, validator, stopping, wake, claim_wake):
-    while not stopping.is_set():
-        wake.clear()
-        job = store.claim()
-        if job is None:
-            wake.wait(1)
-            continue
-        passage, peers = job
-        try:
-            masker = Masker([p['effective_source'] for p in peers])
-            context = [{'id': p['id'], 'source': masker.mask(p['effective_source'][:MAX_PASSAGE])}
-                       for p in peers if abs(p['ordinal'] - passage['ordinal']) == 1]
-            result = validator.run(passage, masker, context, passage['officer_language'])
-            if result['verdict'] == 'pass' and not passed_all_layers(result):
-                raise RuntimeError('A passing result is missing required verification.')
-        except Exception as error:
-            LOGGER.error('Passage validation failed internally (%s).', type(error).__name__)
-            result = {'verdict': 'clarify', 'slot': 'service', 'validator_version': VALIDATOR_VERSION,
-                      'reason': 'An internal error prevented verification. Recheck this passage.',
-                      'question': QUESTIONS[passage['officer_language']]['service'], 'attempts': []}
-        store.finish(passage, result)
-        if result['verdict'] == 'pass':
-            claim_wake.set()
 
 
 class Review(BaseModel):
@@ -132,17 +104,6 @@ class ClaimDecision(BaseModel):
 def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     @asynccontextmanager
     async def lifespan(app):
-        impact_engine = os.environ.get('SPANDAN_IMPACT_ENGINE', 'inline')
-        if impact_engine not in ('inline', 'langgraph'):
-            raise ValueError('SPANDAN_IMPACT_ENGINE must be inline or langgraph.')
-        if impact_engine == 'langgraph':
-            try:
-                from .impact_workflow import assess as run_impact
-            except ImportError as error:
-                raise RuntimeError('Install requirements-langgraph.txt to use the LangGraph impact engine.') from error
-            app.state.run_impact = run_impact
-        else:
-            app.state.run_impact = None
         app.state.pilot = Pilot.from_environment()
         store = Store(data_dir or os.environ.get('SPANDAN_DATA_DIR', 'data'))
         with _worker_lock(store.folder):
@@ -154,20 +115,16 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                 install_quality(conn)
             app.state.kb_dir = kb_dir or os.environ.get('SPANDAN_KB_DIR')
             models = models_factory()
-            stopping, wake, claim_wake = threading.Event(), threading.Event(), threading.Event()
-            worker = threading.Thread(target=_worker, args=(store, Validator(models), stopping, wake, claim_wake), daemon=True)
-            claim_thread = threading.Thread(target=claim_worker, args=(store, models, stopping, claim_wake), daemon=True)
-            app.state.store, app.state.models, app.state.wake, app.state.claim_wake = store, models, wake, claim_wake
-            worker.start()
-            claim_thread.start()
+            app.state.store, app.state.models = store, models
+            app.state.pipeline = Pipeline(store, models, {
+                'analyze': lambda case_id, request: run_analysis(app.state, case_id, request),
+                'check_impact': lambda case_id, request: run_impact_check(app.state, case_id, request),
+            })
+            app.state.pipeline.start()
             try:
                 yield
             finally:
-                stopping.set()
-                wake.set()
-                claim_wake.set()
-                worker.join()
-                claim_thread.join()
+                app.state.pipeline.stop()
                 models.close()
 
     app = FastAPI(title='SPANDAN', version='0.3.0', lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -226,6 +183,9 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             if int(length) > MAX_UPLOAD + 64 * 1024:
                 return JSONResponse({'detail': 'The upload limit is 10 MB.'}, status_code=413)
         response = await call_next(request)
+        parts = path.rstrip('/').split('/')
+        if request.method in ('POST', 'PATCH') and len(parts) >= 4 and parts[1:3] == ['api', 'cases']                 and response.status_code < 400:
+            request.app.state.pipeline.notify(parts[3])  # an officer acted: move the case graph forward
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
@@ -235,8 +195,15 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         return response
 
     @app.exception_handler(Conflict)
+    @app.exception_handler(Busy)
     def conflict_handler(_, error):
         return JSONResponse({'detail': str(error)}, status_code=409)
+
+    @app.get('/api/cases/{case_id}/pipeline')
+    def pipeline_status(request: Request, case_id: str):
+        """Where the case sits in the LangGraph pipeline, with its recent node history."""
+        case_or_404(request, case_id)
+        return request.app.state.pipeline.status(request.app.state.pipeline.root(case_id))
 
     @app.get('/', include_in_schema=False)
     def index():
@@ -304,7 +271,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         key = store.create(filename, data, case_ref.strip(), mode, officer_language, blocks, passages,
                            parent_case or None, reporter.strip(), source_language or None,
                            owner=principal['id'] if principal else None, on_create=assign_station)
-        request.app.state.wake.set()
+        request.app.state.pipeline.notify(key)
         return {'id': key, 'passages': len(passages)}
 
     def case_or_404(request, case_id):
@@ -419,8 +386,6 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             key = record_decision(conn, case_id, body.target, detail)
             if body.action == 'retry':
                 retry_run(conn, detail['run'], key)
-        if body.action == 'retry':
-            request.app.state.claim_wake.set()
         return {'id': key}
 
     @app.get('/api/cases/{case_id}/passages/{passage_id}/history')
@@ -438,7 +403,6 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         update = request.app.state.store.review(case_id, passage_id, detail)
         if update is None:
             raise HTTPException(404, 'Passage not found.')
-        request.app.state.wake.set()
         return update
 
     @app.post('/api/cases/{case_id}/passages/{passage_id}/feedback', status_code=201)

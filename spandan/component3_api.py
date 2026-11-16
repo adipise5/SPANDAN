@@ -70,14 +70,17 @@ def save(conn, case_id, kind, value):
     return {**body, 'id': identifier, 'created_at': timestamp}
 
 
-def release(request):
-    path = request.app.state.kb_dir
-    if path is None:
+def kb_release(state):
+    if state.kb_dir is None:
         raise HTTPException(503, 'Set SPANDAN_KB_DIR to a validated legal KB.')
     try:
-        return load_release(path, request.app.state.pilot)
+        return load_release(state.kb_dir, state.pilot)
     except (OSError, ValueError, SubprocessError):
         raise HTTPException(503, 'The configured KB release is unavailable or invalid.') from None
+
+
+def release(request):
+    return kb_release(request.app.state)
 
 
 class Input(BaseModel):
@@ -238,14 +241,28 @@ def expert_review(request: Request, case_id: str, body: ExpertReview):
 
 @router.post('/analyze', status_code=201)
 def run(request: Request, case_id: str, body: Run):
-    store = request.app.state.store
+    """Ask the case pipeline to run its analyze_sections node with the officer's incident selection."""
+    pipeline = request.app.state.pipeline
+    with request.app.state.store.connection() as conn:
+        snapshot(conn, case_id)
+    outcome = pipeline.act(pipeline.root(case_id), 'analyze', body=body.model_dump(mode='json'),
+                           officer=actor(request, body.officer), target=case_id)
+    if 'error' in outcome:
+        raise HTTPException(outcome['error']['status'], outcome['error']['detail'])
+    with request.app.state.store.connection() as conn:
+        return get_record(conn, case_id, 'analysis', outcome['record_id'])
+
+
+def run_analysis(state, case_id, request):
+    """The analyze_sections pipeline node: retrieve and verify BNS sections for the selected incident."""
+    case_id = request.get('target', case_id)
+    body, officer, store = Run(**request['body']), request['officer'], state.store
     with store.connection() as conn:
         conn.execute('BEGIN')
         graph = snapshot(conn, case_id)
         registered = bool(get_record(conn, case_id, 'registration'))
-    officer = actor(request, body.officer)
-    incident = bind_incident(graph, body, officer) if request.app.state.pilot else None
-    result = analyze(graph, release(request), request.app.state.models, body.offence_date,
+    incident = bind_incident(graph, body, officer) if state.pilot else None
+    result = analyze(graph, kb_release(state), state.models, body.offence_date,
                      body.exact_sections, body.jurisdiction, incident)
     with store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')

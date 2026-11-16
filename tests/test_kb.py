@@ -211,7 +211,7 @@ class SchemaAndIOTests(KBTestCase):
             self.assertEqual(json.loads((root / 'RELEASE.json').read_text())['kb_version'], 'kb_test')
             self.assertTrue((root / 'reports/frequency_analysis.csv').is_file())
             self.assertEqual(set(REGISTRY), {
-                str(path.relative_to(root)) for path in root.rglob('*.jsonl')
+                path.relative_to(root).as_posix() for path in root.rglob('*.jsonl')
             })
 
     def test_strict_schema_and_jsonl_errors(self):

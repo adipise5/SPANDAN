@@ -1,0 +1,378 @@
+"""The SPANDAN case pipeline: one LangGraph state machine per case.
+
+Every complaint is a LangGraph thread (thread_id = case id). Automatic nodes do
+the model work and write their results to SQLite. Officer gates pause the graph
+with ``interrupt()`` until someone acts in the workspace. Every officer action
+re-enters the graph at ``verify_translation``, so new or corrected evidence is
+always checked before anything downstream runs. The checkpointer saves the
+graph position, so a restarted app continues each case where it stopped.
+
+    START -> verify_translation -> extract_claims -> (route) -> officer gate
+    officer gate --interrupt/resume--> verify_translation | analyze_sections | assess_impact
+"""
+
+import logging
+import operator
+import queue
+import sqlite3
+import threading
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Annotated, Any, TypedDict
+from uuid import uuid4
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
+
+from .claim_store import next_batch, save_batch
+from .claims import ClaimExtractor, failed_runs
+from .intake import MAX_PASSAGE
+from .rules import Masker
+from .store import now
+from .validation import QUESTIONS, VALIDATOR_VERSION, Validator, passed_all_layers
+
+LOGGER = logging.getLogger('spandan.pipeline')
+
+# Officer gates in lifecycle order. The text is shown in the workspace and the docs.
+GATES = {
+    'review_text': 'Officer clarifies passages that failed the translation check',
+    'review_claims': 'Officer resolves escalated claims and timeline conflicts',
+    'review_fir': 'Officer runs section analysis, drafts the FIR; approver signs the exact draft; officer registers it',
+    'start_plan': 'Officer starts the investigation plan from the registered FIR',
+    'investigate': 'Officer completes plan steps and checks the impact of new statements',
+    'police_report': 'Officer prepares the police report and sends it for review',
+    'supervisory_review': 'Reviewer recommends approval or returns the report',
+    'court_follow_up': 'Approved report is filed; court follow-up is recorded',
+}
+AUTOMATIC = {
+    'verify_translation': 'Two local models translate each passage; four checks (L0-L3) must pass',
+    'extract_claims': 'Model A extracts quoted claims; model B and NLI verify them',
+    'analyze_sections': 'Retrieve BNS candidates from the signed KB and verify each legal element',
+    'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
+}
+ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
+
+
+def _recent(old, new):
+    return (old + new)[-60:]
+
+
+class CaseState(TypedDict, total=False):
+    case_id: str
+    stage: str
+    request: dict | None
+    outcome: dict | None
+    log: Annotated[list[dict], _recent]
+
+
+@dataclass(frozen=True)
+class Context:
+    store: Any
+    validator: Validator
+    extractor: ClaimExtractor
+    stopping: threading.Event
+    actions: dict  # action name -> callable(case_id, request) returning a saved record
+
+
+# ---------------------------------------------------------------- routing
+
+def case_summary(conn, case_id):
+    """Count what is still open for a case. Used by the router and the case overview."""
+    from .chargesheet import context
+    from .component3_api import get_record, snapshot
+    from .investigation import applicability, current_plan, history
+
+    graph = snapshot(conn, case_id)
+    registered = get_record(conn, case_id, 'registration')
+    plan = current_plan(conn, case_id)
+    draft = get_record(conn, case_id, 'police_report')
+    approval = get_record(conn, case_id, 'police_report_approval')
+    review = get_record(conn, case_id, 'report_review:' + draft['id']) if draft else None
+    approved = bool(draft and approval and approval['draft_id'] == draft['id'])
+    stale = bool(draft and not approved and draft['context_version'] != context(conn, case_id)['version'])
+    text = [item for item in graph['pending'] if item['status'] in ('clarify', 'unresolved')]
+    claims = [item for item in graph['claims'] if not item['handoff']
+              and item.get('disposition') != 'other_account_preserved']
+    issues = [item for item in graph['issues'] if not item.get('decision')
+              or item['decision']['action'] == 'unresolved']
+    open_steps = overdue = required = 0
+    if plan:
+        updates = history(conn, case_id, plan['id'])
+        for step in plan['steps']:
+            state = updates.get(step['id'], [{}])[-1]
+            applies = applicability(conn, case_id, plan['id'], step)
+            if state.get('status') == 'complete' or applies == 'does_not_apply':
+                continue
+            open_steps += 1
+            required += bool(step['rule']['mandatory'])
+            if applies == 'applies' and step['due'] and datetime.fromisoformat(step['due']) < datetime.now(timezone.utc):
+                overdue += 1
+    updates_open = conn.execute("""
+        SELECT COUNT(*) FROM guidance_records AS u
+        WHERE u.case_id=? AND u.kind='officer_update' AND NOT EXISTS (
+            SELECT 1 FROM guidance_records AS r WHERE r.case_id=u.case_id AND r.kind='update_impact:' || u.id
+            AND r.rowid=(SELECT MAX(l.rowid) FROM guidance_records AS l WHERE l.case_id=r.case_id AND l.kind=r.kind)
+            AND json_extract(r.body, '$.status') != 'verification_pending'
+            AND (json_extract(u.body, '$.kind')='attachment' OR json_extract(r.body, '$.graph_version')=?)
+        )
+    """, (case_id, graph['version'])).fetchone()[0]
+    return {
+        'title': graph['case']['case_ref'] or graph['case']['filename'],
+        'received_at': graph['case']['received_at'],
+        'registered': bool(registered), 'fir_number': registered['fir_number'] if registered else None,
+        'has_plan': bool(plan), 'has_report': bool(draft),
+        'report_approved': approved, 'report_stale': stale,
+        'report_review': review['state'] if review else None,
+        'text_to_review': len(text), 'first_text_review': text[0] if text else None,
+        'claims_to_review': bool(claims or issues),
+        'text_queued': sum(item['status'] in ('queued', 'running') for item in graph['pending']),
+        'claims_queued': sum(item['status'] == 'claim_queue' for item in graph['pending']),
+        'processing': len(graph['pending']) - len(text),
+        'tasks_open': open_steps, 'tasks_required': required,
+        'tasks_overdue': overdue, 'updates_to_review': updates_open,
+    }
+
+
+def route(summary):
+    """Pick the next node: automatic work first, then the earliest open officer gate."""
+    if summary['text_queued'] or summary['claims_queued']:
+        return 'verify_translation'
+    if summary['text_to_review']:
+        return 'review_text'
+    if summary['claims_to_review']:
+        return 'review_claims'
+    if not summary['registered']:
+        return 'review_fir'
+    if not summary['has_plan']:
+        return 'start_plan'
+    if summary['tasks_required'] or summary['updates_to_review']:
+        return 'investigate'
+    if summary['report_approved']:
+        return 'court_follow_up'
+    if summary['has_report'] and not summary['report_stale'] and summary['report_review'] in ('submitted', 'recommended'):
+        return 'supervisory_review'
+    return 'police_report'
+
+
+def next_work(summary):
+    """The workspace's 'next action' card, derived from the same route the graph takes."""
+    if summary['text_to_review']:
+        return 'review_text'
+    stage = route(summary)
+    if stage == 'police_report':
+        if not summary['has_report']:
+            return 'prepare_report'
+        if summary['report_review'] == 'returned' and not summary['report_stale']:
+            return 'correct_report'
+        return 'check_report'
+    return {'verify_translation': 'wait_for_checks', 'review_claims': 'review_accounts',
+            'investigate': 'work_investigation'}.get(stage, stage)
+
+
+# ---------------------------------------------------------------- nodes
+
+def _log(node, **detail):
+    return [{'node': node, 'at': now(), **detail}]
+
+
+def _validate(validator, passage, peers):
+    try:
+        masker = Masker([p['effective_source'] for p in peers])
+        context = [{'id': p['id'], 'source': masker.mask(p['effective_source'][:MAX_PASSAGE])}
+                   for p in peers if abs(p['ordinal'] - passage['ordinal']) == 1]
+        result = validator.run(passage, masker, context, passage['officer_language'])
+        if result['verdict'] == 'pass' and not passed_all_layers(result):
+            raise RuntimeError('A passing result is missing required verification.')
+        return result
+    except Exception as error:
+        LOGGER.error('Passage validation failed internally (%s).', type(error).__name__)
+        return {'verdict': 'clarify', 'slot': 'service', 'validator_version': VALIDATOR_VERSION,
+                'reason': 'An internal error prevented verification. Recheck this passage.',
+                'question': QUESTIONS[passage['officer_language']]['service'], 'attempts': []}
+
+
+def verify_translation(state: CaseState, runtime: Runtime[Context]):
+    ctx, checked = runtime.context, {'pass': 0, 'clarify': 0}
+    while not ctx.stopping.is_set() and (job := ctx.store.claim(state['case_id'])):
+        passage, peers = job
+        result = _validate(ctx.validator, passage, peers)
+        ctx.store.finish(passage, result)
+        checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
+    update = {'stage': 'verify_translation'}
+    if any(checked.values()):
+        update['log'] = _log('verify_translation', passed=checked['pass'], held=checked['clarify'])
+    return update
+
+
+def extract_claims(state: CaseState, runtime: Runtime[Context]):
+    ctx, passages = runtime.context, 0
+    while not ctx.stopping.is_set() and (batch := next_batch(ctx.store, state['case_id'])):
+        try:
+            results = ctx.extractor.process(batch)
+        except Exception as error:
+            LOGGER.error('Claim batch failed internally (%s).', type(error).__name__)
+            results = failed_runs(batch)
+        save_batch(ctx.store, batch, results)
+        passages += len(batch)
+    update = {'stage': 'extract_claims'}
+    if passages:
+        update['log'] = _log('extract_claims', passages=passages)
+    return update
+
+
+def next_gate(state: CaseState, runtime: Runtime[Context]):
+    if runtime.context.stopping.is_set():
+        return END  # the app is shutting down; the case restarts from START next time
+    with runtime.context.store.connection() as conn:
+        conn.execute('BEGIN')
+        return route(case_summary(conn, state['case_id']))
+
+
+def _action_node(name):
+    def node(state: CaseState, runtime: Runtime[Context]):
+        request = state.get('request') or {}
+        try:
+            record = runtime.context.actions[request['action']](state['case_id'], request)
+            outcome = {'request_id': request.get('id'), 'record_id': record['id']}
+        except Exception as error:
+            status = getattr(error, 'status_code', 500)
+            if status == 500:
+                LOGGER.exception('Pipeline action %s failed.', name)
+            detail = getattr(error, 'detail', 'The action could not complete.')
+            outcome = {'request_id': request.get('id'), 'error': {'status': status, 'detail': detail}}
+        return {'stage': name, 'request': None, 'outcome': outcome,
+                'log': _log(name, ok='error' not in outcome, by=request.get('officer'))}
+    node.__name__ = name
+    return node
+
+
+def _gate(name):
+    def node(state: CaseState):
+        decision = interrupt({'stage': name, 'waiting_for': GATES[name]}) or {}
+        action = decision.get('action', 'recheck')
+        update = {'stage': name, 'request': decision if action in ACTIONS else None}
+        if action != 'recheck':
+            update['log'] = _log(name, action=action, by=decision.get('officer'))
+        return Command(goto=ACTIONS.get(action, 'verify_translation'), update=update)
+    node.__name__ = name
+    return node
+
+
+def build():
+    graph = StateGraph(CaseState, context_schema=Context)
+    graph.add_node('verify_translation', verify_translation)
+    graph.add_node('extract_claims', extract_claims)
+    for name in ACTIONS.values():
+        graph.add_node(name, _action_node(name))
+        graph.add_edge(name, 'verify_translation')
+    for name in GATES:
+        graph.add_node(name, _gate(name), destinations=('verify_translation', *ACTIONS.values()))
+    graph.add_edge(START, 'verify_translation')
+    graph.add_edge('verify_translation', 'extract_claims')
+    graph.add_conditional_edges('extract_claims', next_gate, ['verify_translation', *GATES, END])
+    return graph
+
+
+# ---------------------------------------------------------------- runtime
+
+class Busy(RuntimeError):
+    """The case graph is already running (for example, still translating)."""
+
+
+class Pipeline:
+    """Runs case graphs: in the background after uploads and officer actions, or inline for AI actions."""
+
+    def __init__(self, store, models, actions, path=None):
+        self.store = store
+        self.stopping = threading.Event()
+        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions)
+        connection = sqlite3.connect(path or store.folder / 'pipeline.sqlite3', check_same_thread=False)
+        self.saver = SqliteSaver(connection)
+        self.graph = build().compile(checkpointer=self.saver)
+        self.locks = defaultdict(threading.Lock)
+        self.queue, self.queued = queue.Queue(), set()
+        self.guard = threading.Lock()
+        self.thread = threading.Thread(target=self._loop, name='spandan-pipeline', daemon=True)
+
+    def start(self):
+        with self.store.connection() as conn:
+            cases = [row['id'] for row in conn.execute('''
+                SELECT id FROM documents d WHERE NOT EXISTS (SELECT 1 FROM witness_statements WHERE document_id=d.id)
+                ORDER BY rowid''')]
+        for case_id in cases:
+            self.notify(case_id)
+        self.thread.start()
+
+    def stop(self):
+        self.stopping.set()
+        self.queue.put(None)
+        self.thread.join()
+        self.saver.conn.close()
+
+    def root(self, document_id):
+        with self.store.connection() as conn:
+            row = conn.execute('SELECT case_id FROM witness_statements WHERE document_id=?', (document_id,)).fetchone()
+        return row['case_id'] if row else document_id
+
+    def notify(self, document_id):
+        """Ask the background runner to move this case forward."""
+        case_id = self.root(document_id)
+        with self.guard:
+            if case_id in self.queued:
+                return
+            self.queued.add(case_id)
+        self.queue.put(case_id)
+
+    def act(self, case_id, action, timeout=5, **detail):
+        """Run an officer-requested AI action inline and return its outcome."""
+        request = {'id': uuid4().hex, 'action': action, **detail}
+        lock = self.locks[case_id]
+        if not lock.acquire(timeout=timeout):
+            raise Busy('Checks are still running for this case. Try again when they finish.')
+        try:
+            self._advance(case_id)
+            values = self.graph.invoke(Command(resume=request), self._config(case_id), context=self.context)
+        finally:
+            lock.release()
+        outcome = values.get('outcome') or {}
+        if outcome.get('request_id') != request['id']:
+            raise Busy('The case could not accept this action. Refresh and try again.')
+        return outcome
+
+    def status(self, case_id):
+        snapshot = self.graph.get_state(self._config(case_id))
+        waiting = [item.value for item in snapshot.interrupts]
+        stage = waiting[0]['stage'] if waiting else (snapshot.next[0] if snapshot.next else 'verify_translation')
+        return {'stage': stage, 'waiting': bool(waiting), 'running': self.locks[case_id].locked(),
+                'description': GATES.get(stage) or AUTOMATIC.get(stage, ''), 'log': snapshot.values.get('log', [])}
+
+    def _config(self, case_id):
+        return {'configurable': {'thread_id': case_id}, 'recursion_limit': 200}
+
+    def _advance(self, case_id):
+        """Run until the case waits at an officer gate. Caller holds the case lock."""
+        config = self._config(case_id)
+        snapshot = self.graph.get_state(config)
+        if snapshot.interrupts:
+            payload = Command(resume={'action': 'recheck'})
+        elif snapshot.next:
+            payload = None  # continue a run that a crash interrupted mid-node
+        else:
+            payload = {'case_id': case_id}  # new case, or a run that ended at shutdown
+        self.graph.invoke(payload, config, context=self.context)
+
+    def _loop(self):
+        while not self.stopping.is_set():
+            case_id = self.queue.get()
+            if case_id is None:
+                break
+            with self.guard:
+                self.queued.discard(case_id)
+            try:
+                with self.locks[case_id]:
+                    self._advance(case_id)
+            except Exception:
+                LOGGER.exception('Case pipeline failed for one case.')

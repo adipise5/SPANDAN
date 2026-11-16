@@ -445,31 +445,11 @@ class ClaimExtractor:
                 claim['status'] = 'verified'
 
 
-def claim_worker(store, models, stopping, wake):
-    from .claim_store import BATCH_SIZE, next_batch, save_batch
-
-    extractor = ClaimExtractor(models)
-    while not stopping.is_set():
-        wake.clear()
-        try:
-            batch = next_batch(store)
-            if batch:
-                if len(batch) < BATCH_SIZE and not stopping.is_set():
-                    stopping.wait(0.8)
-                    batch = next_batch(store)
-                if batch and not stopping.is_set():
-                    try:
-                        results = extractor.process(batch)
-                    except Exception as error:
-                        LOGGER.error('Claim batch failed internally (%s).', type(error).__name__)
-                        results = {}
-                        for item in batch:
-                            run = _run(item)
-                            run['escalations'] = [_issue(run, 'Internal error', 'Claim processing could not complete.')]
-                            results[item['id']] = run
-                    save_batch(store, batch, results)
-            else:
-                wake.wait(1)
-        except Exception as error:
-            LOGGER.error('Claim queue temporarily unavailable (%s).', type(error).__name__)
-            stopping.wait(1)
+def failed_runs(batch):
+    """Record an internal failure for every passage in a batch so officers can retry it."""
+    results = {}
+    for item in batch:
+        run = _run(item)
+        run['escalations'] = [_issue(run, 'Internal error', 'Claim processing could not complete.')]
+        results[item['id']] = run
+    return results

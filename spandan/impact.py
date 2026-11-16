@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import Field
 
 from .component3 import POSSIBLE, analyze, cleared
-from .component3_api import Input, Run, bind_incident, get_record, release, save, snapshot
+from .component3_api import Input, Run, bind_incident, get_record, kb_release, save, snapshot
 from .intake import MAX_UPLOAD, IntakeError, extract, segment
 from .investigation import current_plan, plan_step, plan_steps, user
 
@@ -97,7 +97,6 @@ def statement(request: Request, case_id: str, file: UploadFile = File(),
 
     doc_id = store.create(filename, data, '', 'deferred', officer_language, blocks, passages, case_id,
                           reporter.strip(), source_language or None, on_create=link)
-    request.app.state.wake.set()
     return {'document_id': doc_id}
 
 
@@ -138,18 +137,10 @@ def comparison(baseline, assessment, accepted):
     return changes
 
 
-def assess_update(graph, kb, models, day, accepted, baseline, incident, runner=None):
-    def analyze_update():
-        return analyze(graph, kb, models, day, sorted(accepted), baseline.get('jurisdiction', 'unknown'),
+def assess_update(graph, kb, models, day, accepted, baseline, incident):
+    analysis = analyze(graph, kb, models, day, sorted(accepted), baseline.get('jurisdiction', 'unknown'),
                        incident, strict_verification=True)
-
-    def compare_update(analysis):
-        return comparison(baseline, analysis, accepted)
-
-    if runner:
-        return runner(analyze_update, compare_update)
-    analysis = analyze_update()
-    return analysis, compare_update(analysis)
+    return analysis, comparison(baseline, analysis, accepted)
 
 
 def reference(conn, case_id):
@@ -174,7 +165,22 @@ def related_steps(plan, update, changes, evidence_changed, sections):
 
 @router.post('/updates/{update_id}/impact', status_code=201)
 def check_impact(request: Request, case_id: str, update_id: str, body: Check):
-    store = request.app.state.store
+    """Ask the case pipeline to run its assess_impact node for one officer update."""
+    pipeline = request.app.state.pipeline
+    with request.app.state.store.connection() as conn:
+        snapshot(conn, case_id)
+    outcome = pipeline.act(pipeline.root(case_id), 'check_impact', update_id=update_id,
+                           body=body.model_dump(), officer=user(request), target=case_id)
+    if 'error' in outcome:
+        raise HTTPException(outcome['error']['status'], outcome['error']['detail'])
+    with request.app.state.store.connection() as conn:
+        return get_record(conn, case_id, 'update_impact:' + update_id, outcome['record_id'])
+
+
+def run_impact_check(app, case_id, request):
+    """The assess_impact pipeline node: recheck the linked incident and compare it with the baseline."""
+    case_id, update_id = request.get('target', case_id), request['update_id']
+    body, officer, store = Check(**request['body']), request['officer'], app.store
     with store.connection() as conn:
         conn.execute('BEGIN')
         graph = snapshot(conn, case_id)
@@ -189,7 +195,6 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
         raise HTTPException(409, 'Complete intake and claim review for this statement before checking impact.')
     if (state == 'attachment_only') != (body.relationship == 'attachment_only'):
         raise HTTPException(422, 'Select an applicable review type.')
-    officer = user(request)
     if previous and previous['status'] != 'verification_pending' and all(previous.get(k) == v for k, v in {
         'graph_version': graph['version'], 'registration_id': registration['id'] if registration else None,
         'baseline_id': baseline['id'] if baseline else None, 'relationship': body.relationship,
@@ -207,7 +212,7 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
     elif body.relationship == 'same_incident':
         if not baseline or baseline['law_gate']['status'] != 'in_scope':
             raise HTTPException(409, 'Run an in-scope section analysis before checking this statement’s impact.')
-        kb = release(request)
+        kb = kb_release(app)
         if kb[1] != baseline['kb_digest']:
             raise HTTPException(409, 'Load the reviewed KB used for the baseline.')
         incident = baseline.get('incident')
@@ -240,8 +245,7 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
             graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in selected]}
         if len(selected) > 24:
             raise HTTPException(409, 'The incident exceeds the verification limit. Review its evidence scope.')
-        analysis, changes = assess_update(graph, kb, request.app.state.models, day, accepted, baseline, incident,
-                                          request.app.state.run_impact)
+        analysis, changes = assess_update(graph, kb, app.models, day, accepted, baseline, incident)
         unavailable = any(
             element['status'] == 'verification_unavailable'
             for f in analysis['findings']

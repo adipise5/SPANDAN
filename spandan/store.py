@@ -130,14 +130,17 @@ class Store:
                 on_create(conn, doc_id)
         return doc_id
 
-    def claim(self):
+    def claim(self, case_id):
+        """Take the next queued passage of a case (complaint or witness statement) for verification."""
         with self.connection() as conn:
             conn.execute('BEGIN IMMEDIATE')
             row = conn.execute('''
                 SELECT p.*, d.sha256 AS document_hash, d.officer_language
                 FROM passages p JOIN documents d ON d.id = p.document_id
-                WHERE p.status = 'queued' ORDER BY p.rowid LIMIT 1
-            ''').fetchone()
+                WHERE p.status = 'queued' AND (p.document_id = ? OR p.document_id IN (
+                    SELECT document_id FROM witness_statements WHERE case_id = ?))
+                ORDER BY p.rowid LIMIT 1
+            ''', (case_id, case_id)).fetchone()
             if row is None:
                 return None
             conn.execute("UPDATE passages SET status='running' WHERE document_id=? AND id=?",
