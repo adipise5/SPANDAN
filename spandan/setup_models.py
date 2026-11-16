@@ -1,10 +1,12 @@
 """Download model weights only. The running application never downloads models."""
 
+import os
 import shutil
 import subprocess
 
 import httpx
 
+from .retrieval import DEFAULT_EMBED
 from .models import NLI_DIR, NLI_FILES, NLI_REPO, NLI_REVISION, LocalModels
 
 
@@ -15,7 +17,8 @@ def main():
     models = LocalModels()
     try:
         installed = models.inventory()
-        for model in dict.fromkeys((models.a, models.b)):
+        embed = os.environ.get('SPANDAN_EMBED_MODEL', DEFAULT_EMBED)  # retrieval embeddings
+        for model in dict.fromkeys((models.a, models.b, *([embed] if embed not in ('', 'none') else []))):
             if model.endswith('-cloud') or ':cloud' in model:
                 raise SystemExit('Select downloadable local Ollama models.')
             if model not in installed:

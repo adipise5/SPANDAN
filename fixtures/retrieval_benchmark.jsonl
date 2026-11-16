@@ -1,0 +1,45 @@
+{"id": "R01", "claims": ["My motorcycle was parked outside my house at night.", "In the morning the motorcycle was not there and I did not give it to anyone."], "gold": ["303"]}
+{"id": "R02", "claims": ["A man on a scooter came from behind and pulled the gold chain from my neck.", "He rode away with the chain."], "gold": ["304"]}
+{"id": "R03", "claims": ["Someone broke into our flat while we were at a wedding.", "The cash and jewellery in the cupboard were missing when we returned."], "gold": ["305", "331"]}
+{"id": "R04", "claims": ["He said he would release my son's photos unless I paid him fifty thousand rupees.", "Out of fear I transferred the money to his account."], "gold": ["308"]}
+{"id": "R05", "claims": ["Two men stopped me on the highway, showed a knife and took my wallet and phone."], "gold": ["309"]}
+{"id": "R06", "claims": ["Six armed men entered the petrol pump at night.", "They beat the attendant and took the day's collection."], "gold": ["310"]}
+{"id": "R07", "claims": ["I gave my accountant two lakh rupees to deposit the tax.", "He never deposited it and spent the money himself."], "gold": ["316"]}
+{"id": "R08", "claims": ["A caller said he was from the bank and needed my OTP to stop my card being blocked.", "After I shared it, ninety thousand rupees were debited from my account."], "gold": ["318"]}
+{"id": "R09", "claims": ["The accused threw stones at my shop and broke the glass counter."], "gold": ["324"]}
+{"id": "R10", "claims": ["He entered my farm without permission and abused my workers to scare them away."], "gold": ["329"]}
+{"id": "R11", "claims": ["My neighbour slapped me and punched my face during the argument.", "I had pain in my jaw."], "gold": ["115"]}
+{"id": "R12", "claims": ["He hit me on the arm with an iron pipe.", "The doctor said the bone is fractured."], "gold": ["117", "118"]}
+{"id": "R13", "claims": ["The accused attacked me with a knife and I got a cut on my hand."], "gold": ["118"]}
+{"id": "R14", "claims": ["When the constable stopped the truck for checking, the driver pushed him and hit him with a rod."], "gold": ["121"]}
+{"id": "R15", "claims": ["He stood in front of my car and would not let me drive out of the society gate."], "gold": ["126"]}
+{"id": "R16", "claims": ["They locked me inside the godown for the whole night and did not let me leave."], "gold": ["127"]}
+{"id": "R17", "claims": ["He pushed me and grabbed my collar in front of everyone."], "gold": ["131"]}
+{"id": "R18", "claims": ["My fourteen year old daughter was taken away by a man from the village while we were at work.", "We did not agree to her going with him."], "gold": ["137"]}
+{"id": "R19", "claims": ["A group of about fifteen people with sticks gathered outside our house shouting that they would teach us a lesson."], "gold": ["189"]}
+{"id": "R20", "claims": ["About twenty men armed with sticks attacked our shop together and beat my brother."], "gold": ["191", "115"]}
+{"id": "R21", "claims": ["Despite the collector's order banning fireworks, he was bursting crackers on the road at midnight."], "gold": ["223"]}
+{"id": "R22", "claims": ["The truck driver was driving at very high speed on the wrong side of the highway and nearly hit several people."], "gold": ["281"]}
+{"id": "R23", "claims": ["The bus driver drove carelessly and ran over a pedestrian, who died at the spot."], "gold": ["106", "281"]}
+{"id": "R24", "claims": ["The man was standing near the bus stop making vulgar gestures and singing dirty songs at women passing by."], "gold": ["296"]}
+{"id": "R25", "claims": ["He touched the woman inappropriately in the crowded bus and pulled her dupatta."], "gold": ["74"]}
+{"id": "R26", "claims": ["He stabbed my brother in the stomach saying he would finish him today.", "My brother survived after surgery."], "gold": ["109"]}
+{"id": "R27", "claims": ["The accused struck the victim on the head with an axe several times and he died in hospital."], "gold": ["103"]}
+{"id": "R28", "claims": ["He called me and said he would kill my family if I did not withdraw the complaint."], "gold": ["351"]}
+{"id": "R29", "claims": ["In the market he loudly abused my caste and family to provoke me into a fight."], "gold": ["352"]}
+{"id": "R30", "claims": ["The contractor left an open pit on the road without any barricade and children were playing near it."], "gold": ["125"]}
+{"id": "R31", "claims": ["My mobile phone was stolen from my bag while I was travelling on the train."], "gold": ["303", "305"]}
+{"id": "R32", "claims": ["The servant took the jewellery from the locker and ran away to his village."], "gold": ["303"]}
+{"id": "R33", "claims": ["They threatened to break my legs unless I handed over the shop keys, and I gave them the keys."], "gold": ["308", "351"]}
+{"id": "R34", "claims": ["He promised a government job and took three lakh rupees from me, but there was no job."], "gold": ["318"]}
+{"id": "R35", "claims": ["During the quarrel he kicked me in the stomach and I fell down."], "gold": ["115"]}
+{"id": "R36", "claims": ["He set fire to my hay stack in the field at night."], "gold": ["324"]}
+{"id": "R37", "claims": ["The drunk driver hit my parked scooter and damaged it badly while speeding through the lane."], "gold": ["281", "324"]}
+{"id": "R38", "claims": ["He jumped over the wall at night into our house and was caught near the bedroom."], "gold": ["331", "329"]}
+{"id": "R39", "claims": ["The shopkeeper kept selling goods after the night curfew ordered by the police commissioner."], "gold": ["223"]}
+{"id": "R40", "claims": ["Two persons forcibly took the bag of cash from the delivery boy after beating him."], "gold": ["309"]}
+{"id": "R41", "claims": ["The office manager sold the company laptops that were given to him for office use and kept the money."], "gold": ["316"]}
+{"id": "R42", "claims": ["He followed my sister daily and grabbed her hand on the road and pulled her towards him."], "gold": ["74"]}
+{"id": "R43", "claims": ["The crowd of villagers blocked the road with stones and pelted the police vehicle."], "gold": ["189", "191"]}
+{"id": "R44", "claims": ["She said that the boy was missing since the evening and a neighbour had taken him on his bike without telling anyone.", "The boy is nine years old."], "gold": ["137"]}
+{"id": "R45", "claims": ["He hit the victim with a sword on the neck intending to kill him, but people intervened."], "gold": ["109", "118"]}

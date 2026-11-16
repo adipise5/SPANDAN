@@ -2,12 +2,9 @@
 
 import json
 import hashlib
-import math
-import os
 import re
 from collections import Counter, defaultdict
 from datetime import date
-from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -16,9 +13,11 @@ from pydantic import Field
 from .kb.io import load_tables
 from .kb.validate import validate_kb
 from .models import ModelError, NLI_REVISION, Response, models_available
+from .retrieval import build_units, rank, rerank, tokens
 from .rules import digest
 
-VERSION = 'component3-v1'
+VERSION = 'component3-v2'
+TOP_SECTIONS = 6  # re-ranked sections that go on to LLM element verification
 CUTOFF = date(2024, 7, 1)  # Project scope boundary.
 POSSIBLE = {'possible', 'possible_with_inference'}
 
@@ -80,68 +79,6 @@ def law_gate(events, confirmed_date=None):
     return {'status': 'in_scope', 'offence_date': next(iter(dates)).isoformat(),
             'date_basis': 'officer_confirmed' if confirmed_date else 'checked_timeline',
             'acts': ['BNS', 'BNSS', 'BSA']}
-
-
-def tokens(text):
-    return re.findall(r'[^\W_]+', text.casefold())
-
-
-@lru_cache(maxsize=4)
-def _keyword_index(units):
-    docs = {key: Counter(tokens(text)) for key, text, _ in units}
-    lengths = {key: sum(words.values()) for key, words in docs.items()}
-    avg = sum(lengths.values()) / max(1, len(docs))
-    postings = defaultdict(list)
-    for key, words in docs.items():
-        for term, count in words.items():
-            postings[term].append((key, count * 2.2 / (count + 1.2 * (.25 + .75 * lengths[key] / (avg or 1)))))
-    return {term: [(key, weight * math.log1p((len(docs) - len(entries) + .5) / (len(entries) + .5)))
-                   for key, weight in entries] for term, entries in postings.items()}
-
-
-def retrieve(queries, units, exact, semantic=None):
-    """BM25 and explicit section matching, fused with reciprocal ranks."""
-    units = tuple(units)
-    postings = _keyword_index(units)
-    targets = {key: target for key, _, target in units}
-    explicit = sorted(key for key, target in targets.items() if target in exact and key == target)[:12]
-    traces, merged = [], []
-    for claim_id, query in queries:
-        scores = defaultdict(float)
-        for term in sorted(set(tokens(query))):
-            for key, weight in postings.get(term, ()):
-                scores[key] += weight
-        keyword = sorted(scores, key=lambda k: (-scores[k], k))[:12]
-        meaning = semantic.get(query, []) if semantic else []
-        fused = defaultdict(float)
-        for ranking in (keyword, meaning, explicit):
-            for rank, key in enumerate(ranking, 1):
-                fused[targets[key]] += 1 / (60 + rank)
-        order = sorted(fused, key=lambda k: (-fused[k], k))[:10]
-        traces.append({'claim_id': claim_id, 'query': query, 'keyword': keyword, 'meaning': meaning,
-                       'exact': explicit, 'sections': order})
-        merged.extend(order)
-    return list(dict.fromkeys(merged)), traces
-
-
-def semantic_rank(queries, units, models):
-    model = os.environ.get('SPANDAN_EMBED_MODEL')
-    if not model or not queries or not units:
-        return {}, {'status': 'not_configured' if not model else 'no_input'}
-    inventory = models.inventory()
-    try:
-        query_texts = list(dict.fromkeys(text for _, text in queries))
-        vectors = models.embed(model, query_texts, inventory)
-        scores = defaultdict(list)
-        for offset in range(0, len(units), 32):
-            batch = units[offset:offset + 32]
-            compared = vectors @ models.embed(model, [text for _, text, _ in batch], inventory).T
-            for query, similarities in zip(query_texts, compared):
-                scores[query].extend((float(score), row[0]) for score, row in zip(similarities, batch) if score > 0)
-        return {query: [key for _, key in sorted(items, key=lambda item: (-item[0], item[1]))[:12]]
-                for query, items in scores.items()}, {'status': 'used', 'model': model, 'digest': inventory[model]}
-    except (ModelError, ValueError):
-        return {}, {'status': 'unavailable', 'model': model}
 
 
 class Assessment(Response):
@@ -273,25 +210,20 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
     section_targets = defaultdict(list)
     for key in schedules:
         section_targets[provisions[key]['section']].append(key)
-    units = [(key, ' '.join([provisions[key]['title'], provisions[key]['text'],
-                             *provisions[key]['illustrations']]), key) for key in schedules]
-    for row in elements:
-        if row['provision'] in provisions:
-            for target in section_targets[provisions[row['provision']]['section']]:
-                units.append((row['id'] + '@' + target, row['element'], target))
-    for chunk in rows('corpus/chunks.jsonl'):
-        for key in chunk['provisions']:
-            if key in provisions:
-                for target in section_targets[provisions[key]['section']]:
-                    units.append((chunk['chunk_id'] + '@' + target, chunk['text'], target))
+    units = build_units(provisions, schedules, elements, rows('corpus/chunks.jsonl'), section_targets)
     queries = [(e['claim_id'], claims[e['claim_id']]['quote']) for e in events]
     supplied = set(exact)
     for claim in claims.values():
         supplied.update(re.findall(r'\bBNS\s*[: ]\s*(\d+[A-Za-z]?)', claim['quote'], re.I))
     exact_targets = {key for key in schedules if key in supplied or provisions[key]['section'] in supplied}
-    semantic, result['semantic_search'] = semantic_rank(queries, units, models)
-    candidate_ids, result['retrieval'] = retrieve(queries or [(None, '')], units, exact_targets, semantic)
-    candidate_ids = list(dict.fromkeys([*sorted(exact_targets), *candidate_ids]))
+    # Hybrid retrieval (BM25 + dense, fused over the incident's claims), then element-coverage re-ranking.
+    ordered, fused, result['retrieval'], result['semantic_search'] = rank(
+        queries or [(None, '')], units, exact_targets, models)
+    by_target = defaultdict(list)
+    for row in elements:
+        by_target[row['provision']].append(row)
+    ordered, result['reranking'] = rerank(ordered, fused, by_target, [c['quote'] for c in claims.values()], models)
+    candidate_ids = list(dict.fromkeys([*sorted(exact_targets), *ordered[:TOP_SECTIONS]]))
     neighbours = rows('law/neighbours.jsonl')
     candidate_sections = {provisions[key]['section'] for key in candidate_ids}
     for row in neighbours:
