@@ -230,6 +230,8 @@ class Validator:
             'validator_version': VALIDATOR_VERSION, 'rules_version': RULES_VERSION,
             'prompt_version': PROMPT_VERSION, 'evidence': {'passage': passage['id'],
                 'start': passage['start'], 'end': passage['end'], 'page': passage['page'],
+                **({'source_method': 'officer_checked_transcription', 'offset_basis': 'ocr_draft'}
+                   if passage.get('ocr') else {}),
                 'source_hash': digest(original), 'document_hash': passage['document_hash'],
                 'masked_hash': digest(source), 'context_ids': [item['id'] for item in context]},
             'masked_source': source, 'context': context,
@@ -296,7 +298,8 @@ class Validator:
                 raise ModelError('Both local translation models must be available.')
             if models[self.models.a] == models[self.models.b]:
                 raise ModelError('Translation paths must use two different local model versions.')
-            label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mul': 'Code mixed'}.get(language.language, language.language)
+            label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(
+                language.language, language.language)
             data = {'id': passage['id'], 'source': source, 'language': label, 'language_code': language.language,
                     'retry_feedback': feedback}
             translations = {}
@@ -355,7 +358,8 @@ class Validator:
 
     @staticmethod
     def _frames(chat, label, text, language, glossary, item):
-        language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'en': 'English', 'mul': 'Code mixed'}.get(language, language)
+        language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'mr': 'Marathi',
+                         'en': 'English', 'mul': 'Code mixed'}.get(language, language)
         frames = chat(None, f'Frame {label}', FRAME_PROMPT,
                       {'passage': text, 'language': language_name,
                        'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 1350)

@@ -93,6 +93,8 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS claim_decision_case ON claim_decisions(case_id);
             ''')
+            if 'ocr' not in {row['name'] for row in conn.execute('PRAGMA table_info(passages)')}:
+                conn.execute('ALTER TABLE passages ADD COLUMN ocr INTEGER NOT NULL DEFAULT 0')
 
     @contextmanager
     def connection(self):
@@ -122,9 +124,14 @@ class Store:
                 conn.execute('INSERT INTO case_access VALUES (?, ?, ?)', (doc_id, owner, 'owner'))
             conn.executemany('''
                 INSERT INTO passages
-                (document_id, id, ordinal, page, start, end, source, effective_source, language_override)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', [(doc_id, p['id'], index, p['page'], p['start'], p['end'], p['source'], p['normalized'], source_language)
+                (document_id, id, ordinal, page, start, end, source, effective_source, language_override,
+                 ocr, status, result)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', [(doc_id, p['id'], index, p['page'], p['start'], p['end'], p['source'], p['normalized'],
+                   source_language, bool(p.get('ocr')), 'clarify' if p.get('ocr') else 'queued',
+                   encode({'verdict': 'clarify', 'slot': 'transcription', 'attempts': [],
+                           'reason': 'The source is a scan or photo and needs transcription review.',
+                           'question': 'Compare the text with the original before continuing.'}) if p.get('ocr') else None)
                   for index, p in enumerate(passages, 1)])
             if on_create:
                 on_create(conn, doc_id)
@@ -143,7 +150,9 @@ class Store:
             conn.execute("UPDATE passages SET status='running' WHERE document_id=? AND id=?",
                          (row['document_id'], row['id']))
             peers = conn.execute('''
-                SELECT id, ordinal, effective_source FROM passages WHERE document_id=? ORDER BY ordinal
+                SELECT id, ordinal, effective_source FROM passages WHERE document_id=?
+                AND (ocr=0 OR result IS NULL OR json_extract(result, '$.slot') IS NOT 'transcription')
+                ORDER BY ordinal
             ''', (row['document_id'],)).fetchall()
             return dict(row), [dict(peer) for peer in peers]
 
@@ -207,6 +216,8 @@ class Store:
             if row['status'] not in ('clarify', 'unresolved') or row['revision'] != review['revision']:
                 raise Conflict('The passage changed. Reload it before recording a review.')
             result = json.loads(row['result'])
+            if result['slot'] == 'transcription' and review['action'] == 'clarify' and not review['corrected_source']:
+                raise Conflict('Enter the checked transcription before continuing.')
             if review['action'] == 'retry' and result['slot'] != 'service':
                 raise Conflict('Only a local inference failure can be retried without a clarification.')
             revision = row['revision'] + 1

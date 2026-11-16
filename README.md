@@ -1,6 +1,6 @@
 # SPANDAN · Officer workspace
 
-Component 1 is a local officer workspace and API for typed complaints. It imports text-based PDF, Word (`.docx` and `.doc`), and UTF-8 text files. It preserves the original bytes and SHA-256, processes passages individually, and releases checked English through a gated JSON handoff.
+Component 1 is a local officer workspace and API for complaints. It imports PDF, Word (`.docx` and `.doc`), UTF-8 TXT, JPG and PNG files. It preserves the original bytes and SHA-256, processes passages individually, and releases checked English through a gated JSON handoff.
 
 Component 2 turns checked passages into evidence-linked claims and a case timeline. It runs alongside intake using the same local models, with one model extracting claims and the other verifying them independently.
 
@@ -17,7 +17,9 @@ py -3.14 -m venv .venv
 
 Open [the officer workspace](http://127.0.0.1:8765/). If you use a different Python version, substitute it in the first command. On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python`. The packaged NLI download targets x86-64 CPUs with AVX2.
 
-The server binds to loopback. The complaint database, original uploads and audit records live in `data/` by default. Use one app process per data folder. On Windows, legacy `.doc` import uses Microsoft Word if installed. Install LibreOffice for conversion on other systems, or set `SPANDAN_SOFFICE` to use a specific LibreOffice executable. For this typed milestone, PDFs need extractable Unicode text on each page. Word extraction covers body paragraphs and tables. If an import fails, save a fresh text-based PDF or `.docx`.
+The server binds to loopback. The complaint database, original uploads and audit records live in `data/` by default. Use one app process per data folder. On Windows, legacy `.doc` import uses Microsoft Word if installed. Install LibreOffice for conversion on other systems, or set `SPANDAN_SOFFICE` to use a specific LibreOffice executable. Word extraction covers body paragraphs and tables.
+
+For scans and photos, select the document language. Set `SPANDAN_OCR_MODEL` to the name of an installed, image-capable local Ollama model such as `qwen3.5:4b` to draft a transcription from the image. A Tesseract fallback uses the selected language pack and checks word confidence and script. PDF scans require Poppler's `pdftoppm`. The first scanned page receives automatic processing when a vision model is configured. The Tesseract-only path can process up to three pages. Other pages and pages without usable output open for manual transcription. Compare the full text with the original before releasing an OCR-based passage to translation.
 
 | Environment variable | Default |
 | --- | --- |

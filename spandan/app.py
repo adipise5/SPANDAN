@@ -25,7 +25,7 @@ from .supervision import router as supervision_router
 from .workspace import router as workspace_router
 from .claims import VERSION as CLAIMS_VERSION, claim_worker
 from .component3_api import install as install_guidance, router as guidance_router
-from .intake import MAX_PASSAGE, MAX_UPLOAD, IntakeError, extract, normalize, segment
+from .intake import IMAGE_SIGNATURES, MAX_PASSAGE, MAX_UPLOAD, IntakeError, UploadLanguage, extract, normalize, segment
 from .investigation import install as install_investigation, router as investigation_router
 from .impact import router as impact_router
 from .models import NLI_DIR, NLI_FILES, LocalModels
@@ -266,7 +266,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                     mode: Literal['live', 'deferred'] = Form('live'),
                     officer_language: Literal['en', 'hi', 'gu'] = Form('en'),
                     parent_case: str = Form('', max_length=32), reporter: str = Form('', max_length=100),
-                    source_language: Literal['', 'en'] = Form('')):
+                    source_language: UploadLanguage = Form('')):
         store = request.app.state.store
         principal = request.state.principal if request.app.state.pilot else None
         if parent_case:
@@ -289,8 +289,9 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         if not filename or len(filename) > 255:
             raise HTTPException(422, 'Supply a valid document filename.')
         try:
-            blocks = extract(filename, data)
-            passages = segment(blocks)
+            scanned_pages = set()
+            blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language)
+            passages = segment(blocks, scanned_pages=scanned_pages)
             if not passages:
                 raise IntakeError('No passages could be extracted.')
             if len(passages) > 250:
@@ -334,6 +335,15 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             raise HTTPException(404, 'Case not found.')
         return Response(row['original'], media_type='application/octet-stream',
                         headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(row['filename'])}"})
+
+    @app.get('/api/cases/{case_id}/image')
+    def original_image(request: Request, case_id: str):
+        row = request.app.state.store.original(case_id)
+        suffix = Path(row['filename']).suffix.lower() if row else ''
+        signature = IMAGE_SIGNATURES.get(suffix)
+        if not signature or not row['original'].startswith(signature):
+            raise HTTPException(404, 'Original image not found.')
+        return Response(row['original'], media_type='image/png' if suffix == '.png' else 'image/jpeg')
 
     @app.get('/api/cases/{case_id}/handoff')
     def handoff(request: Request, case_id: str, finalize: bool = False):

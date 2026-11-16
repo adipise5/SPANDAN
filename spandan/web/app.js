@@ -124,11 +124,13 @@ async function refresh(force = false) {
   }
 }
 
+const complaintFileTypes = '.pdf,.docx,.doc,.txt,.jpg,.jpeg,.png';
+
 function uploadCard() {
   return '<section class="card"><div class="card-title"><h2>New complaint</h2>' +
-    '<p>Add a typed complaint to start checking it.</p></div><div class="card-body">' +
+    '<p>Upload a complaint document, scan or photo.</p></div><div class="card-body">' +
     '<form data-form="upload"><label class="field">Complaint document' +
-    '<input name="file" type="file" accept=".pdf,.docx,.doc,.txt" required><small>PDF, DOCX, DOC or TXT · Up to 10 MB</small></label>' +
+    '<input name="file" type="file" accept="' + complaintFileTypes + '" required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
     sourceLanguageControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
@@ -141,8 +143,9 @@ function uploadCard() {
 
 function sourceLanguageControl() {
   return '<label class="field">Document language<select name="source_language"><option value="">Detect automatically</option>' +
-    '<option value="en">English</option></select>' +
-    '<small>Choose English if the whole document is in English.</small></label>';
+    ['en', 'hi', 'gu', 'mr', 'bn', 'as', 'pa', 'ta', 'te', 'kn', 'ml', 'or', 'ne', 'ur'].map(code =>
+      '<option value="' + code + '">' + safe(languageNames.of(code)) + '</option>').join('') +
+    '</select><small>For scans and photos, choose the language to help read the text.</small></label>';
 }
 
 function dashboard(cases, isNew) {
@@ -190,13 +193,19 @@ function caseView(doc) {
 function passageView(doc, p, base) {
   const result = p.result;
   const attempt = result?.attempts?.at(-1);
-  const meta = [p.page ? 'PDF page ' + p.page : '', result?.language && result.slot !== 'language' ?
+  const meta = [p.page ? 'Page ' + p.page : '', result?.language && result.slot !== 'language' ?
     (p.language_override ? 'Language confirmed: ' : 'Language detected: ') + languageNames.of(result.language.language) : ''].filter(Boolean);
   let section = '<section class="card"><div class="card-title"><h2>Section ' + safe(p.id) + ' ' + badge(p.status) + '</h2>' +
     (meta.length ? '<p>' + safe(meta.join(' · ')) + '</p>' : '') + '</div><div class="card-body">' +
-    '<div class="comparison">' + panel('Original text', p.source) +
+    '<div class="comparison">' +
+    (p.ocr && ['png', 'jpg', 'jpeg'].includes(doc.format) && workspaceSession.principal?.role !== 'legal' ?
+      '<div class="text-panel"><h3>Original image</h3><a href="' + base + '/image" target="_blank" rel="noopener">' +
+      '<img class="ocr-image" src="' + base + '/image" alt="Open the original complaint photo at full size"></a></div>' : '') +
+    panel(p.ocr ? 'OCR draft' : 'Original text', p.source || 'No reliable draft was found. Enter the transcription from the original file.') +
     (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') + '</div>';
-  if (p.revision > 1 && p.effective_source !== p.source) section += panel('Text after your clarification', p.effective_source);
+  if (p.revision > 1 && p.effective_source !== p.source) {
+    section += panel(p.ocr ? 'Text checked by the officer' : 'Text after your clarification', p.effective_source);
+  }
   if (p.translation_reviews?.length) {
     section += '<details class="fold" open><summary>Translation review</summary>' +
       reviewHistory(p.translation_reviews) + '</details>';
@@ -205,11 +214,14 @@ function passageView(doc, p, base) {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
   }
   if (p.status === 'clarify' || p.status === 'unresolved') {
-    const next = result.slot === 'language' ? 'The app could not tell which language this section is in. Choose the language below.' :
+    const next = result.slot === 'transcription' ? 'Open the original file and compare this section line by line. Add any text the scan missed before continuing.' :
+      result.slot === 'language' ? 'The app could not tell which language this section is in. Choose the language below.' :
       result.slot === 'service' ? 'The app could not finish checking this section. Use Try again to check it once more.' :
       'Read the original text above. If you can clarify what it says, record the answer below.';
     section += '<div class="notice"><strong>' + safe(p.status === 'unresolved' ? 'You left this open' : 'This section needs your help') +
-      '</strong><p>' + safe(next) + '</p>' + (!['language', 'service'].includes(result.slot) && result.question ?
+      '</strong><p>' + safe(next) + '</p>' + (result.slot === 'transcription' ?
+        '<a class="button secondary" href="' + base + '/original">Download original</a>' : '') +
+      (!['language', 'service', 'transcription'].includes(result.slot) && result.question ?
         '<p dir="auto">' + safe(result.question) + '</p>' : '') + '</div>' + reviewForm(doc, p, base);
   }
   if (attempt) {
@@ -240,15 +252,20 @@ function layerDetail(layer, title, allChecks) {
 
 function reviewForm(doc, p, base) {
   const retry = p.result.slot === 'service';
+  const transcription = p.result.slot === 'transcription';
+  const officer = workspaceSession.principal?.id;
   return '<form data-form="review" data-url="' + base + '/passages/' + safe(p.id) + '/review" data-revision="' + p.revision + '">' +
-    '<div class="field-grid"><label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>' +
+    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
     '<label class="field">What do you want to do?<select name="action">' +
-    (retry ? '<option value="retry">Try again</option>' : '') + '<option value="clarify">Clarify the text</option>' +
+    (retry ? '<option value="retry">Try again</option>' : '') + '<option value="clarify">' +
+    (transcription ? 'Check transcription' : 'Clarify the text') + '</option>' +
     '<option value="unresolved">Leave open for now</option></select></label></div>' +
     '<label class="field" data-actions="clarify unresolved">What did you find out, or why are you leaving this open?' +
-    '<textarea name="answer" maxlength="750" rows="2"></textarea></label>' +
+    '<textarea name="answer" maxlength="750" rows="2" required></textarea></label>' +
     '<label class="field" data-actions="clarify">What should the section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
-    'placeholder="Enter the full section if the wording changed"></textarea><small>You can leave this blank if you are only confirming the language.</small></label>' +
+    (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
+      'placeholder="Enter the full section if the wording changed"></textarea><small>You can leave this blank if you are only confirming the language.</small>') + '</label>' +
     '<label class="field" data-actions="clarify">Language of this section<select name="language"><option value="">Keep the current language</option>' +
     documentLanguages.map(code => '<option value="' + code + '"' + (code === p.language_override ? ' selected' : '') +
       '>' + safe(languageNames.of(code)) + '</option>').join('') + '</select></label>' +
@@ -328,6 +345,10 @@ content.addEventListener('submit', async event => {
   const errorOutput = form.querySelector('.form-error');
   const type = form.dataset.form;
   const data = new FormData(form);
+  const originalButton = submit.innerHTML;
+  if (type === 'upload' || type === 'witness' || form.dataset.action === 'statement') {
+    submit.textContent = 'Reading document…';
+  }
   errorOutput.hidden = true;
   submit.disabled = true;
   current.draft = true;
@@ -386,10 +407,18 @@ content.addEventListener('submit', async event => {
     errorOutput.hidden = false;
   } finally {
     submit.disabled = false;
+    submit.innerHTML = originalButton;
   }
 });
 
 async function updateStatus() {
+  if (!workspaceSession) return;
+  if (workspaceSession.mode === 'pilot' && !workspaceSession.principal) {
+    statusIndicator.classList.remove('ready');
+    statusIndicator.lastChild.textContent = ' Sign in to continue';
+    statusIndicator.removeAttribute('title');
+    return;
+  }
   try {
     const status = await request('/api/status');
     statusIndicator.classList.toggle('ready', status.ready);
