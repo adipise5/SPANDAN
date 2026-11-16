@@ -122,7 +122,10 @@ function guidanceView(data, id) {
       }).join('');
       const officerFields = (run.fir_fields || []).filter(row =>
         !['approved_sections', 'offence_date', 'received_at', 'narrative'].includes(row.filled_from));
-      output += card('Officer review and FIR fields', guidanceForm(base, 'draft', 'Save review and prepare draft',
+      const templateNote = run.template_approved === false
+        ? '<p class="subtle"><strong>Draft template.</strong> The FIR fields and drafting rules in this knowledge base ' +
+          'have not been legally approved. Use the draft for review and practice only.</p>' : '';
+      output += card('Officer review and FIR fields', templateNote + guidanceForm(base, 'draft', 'Save review and prepare draft',
         '<input type="hidden" name="run_id" value="' + safe(run.id) + '">' + decisions +
         (pilot ? '' : '<div class="field-grid"><label class="field">Add a KB section<input name="added_section"></label>' +
         '<label class="field">Reason for addition<input name="added_reason" maxlength="1500"></label></div>') +
