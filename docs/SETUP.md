@@ -6,11 +6,11 @@
 |---|---|---|
 | `SPANDAN_PORT` | `8765` | Port on 127.0.0.1 |
 | `SPANDAN_DATA_DIR` | `data` | Case database, uploads and pipeline checkpoints. One app process per folder |
-| `SPANDAN_MODEL_A` / `SPANDAN_MODEL_B` | `qwen2.5:3b` / `llama3.2:3b` | Two different local Ollama models |
-| `SPANDAN_VERIFIER` | model A | Model used for language ID and statement frames |
+| `SPANDAN_MODEL_A` / `SPANDAN_MODEL_B` | `gemma3:4b` / `qwen3:4b` | Writer and checker; use different model families. Set B equal to A for single-model mode. With a GPU, `gemma3:12b` / `qwen3:8b` translate better |
+| `SPANDAN_CPU_ONLY` | unset | `1` forces CPU inference, to reproduce the target workstation |
 | `SPANDAN_NLI_DIR` | `models/nli` | MiniLM NLI model (downloaded by `spandan.setup_models`) |
-| `SPANDAN_KB_DIR` | unset | Validated legal KB. Required for sections, FIR, plan and report |
-| `SPANDAN_EMBED_MODEL` | unset | Optional Ollama embedding model to add meaning search to section retrieval |
+| `SPANDAN_KB_DIR` | unset | Legal KB folder, for example `kb`. Required for sections, FIR, plan and report |
+| `SPANDAN_EMBED_MODEL` | `bge-m3` | Embedding model for section retrieval; `none` turns dense retrieval off |
 | `SPANDAN_MODE` | `demo` | `pilot` turns on accounts and a signed KB |
 
 ## Legal knowledge base

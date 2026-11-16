@@ -90,7 +90,7 @@ POLICE_TERMS = (
     'બી.એન.એસ. = BNS; પ્રોહી = Prohibition Act; એમ.વી. એક્ટ = Motor Vehicles Act; પો.સ્ટે. = police station; '
     'અ.હે.કો. = armed head constable; હે.કો. = head constable; પો.કો. = police constable; પો.સ.ઇ. = PSI '
     '(sub-inspector); પો.ઇ. = inspector; બ.નં. = buckle number; મો.નં. = mobile number; રજી.નં. = registration number; '
-    'મો.સા. = motorcycle; ઇસમ = person; સદરી = the said (person); તા. = date before a date, taluka before a place; '
+    'મો.સા. = motorcycle; પીધેલ/પિધેલ હાલત = in a drunken state (under the influence of alcohol); પરમીટ = liquor permit; ઇસમ = person; સદરી = the said (person); તા. = date before a date, taluka before a place; '
     'જી. = district; ગામ = village; ધરપકડ = arrest; જામીન = bail; ઇજા = injury; '
     'Hindi: शिकायतकर्ता = complainant; अभियुक्त/आरोपी = accused; गवाह = witness; धारा = section; थाना = police station. '
 )

@@ -92,9 +92,10 @@ def models_available(models, inventory):
 class LocalModels:
     def __init__(self):
         # Model A writes (translation, claim extraction); model B, from a different family, checks.
-        # Chosen in a bake-off on real Gujarati FIRs: see docs/REAL_DOCUMENT_TEST.md.
-        self.a = os.environ.get('SPANDAN_MODEL_A', 'gemma3:12b')
-        self.b = os.environ.get('SPANDAN_MODEL_B', 'qwen3:8b')
+        # Chosen in CPU bake-offs on real Gujarati FIRs for a 16 GB, no-GPU workstation (docs/REAL_DOCUMENT_TEST.md).
+        # On a machine with a GPU, gemma3:12b and qwen3:8b translate noticeably better.
+        self.a = os.environ.get('SPANDAN_MODEL_A', 'gemma3:4b')
+        self.b = os.environ.get('SPANDAN_MODEL_B', 'qwen3:4b')
         self.client = httpx.Client(base_url=OLLAMA, trust_env=False, timeout=httpx.Timeout(300, connect=2))
 
     def close(self):

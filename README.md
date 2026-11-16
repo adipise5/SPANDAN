@@ -21,8 +21,8 @@ the checks and the data fit together.
 
 ## Run it
 
-You need Python 3.11+ and [Ollama](https://ollama.com/download). Setup
-downloads two 3B models (about 4 GB) and a small NLI model once.
+You need Python 3.11+, [Ollama](https://ollama.com/download) and 16 GB of RAM; no GPU is needed. Setup
+downloads two 4B models and an embedding model (about 7 GB) and a small NLI model once.
 
 ```powershell
 py -3.14 -m venv .venv
@@ -35,9 +35,9 @@ Open <http://127.0.0.1:8765/>, choose **New complaint** and upload
 `output/pdf/spandan-demo-complaint.pdf`. The case overview shows the pipeline
 stage. It should stop at the first officer gate in about a minute on a laptop CPU.
 
-Section analysis, the FIR and later stages need a legal knowledge base. Set
-`SPANDAN_KB_DIR` to a folder built with `python -m spandan.kb` (see
-[docs/KB_PIPELINE.md](docs/KB_PIPELINE.md)). Other settings and pilot mode
+Section analysis, the FIR and later stages need the legal knowledge base. Start with
+`SPANDAN_KB_DIR=kb` to use the included draft KB (BNS, BNSS and BSA; see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#the-legal-knowledge-base) and [docs/KB_PIPELINE.md](docs/KB_PIPELINE.md)). Other settings and pilot mode
 are covered in [docs/SETUP.md](docs/SETUP.md).
 
 ## Test it
