@@ -1,9 +1,5 @@
 import io
-import os
 import re
-import shutil
-import subprocess
-import tempfile
 import unicodedata
 from pathlib import Path
 from xml.etree import ElementTree
@@ -54,57 +50,6 @@ def _docx(data):
     return '\n\n'.join(paragraphs)
 
 
-def _legacy_doc(data):
-    soffice = os.environ.get('SPANDAN_SOFFICE') or shutil.which('soffice')
-    word = False
-    if not soffice and os.name == 'nt':
-        import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r'Word.Application\CLSID'):
-                word = True
-        except FileNotFoundError:
-            pass
-        candidate = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'LibreOffice/program/soffice.com'
-        if candidate.is_file():
-            soffice = str(candidate)
-    if not (word or soffice):
-        raise IntakeError('Install Microsoft Word or LibreOffice to import .doc files, or save the file as .docx.')
-    if not data.startswith(bytes.fromhex('D0CF11E0A1B11AE1')):
-        raise IntakeError('The uploaded file is not a legacy Word document.')
-    with tempfile.TemporaryDirectory(prefix='spandan-doc-', ignore_cleanup_errors=True) as temporary:
-        folder = Path(temporary)
-        source = folder / 'complaint.doc'
-        output = folder / 'complaint.docx'
-        source.write_bytes(data)
-        if word:
-            script = Path(__file__).with_name('legacy_word.ps1')
-            command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                       '-File', str(script), str(source), str(output)]
-        else:
-            command = _libreoffice_command(soffice, source, folder)
-        try:
-            subprocess.run(command, capture_output=True, check=True, timeout=30)
-        except (OSError, subprocess.SubprocessError) as error:
-            raise IntakeError('The local Word converter failed. Save this document as .docx and upload it again.') from error
-        if not output.is_file() or output.stat().st_size > MAX_UPLOAD:
-            raise IntakeError('The local converter did not produce a readable Word document.')
-        return _docx(output.read_bytes())
-
-
-def _libreoffice_command(soffice, source, folder):
-    profile = folder / 'profile/user'
-    profile.mkdir(parents=True)
-    (profile / 'registrymodifications.xcu').write_text('''<?xml version="1.0"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting">
-<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
-<item oor:path="/org.openoffice.Office.Writer/Content/Update">
-<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>
-</oor:items>''', encoding='utf-8')
-    return [soffice, f'-env:UserInstallation={profile.parent.as_uri()}', '--headless',
-            '--convert-to', 'docx', '--outdir', str(folder), str(source)]
-
-
 def extract(filename, data):
     """Return extracted text blocks and their source page, if available."""
     suffix = Path(filename).suffix.lower()
@@ -126,12 +71,10 @@ def extract(filename, data):
                 blocks.append((index, block))
         elif suffix == '.docx':
             blocks = [(None, _docx(data))]
-        elif suffix == '.doc':
-            blocks = [(None, _legacy_doc(data))]
         elif suffix == '.txt':
             blocks = [(None, data.decode('utf-8-sig'))]
         else:
-            raise IntakeError('Use a typed .pdf, .docx, .doc, or UTF-8 .txt file.')
+            raise IntakeError('Use a typed .pdf, .docx or UTF-8 .txt file. Save older .doc files as .docx.')
     except IntakeError:
         raise
     except Exception as error:

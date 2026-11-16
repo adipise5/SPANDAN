@@ -29,7 +29,7 @@ function statementForm(base, planId = '', stepId = '', evidence = []) {
       '<input type="hidden" name="plan_id" value="' + safe(planId) + '">' +
       '<input type="hidden" name="step_id" value="' + safe(stepId) + '">' +
       '<label class="field">Reporter name or reference<input name="reporter" maxlength="100" required></label>' +
-      '<label class="field">Statement file<input type="file" name="file" accept=".pdf,.doc,.docx,.txt" required></label>' +
+      '<label class="field">Statement file<input type="file" name="file" accept=".pdf,.docx,.txt" required></label>' +
       '<label class="field">Source language<select name="source_language"><option value="">Detect automatically</option>' +
       '<option value="en">English</option></select></label>' +
       (evidence.length ? '<label class="field">Related exhibit<select name="evidence_id"><option value="">No exhibit</option>' +

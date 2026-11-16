@@ -84,6 +84,7 @@ async function refresh(force = false) {
       '/api/cases/' + key + (view === 'case' ? '' : '/' + view);
     const data = await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
+    if (view === 'overview') data.pipeline = await request('/api/cases/' + key + '/pipeline');
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
     const signature = JSON.stringify(data);
     if (!force && signature === state.signature) return;
@@ -128,7 +129,7 @@ function uploadCard() {
   return '<section class="card"><div class="card-title"><h2>New complaint</h2>' +
     '<p>Add a typed complaint to start checking it.</p></div><div class="card-body">' +
     '<form data-form="upload"><label class="field">Complaint document' +
-    '<input name="file" type="file" accept=".pdf,.docx,.doc,.txt" required><small>PDF, DOCX, DOC or TXT · Up to 10 MB</small></label>' +
+    '<input name="file" type="file" accept=".pdf,.docx,.txt" required><small>PDF, DOCX or TXT · Up to 10 MB</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
     sourceLanguageControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +

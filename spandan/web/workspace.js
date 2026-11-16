@@ -21,6 +21,31 @@ function caseAction(view, id, label) {
   return '<a class="button" href="#' + view + '/' + safe(id) + '">' + safe(label) + '</a>';
 }
 
+const pipelineStages = [
+  ['verify_translation', 'Translate & verify', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
+  ['review_text', 'Clarify text', 'officer'], ['review_claims', 'Review accounts', 'officer'],
+  ['review_fir', 'Sections & FIR', 'officer'], ['start_plan', 'Start plan', 'officer'],
+  ['investigate', 'Investigate', 'officer'], ['police_report', 'Police report', 'officer'],
+  ['supervisory_review', 'Supervisory review', 'officer'], ['court_follow_up', 'Court follow-up', 'officer'],
+];
+const pipelineNames = Object.fromEntries([...pipelineStages.map(([key, label]) => [key, label]),
+  ['analyze_sections', 'Analyze sections'], ['assess_impact', 'Assess impact']]);
+
+function pipelineView(pipeline) {
+  if (!pipeline) return '';
+  const current = pipelineStages.findIndex(([key]) => key === pipeline.stage);
+  const steps = pipelineStages.map(([key, label, kind], index) =>
+    '<li class="' + kind + (index === current ? ' current' : index < current && kind === 'officer' ? ' passed' : '') + '">' +
+    safe(label) + '</li>').join('');
+  const log = pipeline.log.slice(-5).reverse().map(entry => '<li><strong>' + safe(pipelineNames[entry.node] || entry.node) +
+    '</strong> ' + safe(Object.entries(entry).filter(([k, v]) => !['node', 'at'].includes(k) && v !== null && v !== undefined)
+      .map(([k, v]) => k + ' ' + v).join(' · ')) + ' <small>' + safe(timestamp(entry.at)) + '</small></li>').join('');
+  return '<section class="card pipeline" aria-label="Case pipeline"><div class="card-title"><h2>Case pipeline</h2><p>' +
+    safe(pipeline.running ? 'Running automatic checks…' : pipeline.waiting ? 'Waiting: ' + pipeline.description : pipeline.description) +
+    '</p></div><div class="card-body"><ol class="pipeline-steps">' + steps + '</ol>' +
+    (log ? '<ul class="pipeline-log">' + log + '</ul>' : '') + '</div></section>';
+}
+
 function overviewView(data, id) {
   const options = {
     review_text: ['Review the complaint text', 'Confirm the original wording before relying on the affected details.',
@@ -49,7 +74,7 @@ function overviewView(data, id) {
   const [title, detail, action] = options[data.next_work] || ['Open the complaint', '', caseAction('case', id, 'Read complaint')];
   return '<div class="heading"><div><h1>' + safe(data.title) + '</h1><p>' +
     safe(data.registered ? 'FIR ' + data.fir_number : 'Complaint received ' + timestamp(data.received_at)) +
-    '</p></div></div>' + nextAction(title, detail, action) +
+    '</p></div></div>' + nextAction(title, detail, action) + pipelineView(data.pipeline) +
     (data.registered ? '<div class="metric-grid overview-metrics">' +
       metric('Open investigation tasks', data.tasks_open) + metric('Overdue tasks', data.tasks_overdue) +
       metric('Updates to review', data.updates_to_review) + '</div>' : '');

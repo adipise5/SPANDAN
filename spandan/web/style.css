@@ -223,3 +223,14 @@ pre { margin: 9px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: va
   .case-nav a { padding: 7px 8px; }
   .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.pipeline { margin: 0 0 24px; }
+.pipeline-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; counter-reset: stage; }
+.pipeline-steps li { counter-increment: stage; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .78rem; font-weight: 650; color: var(--muted); background: var(--white); }
+.pipeline-steps li::before { content: counter(stage) '. '; }
+.pipeline-steps li.auto { border-style: dashed; }
+.pipeline-steps li.passed { color: var(--green); background: #edf4ee; }
+.pipeline-steps li.current { color: var(--white); background: var(--green); border-color: var(--green); }
+.pipeline-log { list-style: none; margin: 14px 0 0; padding: 0; font-size: .8rem; color: var(--muted); }
+.pipeline-log li { padding: 5px 0; border-top: 1px solid var(--line); }
+.pipeline-log strong { color: var(--green); }
