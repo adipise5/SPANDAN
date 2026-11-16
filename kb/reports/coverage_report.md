@@ -21,7 +21,7 @@ Generated mechanically from the current JSONL tables. It does not constitute leg
 | `fir/missing_info.jsonl` | 4 |
 | `interpretation/judgments.jsonl` | 0 |
 | `language/glossary.jsonl` | 11 |
-| `corpus/chunks.jsonl` | 1059 |
+| `corpus/chunks.jsonl` | 1201 |
 | `cases/historical_cases.jsonl` | 0 |
 | `tests/golden_cases.jsonl` | 0 |
 

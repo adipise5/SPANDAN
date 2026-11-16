@@ -21,7 +21,7 @@ CONFIGS = {
     'Dense (bge-m3)': dict(bm25=False, dense=True, aids=False, rerank=False),
     'Hybrid RRF': dict(bm25=True, dense=True, aids=False, rerank=False),
     'Hybrid + retrieval aids': dict(bm25=True, dense=True, aids=True, rerank=False),
-    'Hybrid + aids + NLI re-rank': dict(bm25=True, dense=True, aids=True, rerank=True),
+    'Hybrid + aids + NLI re-rank (w=0.1)': dict(bm25=True, dense=True, aids=True, rerank=True, weight=0.1),
 }
 
 
@@ -59,7 +59,8 @@ def evaluate(kb_dir, fixtures_path, configs=CONFIGS):
                 ordered, fused, _, status = rank(queries, units, models=models, use_bm25=config['bm25'],
                                                  use_dense=config['dense'])
                 if config['rerank']:
-                    ordered, _ = rerank(ordered, fused, by_target, fixture['claims'], models)
+                    ordered, _ = rerank(ordered, fused, by_target, fixture['claims'], models,
+                                        weight=config.get('weight', 0.1))
                 sections = [key.split(':')[1] for key in ordered]
                 gold = set(fixture['gold'])
                 hits += sections[:1] and sections[0] in gold

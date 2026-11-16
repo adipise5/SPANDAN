@@ -60,4 +60,41 @@ claim support and legal elements. Work is ordered by model (all translations,
 then all checks) so the 8 GB GPU swaps models a few times per document
 instead of per passage.
 
+### Bake-off: which model writes? (20 real passages, same prompt, RTX 4060)
+
+| Model | Untranslated | L1 numbers and markers both pass | Time per passage | Reading the output side by side |
+|---|---|---|---|---|
+| `qwen2.5:3b` (round 2) | 4 | — | 2.0 s | Often copied Gujarati back |
+| `qwen3:8b` | 0 | 15 | 2.6 s | Invented an "accused" in a passage about police officers; romanized one address |
+| `gemma3:12b` | 0 | 15 | 12.4 s | Most faithful: kept police roles, expanded taluka/district/mobile abbreviations |
+
+The rule checks scored the two larger models the same; only reading the pairs showed the difference. That is
+why model B's independent review (L2) exists.
+
+### Round 3–4: what still failed, and why
+
+| Failure | Cause | Change |
+|---|---|---|
+| Numbers "added" in English | The translator saw neighbouring passages and copied facts from them | Translation sees only its passage |
+| `⟦TAG1⟧` placeholders in the English | Model invented protected-value tokens | Prompt forbids new tokens; L0 still catches them |
+| Times and number words (`દશેક વાગ્યે`, "about ten o'clock") | Exact role-and-order comparison across languages | L1 now requires every number written in digits to survive and amounts to keep their order; words go to model B |
+| Passages over 750 characters | Long comma-chained FIR sentences | Split at clause breaks |
+| L3 slot mismatches on correct translations | Facts extracted separately from Gujarati and English never matched exactly | L3 now structures the English only; source fidelity is L1 plus model B's review |
+
+### Round 5 — first real passes (gemma3:12b writes, qwen3:8b checks, GPU)
+
+| FIR | Passages | Passed every check | Claims extracted |
+|---|---|---|---|
+| Theft | 15 | **7** | 18 |
+| Rash driving | 13 | **3** | 9 |
+
+Held passages carried a specific question for the officer (polarity, quantity or statement). No passage was
+released with a detected error.
+
+## Round 6 — target hardware: CPU only, 16 GB RAM
+
+The workstation that will run SPANDAN has an i7 CPU, 16 GB RAM and no GPU, so models must be 3–4B. With no GPU
+there is also no swapping: both models and the embedding model stay in RAM. `SPANDAN_CPU_ONLY=1` reproduces
+this on a machine with a GPU.
+
 Results are recorded below as the evaluation runs.

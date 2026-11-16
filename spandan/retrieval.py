@@ -163,7 +163,7 @@ def element_coverage(candidates, elements_by_target, quotes, models):
     return {target: sum(values) / len(values) for target, values in coverage.items()}
 
 
-def rerank(ordered, fused, elements_by_target, quotes, models, top=15, weight=0.5):
+def rerank(ordered, fused, elements_by_target, quotes, models, top=15, weight=0.1):
     """Blend the normalised fused score with element coverage for the leading candidates."""
     head = ordered[:top]
     coverage = element_coverage(head, elements_by_target, quotes, models)

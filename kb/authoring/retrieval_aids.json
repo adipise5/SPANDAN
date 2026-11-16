@@ -1,0 +1,316 @@
+{
+ "model": "gemma3:12b",
+ "prompt": "You write example complaints for a search index used by police in India. Given a BNS offence, its section text and its elements, write 8 short, varied sentences (8 to 25 words) in plain English, the way a complainant, victim or witness in Gujarat would describe such an incident to police. Use everyday words, not legal terms. Vary the setting (home, road, market, village, phone, office), the people and the property. Every sentence must describe facts that fit this offence. Do not name the section or the offence.",
+ "aids": {
+  "BNS:74": [
+   "He pushed her hard on the road near the vegetable market, making her stumble and feel scared.",
+   "During the argument at the office, he grabbed her arm and she felt very uncomfortable.",
+   "While she was fetching water from the well in our village, he blocked her path and touched her shoulder.",
+   "He started shouting at her in the house and then shoved her against the wall, making her cry.",
+   "She felt frightened when he got too close to her at the bus stop and brushed against her.",
+   "He called her on the phone and started speaking in a way that made her feel threatened and humiliated.",
+   "At the wedding celebration, he grabbed her hand and wouldn't let go, making her feel trapped.",
+   "He bumped into her deliberately in the crowded bazaar, and she felt violated and scared."
+  ],
+  "BNS:103": [
+   "I saw them push him so hard he fell and hit his head on the stone floor in the workshop.",
+   "He was arguing with them near the riverbank, and then I heard a scream and saw him fall.",
+   "My neighbour found him lying still in his house, and the door was broken open.",
+   "They were shouting about the village dispute, and then there was a terrible commotion outside my shop.",
+   "I received a call saying my brother was found unconscious on the road, and he later died.",
+   "The factory manager discovered him unresponsive in the office, surrounded by scattered papers.",
+   "During the festival, a fight broke out in the market, and someone ended up seriously hurt.",
+   "I saw a group arguing fiercely near the well, and then one person collapsed and didn't move."
+  ],
+  "BNS:106": [
+   "He was rushing his scooter and hit the old woman crossing the road near the market; she died later at the hospital.",
+   "My brother fell from the construction site because the safety net wasn't properly secured, and he passed away.",
+   "The doctor seemed very hurried during the surgery, and unfortunately, my father died on the operating table afterwards.",
+   "I saw a truck driver speeding through the village, and a child on a bicycle was tragically killed.",
+   "She received a call about a faulty electrical connection at the factory, and a worker died from the shock.",
+   "He was driving too fast on the highway, and his car crashed into a parked auto-rickshaw, killing the driver.",
+   "My neighbour’s child choked on a small toy at home, and they didn’t seek medical help quickly enough.",
+   "The delivery man dropped the package containing medicine, and the patient died before the next dose could be administered."
+  ],
+  "BNS:109": [
+   "He swung the heavy tool at my brother near the workshop, trying to hurt him badly.",
+   "I saw him rush towards the shopkeeper with a knife, clearly wanting to do him harm.",
+   "She sprayed something from a can at my neighbour during the argument on the road.",
+   "He pushed the motorbike towards the parked car, yelling about revenge and wanting to cause damage.",
+   "I overheard him on the phone, saying he’d ‘settle the score’ and make someone pay dearly.",
+   "He threw the rock at the window, shouting threats and trying to scare the family inside.",
+   "My uncle found a strange substance mixed in his tea, and he felt very unwell afterwards.",
+   "During the fight at the village fair, he raised his fist to strike, aiming for a serious blow."
+  ],
+  "BNS:115": [
+   "He pushed me hard in the crowded market, and I fell, scraping my knee badly.",
+   "During the argument at home, she threw a hot pan, burning my arm.",
+   "I felt a sharp pain when he shoved me off the scooter while we were arguing.",
+   "He deliberately tripped me on the road, and I twisted my ankle badly.",
+   "Over the phone, he threatened to hit me, and then I felt a blow to my shoulder.",
+   "I was at the office when he slammed the door into my back, causing me to stumble.",
+   "She grabbed my hand really tight during the disagreement in the village square.",
+   "He kicked the bicycle, and it fell on my foot, causing a lot of pain."
+  ],
+  "BNS:117": [
+   "He hit my brother so hard on the road, and now his leg is broken and he can’t walk.",
+   "During the argument at the market, she pushed him, and he fell, breaking his arm badly.",
+   "I saw him deliberately kick the shopkeeper, and the man collapsed, clutching his head in pain.",
+   "Over the phone, he threatened to hurt me, and then came to my house and slashed my arm.",
+   "She threw a pot at him in the kitchen, and it smashed his face, leaving a terrible scar.",
+   "He pushed the worker during the factory dispute, and the man fell, losing sight in one eye.",
+   "My husband was arguing with him in the village, and he punched him, causing a deep gash.",
+   "During the office disagreement, he shoved me, and I fell, suffering a serious injury to my shoulder."
+  ],
+  "BNS:118": [
+   "He slashed at my arm with a knife during the argument in the market near the vegetable stall.",
+   "I saw him hit the shopkeeper with a heavy stick outside his electronics store on the main road.",
+   "She sprayed something that burned my face; I was just walking past her house.",
+   "He threatened me over the phone, saying he’d use poison if I didn’t pay him.",
+   "The man set fire to my cart after I refused to sell him goods at a lower price.",
+   "I woke up to find a strange smell and felt dizzy; someone must have put something in my room.",
+   "He threw a rock at my brother, and it cut his leg badly while we were playing cricket.",
+   "My neighbour used a chemical that burned his hand when he tried to steal mangoes from my tree."
+  ],
+  "BNS:121": [
+   "He pushed the police officer hard while he was trying to direct traffic near the market.",
+   "She threw a stone at the guard trying to stop the crowd from entering the temple grounds.",
+   "While the officer was writing a report, someone kicked over his table and papers in the office.",
+   "I saw a man shove the policeman who was trying to help an injured person on the roadside.",
+   "He started shouting and then hit the officer who was trying to mediate a family argument at home.",
+   "The constable was trying to seize the illegal goods when someone punched him in the stomach.",
+   "During the village meeting, a man blocked the police officer from speaking and then pushed him.",
+   "She received a threatening call, and the caller then physically assaulted the officer responding to her complaint."
+  ],
+  "BNS:125": [
+   "The driver sped through the crowded market near the clock tower, nearly hitting a woman with a basket.",
+   "He was swinging the metal pipe around in his yard, and it almost hit my little brother playing nearby.",
+   "I saw him carelessly tossing the burning cigarette butt near the dry grass outside the village.",
+   "She was talking on her phone while backing the car out of the garage, and almost ran over the postman.",
+   "He rushed past me in the office hallway, carrying a heavy box, and I thought he’d knock me over.",
+   "The man was firing off fireworks in the residential area, and one went straight towards the children playing.",
+   "While showing off, he revved the motorbike engine loudly and swerved close to the pedestrians on the road.",
+   "I heard a loud crash and saw him pushing the cart of vegetables down the hill without brakes."
+  ],
+  "BNS:126": [
+   "He stood right in front of my scooter on the road, not letting me go towards the hospital.",
+   "I couldn't leave the shop because she blocked the doorway, arguing about the price of the vegetables.",
+   "My brother was trapped in the office; the security guard wouldn't let him out after closing time.",
+   "She wouldn't let my daughter pass through the village lane, shouting at her to go another way.",
+   "I tried to walk home, but he positioned his truck across the path, stopping me completely.",
+   "He grabbed my arm and wouldn't let me leave the meeting, even though I said I had to go.",
+   "Over the phone, he kept threatening to block my way if I didn't do what he wanted.",
+   "I was at the market when he deliberately stood in front of me, preventing me from reaching the stall."
+  ],
+  "BNS:127": [
+   "He wouldn't let my brother leave the shop, shouting at him and blocking the doorway.",
+   "They held her in the office late, saying she had to finish the paperwork, but she felt trapped.",
+   "I saw them stop the delivery driver from leaving the village, arguing loudly near his truck.",
+   "She said he kept her inside the house for days, not letting her go to the market or see her friends.",
+   "He sent a message saying guards would stop me if I tried to leave the farm, so I felt stuck.",
+   "They surrounded my uncle’s scooter on the road, preventing him from driving away.",
+   "My neighbour was trapped in his own home, with people standing at the gate, refusing him passage.",
+   "She called me, terrified, saying she was being held against her will in a room at the factory."
+  ],
+  "BNS:131": [
+   "He pushed me hard in the market, knocking my basket of vegetables to the ground.",
+   "I felt really scared when he raised his hand at me during our argument at home.",
+   "She shoved my brother while we were waiting for the bus near the school.",
+   "He grabbed my arm in the office, making me stumble and drop my files.",
+   "I felt a sudden pressure on my shoulder when he got angry on the phone.",
+   "He blocked my path on the road and I had to jump to avoid him.",
+   "She threatened to hit me, and I felt very unsafe in my own house.",
+   "He made a fist and came towards me, so I ran away from the village square."
+  ],
+  "BNS:137": [
+   "He took my little sister from the village playground while I was getting water.",
+   "They lured my elderly uncle, who doesn't understand well, from his home in the night.",
+   "I saw a man coaxing a young boy away from his mother at the market near the clock tower.",
+   "She called saying her son was gone from the school, and she hadn't agreed to anyone taking him.",
+   "My neighbour’s mentally challenged son disappeared from their porch while she was cooking.",
+   "The delivery man convinced my daughter to leave the house, and she didn't come back.",
+   "I overheard a phone call about taking a child from their aunt’s care without permission.",
+   "They tricked my nephew, who is easily confused, away from his grandmother at the temple."
+  ],
+  "BNS:189": [
+   "A group of about ten people blocked the road near the market, shouting and pushing past vendors.",
+   "I saw a large crowd gathered outside the government office, yelling and trying to break through the gate.",
+   "There were at least seven men arguing loudly in the village square, threatening to damage the well.",
+   "My neighbour told me she saw a group of six people trying to force their way into the shop on Main Street.",
+   "Over the phone, my brother described a confrontation where a dozen people were shoving a security guard.",
+   "At the factory, a group of workers surrounded the manager, demanding he change the working hours.",
+   "I witnessed a tense situation at home where a gathering of people were trying to stop the police from entering.",
+   "A large number of people were gathered near the canal, preventing farmers from accessing the water."
+  ],
+  "BNS:191": [
+   "They started shouting and pushing near the temple, and then things got really chaotic.",
+   "A group of men blocked the road outside my shop, smashing a few parked scooters.",
+   "I saw them arguing loudly in the village square, and then they started throwing stones.",
+   "My neighbour called, scared, saying a crowd was damaging cars near the bus stop.",
+   "There was a big commotion outside the factory; people were yelling and shoving each other.",
+   "I heard shouting from the apartment building, and then a window got broken, it was frightening.",
+   "They were protesting about the water supply, and then it turned into a fight in the market.",
+   "Someone sent me a video of a group running through the street, knocking over stalls."
+  ],
+  "BNS:223": [
+   "I ignored the officer’s instruction to move my cart from the market entrance, and people started pushing and shoving each other.",
+   "He wouldn't stop playing loud music after the police asked him to, and the neighbours started arguing loudly.",
+   "The man refused to leave the road after the traffic cop told him to, blocking the ambulance trying to pass.",
+   "I didn't follow the instructions about the water rationing, and now the whole village is facing a shortage.",
+   "She wouldn't move her vehicle from the designated zone near the factory, causing a delay for the workers.",
+   "He ignored the phone call from the authorities telling him to shut down his illegal workshop, and it caused a fire.",
+   "I didn't follow the instructions to secure my livestock during the storm warning, and some animals escaped.",
+   "The shopkeeper wouldn't close his store after the curfew was announced, and people started gathering outside."
+  ],
+  "BNS:281": [
+   "He was going so fast on the highway near Ankleshwar, I thought he’d hit the scooter in front.",
+   "The man on the motorcycle nearly ran over my daughter playing near the school gate in Rajkot.",
+   "I saw him weaving through the traffic on the road to Gandhinagar, completely ignoring the pedestrians.",
+   "She was driving a car so recklessly in the market of Surat, narrowly missing a fruit stall.",
+   "My neighbour’s son was showing off on his bike in the village, and almost crashed into a cow.",
+   "He sped past me on the road outside my office in Ahmedabad, shouting and swerving dangerously.",
+   "I got a call from my wife saying a driver almost hit her car while trying to overtake near Vadodara.",
+   "The auto-rickshaw driver was going too fast on the narrow lane near my house in Morbi, frightening everyone."
+  ],
+  "BNS:296": [
+   "I saw him dancing wildly near the vegetable market, making everyone uncomfortable.",
+   "She started shouting rude things on the phone, and my children heard everything.",
+   "The music blasting from his shop kept getting louder and more inappropriate.",
+   "People were covering their ears when he started singing that song by the river.",
+   "I felt really embarrassed when he started acting strangely right in front of my house.",
+   "The group’s loud, suggestive jokes made shoppers leave the store quickly.",
+   "She was making gestures that were very shocking while arguing near the bus stop.",
+   "He was shouting bad words near the temple, which upset many villagers."
+  ],
+  "BNS:303": [
+   "Someone took my potted plant from the balcony while I was inside having tea with my aunt.",
+   "I saw a man quickly grab a bag of rice from the vendor’s stall in the market and run off.",
+   "My goat wandered into my neighbour’s yard and pulled up all their vegetable seedlings.",
+   "He took the bicycle parked outside my shop without asking, intending to sell it later.",
+   "I received a call saying someone had removed the bricks I’d stacked for my house repair.",
+   "While I was at work, someone took the decorative statue from my front porch.",
+   "The farmer’s cart, loaded with sugarcane, rolled away after the horse bolted unexpectedly.",
+   "My son’s favourite toy car disappeared from his room while we were visiting relatives in the village."
+  ],
+  "BNS:304": [
+   "He just ripped the gold chain right off my neck while I was walking home from work.",
+   "The man on the scooter grabbed my purse as I was getting out of the auto-rickshaw near the market.",
+   "She quickly snatched the phone from my hand during the argument at the village fair.",
+   "I felt a tug and realized someone had taken my wallet from my pocket while I was at the office.",
+   "He grabbed the bag of mangoes from the vendor’s stall in a flash, disappearing into the crowd.",
+   "While talking on the phone, I felt something being pulled from my hand – my earrings were gone.",
+   "They snatched the bicycle from the boy right in front of my house while he was playing.",
+   "The woman quickly took the money from my hand as I was paying for groceries at the shop."
+  ],
+  "BNS:305": [
+   "Someone broke into my small house while we were at the temple festival and took my grandmother’s jewelry.",
+   "The driver noticed his delivery van was missing from the depot this morning; all the packages are gone.",
+   "I saw a man quickly running away from the village shrine with something wrapped in cloth.",
+   "My neighbour’s scooter was parked outside his shop, and now the entire engine is missing.",
+   "They stole the donation box from the small temple near the bus stop last night; it’s a terrible loss.",
+   "Someone took a bag of rice from the back of the truck while I was unloading at the market.",
+   "I received a call from my office saying someone had broken in and taken the laptop from my desk.",
+   "The family returned from their wedding and found their car, with all the wedding gifts inside, was gone."
+  ],
+  "BNS:308": [
+   "He called me, saying he’d hurt my family if I didn’t send him money through mobile banking.",
+   "The man kept saying he’d tell everyone about a private matter unless I gave him my gold earrings at the market.",
+   "I felt really scared when he threatened to damage my shop if I didn’t pay him a large sum.",
+   "She said she would tell my boss about a mistake I made unless I gave her my scooter’s registration papers.",
+   "He cornered me near my house and said he’d hurt my dog if I didn’t give him cash.",
+   "I was terrified when he threatened to reveal a secret unless I signed a document I didn’t understand.",
+   "He kept calling and saying he’d hurt my neighbour unless I transferred money to his account.",
+   "I felt pressured to give him a cheque after he threatened to make false accusations against my family."
+  ],
+  "BNS:309": [
+   "He pushed my mother to the ground while grabbing her gold chain from her neck in the market.",
+   "I was walking home when a man threatened me with a knife and took my wallet and phone.",
+   "They blocked the road and forced the shopkeeper to hand over all the cash from the till.",
+   "While I was on the phone, someone broke into my house and took my laptop and jewellery.",
+   "Two men cornered my brother near the factory and demanded his motorcycle keys at gunpoint.",
+   "She felt terrified when a stranger grabbed her handbag while shouting threats on the bus.",
+   "He held my father against the wall and snatched his watch during the village fair.",
+   "They threatened to hurt my sister if I didn't give them the money I was carrying from the office."
+  ],
+  "BNS:310": [
+   "They stormed into my shop in the market, shouting and grabbing everything they could reach.",
+   "A group of men broke into my neighbour’s house while they were away, stealing jewellery and cash.",
+   "Five people on motorbikes surrounded my car on the road and forced me to hand over my wallet.",
+   "I saw a large group rushing out of the village temple, carrying bags filled with stolen offerings.",
+   "My brother received a threatening phone call, mentioning a plan to rob our family’s business.",
+   "Several men barged into the office, demanding money and valuables at gunpoint.",
+   "They came into our home while we slept, taking gold and important documents from the safe.",
+   "A group of young men were planning a robbery near the riverbank, I overheard them talking."
+  ],
+  "BNS:316": [
+   "He took the money from my shop’s till, saying it was for supplies, but I never got the goods.",
+   "My neighbour promised to look after my goats while I was away, but they returned sick and thin.",
+   "The manager kept promising to deposit my Provident Fund money, but it’s disappeared from his records.",
+   "I gave him my bicycle to repair, and he sold it instead of fixing it, leaving me stranded.",
+   "She was supposed to manage the village funds, but the money meant for the well project is gone.",
+   "He was handling the accounts for our small business, and now the bank balance doesn’t match his records.",
+   "My uncle held my inheritance money, promising to invest it, but he spent it on himself.",
+   "I entrusted him with my gold earrings for safekeeping, and now he claims he doesn’t have them."
+  ],
+  "BNS:318": [
+   "He told me he was a government official and convinced me to sign papers for a loan I didn't need.",
+   "She promised a high return on investment, and I gave her my savings, which are now gone.",
+   "At the market, the vendor sold me a fake gold bracelet, claiming it was real and very valuable.",
+   "He pretended to be my friend and persuaded me to transfer money to his account for urgent medical expenses.",
+   "Over the phone, they convinced my elderly father to share his bank details, and he lost a lot of money.",
+   "She lied about her qualifications to get the job, and now she’s doing work she’s not capable of.",
+   "He showed me a fake land document and got me to pay for a plot that doesn't even exist.",
+   "My neighbour convinced me to sell my motorbike for a low price, saying it was worth much less than I thought."
+  ],
+  "BNS:324": [
+   "I went to my shop this morning and found someone had smashed all the glass display cases.",
+   "The farmer’s irrigation canal was blocked with rocks, and now his crops are drying out.",
+   "Someone deliberately slashed the tires of my auto-rickshaw parked outside my house last night.",
+   "My neighbour’s goat ate all the seedlings I planted in my garden, and he just laughed.",
+   "I received a call and when I answered, they had spray-painted graffiti on my office wall.",
+   "The children in the village deliberately broke the clay pots at the community well.",
+   "Someone poured oil on the road near the market, causing several scooters to skid.",
+   "My family’s ancestral wooden cart, used for carrying goods, was completely burned down."
+  ],
+  "BNS:329": [
+   "He kept coming into our courtyard, shouting and scaring my children, even after we asked him to stop.",
+   "I found him inside my shop, rummaging through the stock, when I arrived to open up this morning.",
+   "She wouldn't leave my house, banging on the door and yelling, making me feel really unsafe.",
+   "He just walked into our temple during prayers, disrupting everything and making everyone nervous.",
+   "I received threatening calls, and then I saw him loitering near my office building later that day.",
+   "They broke into my storage shed at the back of the house and started messing with my tools.",
+   "He kept showing up at my village home, staring and making me feel uncomfortable and watched.",
+   "I saw him hanging around the outside of my neighbour’s house, looking in the windows repeatedly."
+  ],
+  "BNS:331": [
+   "I heard a crash from the neighbour's house late at night and saw someone running away from the back window.",
+   "He climbed over the fence and went into the temple, startling the priest who was cleaning inside.",
+   "Someone broke into my shop in the market while I was closing up, and took some jewellery.",
+   "My daughter told me she saw a man looking into our windows while we were eating dinner at home.",
+   "I got a call from the security guard saying someone had forced open the gate to the apartment complex.",
+   "While I was at work, someone entered the office and messed up the files on my desk.",
+   "The villagers found the door to the community hall had been smashed open this morning.",
+   "He was trying to get into my house when I saw him from the street, looking through the window."
+  ],
+  "BNS:351": [
+   "He called me on my phone and said he’d smash my shop window if I didn’t pay him the money.",
+   "She yelled at me in the market, saying she’d tell everyone my family secrets if I didn't help her.",
+   "I overheard him telling my neighbour he’d damage her car if she reported the incident to the police.",
+   "He sent a message saying he would hurt my brother if I didn’t sign the document.",
+   "At the office, he said he’d tell my boss false things about me unless I agreed to his demands.",
+   "The man in the village threatened to ruin my father’s name if we didn’t give him our land.",
+   "She said she’d tell people lies about my daughter if I didn’t give her the jewellery.",
+   "He stood outside my house and said he’d break my windows if I didn’t do what he wanted."
+  ],
+  "BNS:352": [
+   "He started shouting and calling me names right in the middle of the vegetable market, making everyone nervous.",
+   "I felt really threatened when he made those nasty remarks over the phone, yelling about my family.",
+   "She deliberately mocked my traditional clothes at the office party, and people started arguing.",
+   "He kept pushing me and saying hurtful things near my house, and I was worried about my children.",
+   "The argument started when he publicly criticized my business in the village square, causing a commotion.",
+   "I was shocked by his rude comments about my sister during the wedding celebration, and people got angry.",
+   "He made a very offensive comment about my scooter in front of my neighbours, and they started shouting.",
+   "After the argument, he kept repeating the insults, clearly trying to make me lose my temper on the road."
+  ]
+ }
+}
