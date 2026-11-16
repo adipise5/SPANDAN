@@ -1,6 +1,7 @@
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -37,6 +38,7 @@ class ClaimsTests(unittest.TestCase):
         changed = _claim(item, candidate.model_copy(update={'quote': candidate.quote.replace('not ', '')}))
         self.assertFalse(next(c['ok'] for c in changed['checks'] if c['name'] == 'Exact quote'))
 
+    @patch('spandan.claims.CHUNK', 5)  # several passages per extraction call
     def test_missing_batch_results_are_retried_in_isolation(self):
         class OmittedBatchModel(FixedModels):
             def __init__(self):
