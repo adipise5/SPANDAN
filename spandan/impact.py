@@ -11,7 +11,7 @@ from pydantic import Field
 
 from .component3 import POSSIBLE, analyze, cleared
 from .component3_api import Input, Run, bind_incident, get_record, kb_release, save, snapshot
-from .intake import MAX_UPLOAD, IntakeError, extract, segment
+from .intake import MAX_UPLOAD, IntakeError, UploadLanguage, extract, segment
 from .investigation import current_plan, plan_step, plan_steps, user
 
 router = APIRouter(prefix='/api/cases/{case_id}/investigation')
@@ -58,7 +58,7 @@ def view_updates(request: Request, case_id: str):
 def statement(request: Request, case_id: str, file: UploadFile = File(),
               reporter: str = Form(min_length=1, max_length=100),
               note: str = Form(min_length=1, max_length=2000),
-              source_language: Literal['', 'en'] = Form(''),
+              source_language: UploadLanguage = Form(''),
               officer_language: Literal['en', 'hi', 'gu'] = Form('en'),
               plan_id: str = Form('', max_length=32), step_id: str = Form('', max_length=24),
               evidence_id: str = Form('', max_length=32)):
@@ -72,8 +72,9 @@ def statement(request: Request, case_id: str, file: UploadFile = File(),
     if bool(plan_id) != bool(step_id):
         raise HTTPException(422, 'Provide both the plan and step identifiers.')
     try:
-        blocks = extract(filename, data)
-        passages = segment(blocks)
+        scanned_pages = set()
+        blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language)
+        passages = segment(blocks, scanned_pages=scanned_pages)
         if not 1 <= len(passages) <= 250:
             raise IntakeError('A statement must contain between 1 and 250 passages.')
     except IntakeError as error:

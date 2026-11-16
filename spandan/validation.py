@@ -248,6 +248,8 @@ class Validator:
             'validator_version': VALIDATOR_VERSION, 'rules_version': RULES_VERSION,
             'prompt_version': PROMPT_VERSION, 'evidence': {'passage': passage['id'],
                 'start': passage['start'], 'end': passage['end'], 'page': passage['page'],
+                **({'source_method': 'officer_checked_transcription', 'offset_basis': 'ocr_draft'}
+                   if passage.get('ocr') else {}),
                 'source_hash': digest(original), 'document_hash': passage['document_hash'],
                 'masked_hash': digest(source), 'context_ids': [item['id'] for item in context]},
             'masked_source': source, 'context': context,
@@ -383,7 +385,7 @@ class Validator:
             # Verify model IDs as well as names so a local alias cannot impersonate independence.
             if not models_available(self.models, models):
                 raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
-            label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mul': 'Code mixed'}.get(language.language, language.language)
+            label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
             translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
                                            {'id': passage['id'], 'source': source, 'language': label,
                                             'language_code': language.language, 'retry_feedback': feedback},
@@ -406,7 +408,8 @@ class Validator:
 
     @staticmethod
     def _frames(chat, label, text, language, glossary, item):
-        language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'en': 'English', 'mul': 'Code mixed'}.get(language, language)
+        language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'mr': 'Marathi',
+                         'en': 'English', 'mul': 'Code mixed'}.get(language, language)
         frames = chat(None, f'Frame {label}', FRAME_PROMPT,
                       {'passage': text, 'language': language_name,
                        'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 1350)

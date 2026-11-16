@@ -26,7 +26,7 @@ async function loadWorkspace() {
     document.querySelector('#identity').textContent = principal ?
       [principal.id, principal.station].filter(Boolean).join(' · ') : 'ON DEVICE';
     await refresh(true);
-    if (!signedOut) updateStatus();
+    updateStatus();
   } catch (error) {
     content.textContent = error.message;
   }
@@ -142,7 +142,7 @@ async function refreshAccountWorkspace(force) {
     if (signedOut) {
       title = 'Sign in';
       html = workspaceCard('Sign in to SPANDAN', '<form data-account-form="login">' +
-        '<label class="field">Account ID<input name="username" autocomplete="username" required></label>' +
+        '<label class="field">Account ID<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>' +
         '<label class="field">Password<input type="password" name="password" autocomplete="current-password" required></label>' +
         formError + submitButton('Sign in') + '</form>');
     } else if (kb) {
@@ -211,6 +211,10 @@ document.addEventListener('submit', async event => {
   button.disabled = true;
   try {
     if (action === 'login') {
+      body.username = body.username.trim();
+      if (!/^[A-Za-z0-9_.-]{1,100}$/.test(body.username)) {
+        throw new Error('Enter the Account ID using letters, numbers, dots, underscores or hyphens.');
+      }
       await jsonRequest('/api/session', 'POST', body);
       location.hash = '';
       await loadWorkspace();

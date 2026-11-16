@@ -4,6 +4,7 @@ A local workspace that helps an investigating officer turn a typed complaint
 into a reviewed FIR and police report. Local models translate, extract and
 check the evidence. A LangGraph pipeline moves each case through its stages
 and stops wherever an officer has to decide.
+It accepts typed PDF, Word (`.docx`, `.doc`) and UTF-8 text, and scans or photos (JPG, PNG) through OCR.
 
 ```
 upload → verify_translation → extract_claims → route ─┬─ review_text
@@ -39,6 +40,8 @@ Section analysis, the FIR and later stages need the legal knowledge base. Start 
 `SPANDAN_KB_DIR=kb` to use the included draft KB (BNS, BNSS and BSA; see
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#the-legal-knowledge-base) and [docs/KB_PIPELINE.md](docs/KB_PIPELINE.md)). Other settings and pilot mode
 are covered in [docs/SETUP.md](docs/SETUP.md).
+
+For scans and photos, select the document language. Set `SPANDAN_OCR_MODEL` to the name of an installed, image-capable local Ollama model such as `qwen3.5:4b` to draft a transcription from the image. A Tesseract fallback uses the selected language pack and checks word confidence and script. PDF scans require Poppler's `pdftoppm`. The first scanned page receives automatic processing when a vision model is configured. The Tesseract-only path can process up to three pages. Other pages and pages without usable output open for manual transcription. Compare the full text with the original before releasing an OCR-based passage to translation.
 
 ## Test it
 
