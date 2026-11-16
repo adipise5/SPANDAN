@@ -19,7 +19,9 @@ IDENTIFIERS = {
     'PHONE': r'(?<![\d+])(?:\+91[ -]?)?\d(?:[ -]?\d){9}(?![ -]?\d)',
 }
 MARKERS = {
-    'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહિ|વગર|ન', "not|never|no|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
+    # 'no' before '.', ':', '#' or a digit is the abbreviation for number ("FIR No. 12"), not a negation.
+    'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહિ|વગર|ન',
+                 r"not|never|no(?!\s*[.:#]|\s*\d)|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
     'approximation': ('लगभग|करीब|तकरीबन|आसपास', 'લગભગ|આશરે|આસપાસ', 'approximately|about|around|roughly|or so'),
     'uncertainty': ('शायद|संभवतः|मुझे लगता है|मुझे शक है', 'કદાચ|સંભવતઃ|મને લાગે છે|મને શંકા છે', r"maybe|perhaps|possibly|might|may|I think|I suspect|I am unsure|I'm unsure|I am not sure"),
     'reported speech': ('बताया कि|कहा कि|बताया|कहा|सुना', 'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું', 'told|said|reported|according to|heard'),
@@ -39,7 +41,11 @@ MONTHS.update(zip('જાન્યુઆરી ફેબ્રુઆરી મ�
 MONTHS.update({'फरवरी': 2, 'सितम्बर': 9, 'अक्तूबर': 10, 'ઓગસ્ટ': 8, 'ઓક્ટોબર': 10, 'ડી​​સેમ્બર': 12})
 MONTH_TOKEN = '|'.join(map(re.escape, MONTHS))
 NUMBER_TOKEN = '|'.join(sorted(map(re.escape, WORDS), key=len, reverse=True))
-CLOCK_SUFFIX = r'(?:a\.?m\.?|p\.?m\.?|o.clock|बजे|વાગ્યે|વાગ્યા)'
+CLOCK_SUFFIX = r'(?:a\.?m\.?|p\.?m\.?|o.clock|बजे|વાગ્યે|વાગ્યાના|વાગ્યાથી|વાગ્યાની|વાગ્યાનો|વાગ્યા|વાગે)'
+# Police forms write clock times as 'ક. 18/30' or 'કલાક 18:30' (hours/minutes).
+FORM_CLOCK = r'(?:ક\.|કલાક|कलाक|घंटे)\s*:?\s*([01]?\d|2[0-3])\s*[/:.]\s*([0-5]\d)(?!\d)'
+# Line-leading list enumerators ('1)', '(2)', '3.', 'ક)') are layout, not facts.
+ENUMERATOR = regex.compile(r'(?m)^[ 	]*[(\[]?(?:\d{1,2}|[a-z]|\p{Gujarati}{1,2}|\p{Devanagari}{1,2})[)\].][ 	]+')
 NUMBER = r'\d+(?:[,.]\d+)*(?:st|nd|rd|th)?'
 BOUNDARY = r'[\p{L}\p{M}\p{N}]'
 QUANTITY = regex.compile(fr'(?<!{BOUNDARY})(?:{NUMBER}|{NUMBER_TOKEN})(?!{BOUNDARY})', regex.I)
@@ -113,7 +119,7 @@ def _word_number(parts):
 
 
 def value_anchors(text):
-    text = _ascii_digits(TOKEN.sub(' ', text)).casefold()
+    text = ENUMERATOR.sub(' ', _ascii_digits(TOKEN.sub(' ', text))).casefold()
     text = re.sub(r'(?<=\d)\.(?=\d{2}\s*(?:[ap]\.?m\.?))', ':', text)
     anchors = []
     # Recognize explicit roles first. Each matched span is consumed exactly once.
@@ -152,6 +158,7 @@ def value_anchors(text):
         ('date', date_word, lambda m: named_date(m, 1, 2)),
         ('date', month_first, lambda m: named_date(m, 2, 1)),
         ('date', numeric_date, raw_date),
+        ('time', FORM_CLOCK, lambda m: f'{int(m[1]):02}:{m[2]}'),
         ('time', clock, time_value),
         ('time', clock24, lambda m: f'{int(m[1]):02}:{m[2]}'),
         ('amount', fr'(?:{CURRENCIES})\s*({NUMBER})(?!{BOUNDARY})', lambda m: _number(m[1])),

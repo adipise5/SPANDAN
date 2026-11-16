@@ -109,6 +109,13 @@ class ValidationTests(unittest.TestCase):
         for passage in passages:
             self.assertEqual(source[passage['start']:passage['end']], passage['source'])
 
+    def test_form_layout_is_not_a_meaning_change(self):
+        from spandan.rules import marker_anchors, value_anchors
+        self.assertEqual(marker_anchors('FIR No. 12, Mobile No: 9. He did not run.'), ['polarity'])
+        self.assertEqual(value_anchors('તા.૧૨/૦૩/૨૦૨૪ ક.૧૮/૩૦ વાગે\n૧) ફરિયાદી'),
+                         value_anchors('On 12/03/2024 at 18:30\n1) Complainant'))
+        self.assertEqual(value_anchors('Section 37(1)'), [('quantity', '37'), ('quantity', '1')])
+
     def test_renamed_word_file_is_read_by_content(self):
         self.assertEqual(extract('report.doc', docx('I saw a red car.'))[0][1], 'I saw a red car.')
 
