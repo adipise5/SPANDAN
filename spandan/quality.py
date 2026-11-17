@@ -10,6 +10,7 @@ from .chargesheet import context
 from .component3 import tokens
 from .component3_api import Input, actor, get_record, snapshot
 from .investigation import current_plan, history
+from .models import ModelError, Response
 from .rules import digest
 from .store import now
 
@@ -29,6 +30,7 @@ def install(conn):
 
 
 TOPICS = {
+    'ask': 'Ask your own question about the case',
     'checks': 'What still needs verification?',
     'legal': 'What did the section analysis find?',
     'investigation': 'Which investigation steps still need work?',
@@ -48,8 +50,79 @@ CHECK_DETAILS = {
 
 
 class Question(Input):
-    topic: Literal['checks', 'legal', 'investigation', 'report', 'evidence']
+    topic: Literal['ask', 'checks', 'legal', 'investigation', 'report', 'evidence']
     detail: str = Field(default='', max_length=240)
+
+
+ASK_PROMPT = (
+    "Answer the officer's question using only the numbered evidence. Each evidence item is a checked statement "
+    'from the case. Write at most four short sentences. Every sentence must list the ids of the evidence that '
+    'supports it in the sources list, not in the text. Keep who saw, heard or was told what, and keep any uncertainty. Do not add facts, legal opinions '
+    'or guesses. If the evidence does not answer the question, set answerable to false and return no sentences.'
+)
+CITATION = re.compile(r'[\[\]\s]')
+CITATION_IN_TEXT = re.compile(r'\s*\[(?:E\d+[,\s]*)+\]')
+ASK_ENTAILMENT = 0.5  # NLI probability that the cited evidence supports a sentence
+
+
+class AnswerSentence(Response):
+    text: str = Field(min_length=1, max_length=400)
+    sources: list[str] = Field(min_length=1, max_length=6)
+
+
+class CaseAnswer(Response):
+    answerable: bool
+    sentences: list[AnswerSentence] = Field(default_factory=list, max_length=4)
+
+
+def ask_evidence(graph, question, limit=8):
+    """The checked claims most related to the question (word overlap), as numbered evidence for the model."""
+    terms = set(tokens(question))
+    claims = [c for c in graph['claims'] if c['handoff'] and c.get('quote')]
+    overlap = {c['id']: len(terms & set(tokens(c['quote'] + ' ' + (c.get('text') or '')))) for c in claims}
+    ranked = sorted(claims, key=lambda c: -overlap[c['id']])
+    chosen = [c for c in ranked if overlap[c['id']]][:limit] or ranked[:limit]
+    return [{'id': f'E{n}', 'claim': c['id'], 'quote': c['quote'], 'reporter': c.get('reporter') or 'Complainant',
+             'document_id': c['document_id'],
+             'passage_id': c['passage_id'], 'polarity': c['polarity'], 'evidentiality': c['evidentiality']}
+            for n, c in enumerate(chosen, 1)]
+
+
+def answer_question(models, question, evidence, review):
+    """Model A drafts an answer from the evidence; the NLI model keeps only sentences the cited quotes support."""
+    if not question.strip():
+        return 'unavailable', ['Type a question about the case.'], []
+    if not evidence:
+        return 'unavailable', ['There is no checked evidence in this case yet. Finish the complaint and claim '
+                               'review first.'], []
+    by_id = {item['id']: item for item in evidence}
+    try:
+        draft = models.chat(models.a, 'Case question', ASK_PROMPT,
+                            {'question': question, 'evidence': [{'id': e['id'], 'speaker': e['reporter'],
+                                                                 'text': e['quote']} for e in evidence]},
+                            CaseAnswer, [], models.inventory(), 600)
+        sentences = []
+        for sentence in draft.sentences:
+            ids = [CITATION.sub('', i).strip().upper() for i in sentence.sources]
+            if ids and set(ids) <= by_id.keys():
+                sentences.append((CITATION_IN_TEXT.sub('', sentence.text).strip(), ids))
+        # The premise names the speaker, so "The complainant says ..." is judged against what was actually said.
+        scores = models.entailment([(' '.join(f'The {by_id[i]["reporter"].lower()} says: {by_id[i]["quote"]}'
+                                              for i in ids), text) for text, ids in sentences])
+    except ModelError:
+        return 'unavailable', ['The local model is not available, so only the related evidence is shown.'], evidence
+    kept = [s for s, score in zip(sentences, scores) if score['entailment'] >= ASK_ENTAILMENT]
+    dropped = len(draft.sentences) - len(kept)
+    if not draft.answerable or not kept:
+        return 'unavailable', ['The checked evidence does not answer this question. The closest statements are '
+                               'listed.'], evidence
+    cited = {i for _, ids in kept for i in ids}
+    lines = [text + ' [' + ', '.join(ids) + ']' for text, ids in kept]
+    if dropped:
+        lines.append(f'{dropped} drafted sentence(s) were removed because the cited evidence did not support them.')
+    if review:
+        lines.append('Some case evidence still needs review. Check the accounts and conflicts before relying on this.')
+    return ('needs_review' if review or dropped else 'grounded'), lines, [e for e in evidence if e['id'] in cited]
 
 
 class AnswerReview(Question):
@@ -231,8 +304,35 @@ def quality(request: Request, case_id: str):
             'feedback_enabled': bool(request.app.state.pilot)}
 
 
-def current_answer(conn, case_id, question):
+def _corrections(conn, case_id, fingerprint):
+    return [dict(row) for row in conn.execute("""
+        SELECT category, COUNT(*) AS count FROM answer_reviews
+        WHERE case_id=? AND fingerprint=? AND outcome='needs_correction'
+        GROUP BY category ORDER BY count DESC, category
+    """, (case_id, fingerprint))]
+
+
+def current_answer(conn, case_id, question, models=None):
+    """Answer a question. For 'ask', pass models to generate; without them only the fingerprint is computed. It
+    depends on the question and the evidence, not on model output, so feedback can be checked without a model."""
     graph, checks, analysis, steps, report = case_checks(conn, case_id)
+    if question.topic == 'ask':
+        evidence = ask_evidence(graph, question.detail)
+        fingerprint = digest([graph['version'], 'ask', question.detail, evidence])
+        corrections = _corrections(conn, case_id, fingerprint)
+        status, lines, sources = 'pending', [], evidence
+        if models is not None:
+            conn.commit()  # release the read transaction before a slow local model call
+            status, lines, sources = answer_question(models, question.detail, evidence,
+                                                     checks['claims']['status'] == 'review')
+            waiting = sum(1 for c in graph['claims'] if not c['handoff'])
+            if waiting:
+                lines.append(f'{waiting} statement(s) still await review in Accounts and timeline and are not used '
+                             'until an officer confirms them.')
+        if corrections:
+            status = 'needs_review'
+        return {'status': status, 'lines': lines, 'sources': sources, 'fingerprint': fingerprint,
+                'corrections': corrections}
     status, lines, sources = answer(graph, checks, analysis, steps, report, question)
     fingerprint = digest([graph['version'], question.topic, question.detail, checks, lines, sources,
                           analysis['id'] if analysis else None, report['id'] if report else None])
@@ -251,7 +351,7 @@ def current_answer(conn, case_id, question):
 def ask(request: Request, case_id: str, body: Question):
     with request.app.state.store.connection() as conn:
         conn.execute('BEGIN')
-        return current_answer(conn, case_id, body)
+        return current_answer(conn, case_id, body, request.app.state.models if body.topic == 'ask' else None)
 
 
 @router.post('/feedback')

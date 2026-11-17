@@ -18,6 +18,10 @@ from .investigation import applicability, check_values, current_plan, evidence_f
 from .rules import digest
 from .supervision import report_records, require_review, review_for
 
+# Pilot mode loads approved rows only (component3.load_release). Demo mode also uses draft rows so the
+# whole workflow can be shown; the workspace labels them as not legally reviewed.
+USABLE = ('approved', 'draft', 'ready_for_review')
+
 router = APIRouter(prefix='/api/cases/{case_id}/chargesheet')
 
 
@@ -93,8 +97,10 @@ def config(state, kb):
     day = datetime.fromisoformat(registration['registered_at']).astimezone(IST).date()
     jurisdiction = (state['plan'] or {}).get('jurisdiction')
     templates = [row for row in tables['procedure/procedure_rules.jsonl'] if row.get('report_template')
-                 and row['status'] == 'approved' and active(row, day)
+                 and row['status'] in USABLE and active(row, day)
                  and row['report_template']['jurisdiction'] in (None, jurisdiction)]
+    # An approved template always wins; a draft one is used only when no approved template exists (demo KB).
+    templates = [row for row in templates if row['status'] == 'approved'] or templates
     specific = [row for row in templates if jurisdiction and row['report_template']['jurisdiction'] == jurisdiction]
     candidates = specific or templates
     if len(candidates) != 1:

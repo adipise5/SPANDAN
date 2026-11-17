@@ -96,11 +96,14 @@ def case_summary(conn, case_id):
     review = get_record(conn, case_id, 'report_review:' + draft['id']) if draft else None
     approved = bool(draft and approval and approval['draft_id'] == draft['id'])
     stale = bool(draft and not approved and draft['context_version'] != context(conn, case_id)['version'])
-    text = [item for item in graph['pending'] if item['status'] in ('clarify', 'unresolved')]
-    claims = [item for item in graph['claims'] if not item['handoff']
+    # A passage the officer left open (with a reason) does not stop the case: it is excluded from claims, listed as
+    # open on the FIR page, and in pilot mode it still blocks FIR approval (component3_api.approvable).
+    text = [item for item in graph['pending'] if item['status'] == 'clarify']
+    # Escalated claims and issues wait for an officer decision. Once the officer has decided (even 'unresolved', with
+    # a reason) the case moves on; in pilot mode FIR approval still refuses open items (component3_api.approvable).
+    claims = [item for item in graph['claims'] if item['status'] == 'escalated' and not item.get('decision')
               and item.get('disposition') != 'other_account_preserved']
-    issues = [item for item in graph['issues'] if not item.get('decision')
-              or item['decision']['action'] == 'unresolved']
+    issues = [item for item in graph['issues'] if not item.get('decision')]
     open_steps = overdue = required = 0
     if plan:
         updates = history(conn, case_id, plan['id'])
@@ -405,3 +408,39 @@ class Pipeline:
                     self._advance(case_id)
             except Exception:
                 LOGGER.exception('Case pipeline failed for one case.')
+
+
+# ---------------------------------------------------------------- explainer
+
+# What each node is, for the workspace's pipeline view. Node and edge lists come from the compiled graph itself.
+DETAILS = {
+    'verify_translation': {'code': 'verify_translation()', 'uses': 'Model A translates; rules L0-L1; model B checks '
+                           'L2-L3; NLI compares two translations', 'stops': 'Never; it writes pass or hold per passage'},
+    'extract_claims': {'code': 'extract_claims()', 'uses': 'Model A extracts quoted claims; model B and the NLI model '
+                       'verify each one', 'stops': 'Never; next_gate() then picks where to go'},
+    'analyze_sections': {'code': '_action_node()', 'uses': 'Hybrid retrieval over the KB; element checks with model '
+                         'B and NLI', 'stops': 'Returns to verify_translation'},
+    'assess_impact': {'code': '_action_node()', 'uses': 'Re-runs the legal check with a new statement and compares it '
+                      'with the registered baseline', 'stops': 'Returns to verify_translation'},
+}
+
+
+def describe():
+    """Nodes and edges of the compiled LangGraph, with what each node does."""
+    drawn = build().compile().get_graph()
+    nodes = []
+    for key in drawn.nodes:
+        if key in ('__start__', '__end__'):
+            nodes.append({'id': key, 'kind': 'terminal', 'title': 'START' if key == '__start__' else 'END'})
+            continue
+        kind = 'gate' if key in GATES else 'action' if key in ACTIONS.values() else 'auto'
+        detail = DETAILS.get(key, {'code': '_gate()', 'uses': 'interrupt() pauses the graph; the officer acts in the '
+                                   'workspace and the graph resumes',
+                                   'stops': 'Waits for the officer (checkpointed in SQLite)'})
+        nodes.append({'id': key, 'kind': kind, 'title': key.replace('_', ' ').capitalize(),
+                      'does': GATES.get(key) or AUTOMATIC.get(key, ''), **detail,
+                      'can_start': [ACTIONS[a] for a in ALLOWED.get(key, ())]})
+    edges = [{'source': e.source, 'target': e.target, 'conditional': e.conditional} for e in drawn.edges]
+    return {'nodes': nodes, 'edges': edges,
+            'router': {'function': 'next_gate() -> route()', 'order': ['verify_translation (automatic work queued)',
+                                                                      *GATES]}}

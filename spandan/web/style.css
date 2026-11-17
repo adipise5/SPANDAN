@@ -235,3 +235,43 @@ pre { margin: 9px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: va
 .pipeline-log li { padding: 5px 0; border-top: 1px solid var(--line); }
 .pipeline-log strong { color: var(--green); }
 .ocr-image { display: block; max-width: 100%; max-height: 28rem; object-fit: contain; }
+
+/* LangGraph pipeline view */
+.pipe-card .card-body { overflow-x: auto; }
+.pipe-svg { width: 100%; min-width: 720px; height: auto; display: block; font: 600 12px "Segoe UI", system-ui, sans-serif; }
+.pipe-edge { fill: none; stroke: #b7c6bc; stroke-width: 1.4; }
+.pipe-edge.cond { stroke-dasharray: 5 4; }
+.pipe-edge.back { stroke: #d6dfd8; stroke-dasharray: 2 4; }
+.pipe-edge.on { stroke: var(--green); stroke-width: 2.2; }
+.pipe-arrow { fill: #b7c6bc; }
+.pipe-arrow-on { fill: var(--green); }
+.pipe-node { cursor: pointer; }
+.pipe-node rect { fill: var(--white); stroke: #9fb3a6; stroke-width: 1.4; }
+.pipe-node text { fill: #182b27; pointer-events: none; }
+.pipe-node.auto rect { fill: #eaf3ee; }
+.pipe-node.action rect { fill: #eef1fa; stroke: #8f9cc4; stroke-dasharray: 4 3; }
+.pipe-node.gate rect { fill: #fff8eb; stroke: #c9a45c; }
+.pipe-node.terminal rect { fill: #f1f3f1; stroke: #b9c3bc; }
+.pipe-node.selected rect { stroke: var(--green); stroke-width: 2.6; }
+.pipe-node.current rect { fill: var(--green); stroke: var(--green); }
+.pipe-node.current text { fill: var(--white); }
+.pipe-node:focus-visible rect { outline: none; stroke: #1a4fb3; stroke-width: 3; }
+.pipe-count { fill: var(--green); stroke: var(--white); stroke-width: 2; }
+.pipe-count-text { fill: var(--white); font-size: 10px; pointer-events: none; }
+.pipe-router path { fill: #9fb3a6; }
+.pipe-router.on path { fill: var(--green); }
+.pipe-router text, .pipe-note { fill: var(--muted); font-size: 11px; font-weight: 500; }
+.pipe-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 10px; font-size: .78rem; color: var(--muted); }
+.pipe-legend span::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 6px; border-radius: 3px; border: 1.4px solid #9fb3a6; vertical-align: -1px; }
+.pipe-legend .auto::before { background: #eaf3ee; }
+.pipe-legend .gate::before { background: #fff8eb; border-color: #c9a45c; }
+.pipe-legend .action::before { background: #eef1fa; border: 1.4px dashed #8f9cc4; }
+.pipe-legend .cur::before { background: var(--green); border-color: var(--green); }
+.pipe-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 860px) { .pipe-grid { grid-template-columns: 1fr; } }
+.pipe-detail h3 { margin: 0 0 4px; font-family: ui-monospace, Consolas, monospace; }
+.pipe-kind { margin: 0 0 10px; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+.pipe-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 10px 0; font-size: .88rem; }
+.pipe-dl dt { color: var(--muted); font-weight: 650; }
+.pipe-dl dd { margin: 0; }
+button.link { background: none; border: 0; padding: 0; color: var(--green); font: inherit; font-weight: 700; cursor: pointer; }

@@ -91,7 +91,7 @@ POLICE_TERMS = (
     'અ.હે.કો. = armed head constable; હે.કો. = head constable; પો.કો. = police constable; પો.સ.ઇ. = PSI '
     '(sub-inspector); પો.ઇ. = inspector; બ.નં. = buckle number; મો.નં. = mobile number; રજી.નં. = registration number; '
     'મો.સા. = motorcycle; પીધેલ/પિધેલ હાલત = in a drunken state (under the influence of alcohol); પરમીટ = liquor permit; ઇસમ = person; સદરી = the said (person); તા. = date before a date, taluka before a place; '
-    'જી. = district; ગામ = village; ધરપકડ = arrest; જામીન = bail; ઇજા = injury; '
+    'જી. = district; ગામ = village; ધરપકડ = arrest; જામીન = bail; ઇજા = injury; લારી = handcart or roadside stall (not a lorry or truck); ચાની લારી = tea stall; '
     'Hindi: शिकायतकर्ता = complainant; अभियुक्त/आरोपी = accused; गवाह = witness; धारा = section; थाना = police station. '
 )
 TRANSLATION_PROMPT = (
@@ -130,6 +130,8 @@ FRAME_PROMPT = (
     'reported for a fact attributed to someone else (was told, बताया, કહ્યું), '
     'inferred for a conclusion drawn from other facts, or null if the basis is absent. '
     'Use I for the first-person speaker, the base verb for act, and digits for quantities. '
+    'A self-introduction (name, age, occupation, address, "state as follows") is a statement too, with act be, '
+    'live or work. '
     'In object leave out quantities already in the quantity field. Keep ⟦TAG1⟧-style tokens unchanged. '
     'Example for "I saw three bicycles": {"statements":[{"evidence":"I saw three bicycles",'
     '"speaker":"I","evidentiality":"direct","polarity":"affirmed","tense":"past","actor":"I","act":"see","object":"bicycles",'
@@ -172,17 +174,125 @@ def passed_all_layers(result):
     )
 
 
-def _grounded(text, frames):
+CONTRADICTION_LIMIT = 0.8  # NLI contradiction probability that holds a passage
+TERMINAL_MARK = regex.compile(r'[.।॥!?:;,][”’"\']*$')  # a line ending like this is a sentence or a form label
+QUOTE_FOLD = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-'})
+
+
+def _fold(text):
+    """Case and quote-style folding that keeps every index, so quotes can be matched loosely but located exactly."""
+    return ''.join(c.lower() if len(c.lower()) == 1 else c for c in text.translate(QUOTE_FOLD))
+
+
+# Letter conventions of a written complaint: the address block, subject line, salutation and sign-off.
+LETTER_OPEN = regex.compile(r'^(?:to\b|from\b|sub(?:ject)?\s*[:.-]|ref\s*[:.-]|respected\s+(?:sir|madam)|'
+                            r'dear\s+(?:sir|madam)|sir\b|madam\b|the\s+(?:police\s+)?(?:inspector|officer|sho|'
+                            r'station\s+house\s+officer|commissioner|superintendent)\b|સાહેબ|પ્રતિ|શ્રીમાન|'
+                            r'सेवा\s+में|श्रीमान|महोदय)', regex.I)
+LETTER_CLOSE = regex.compile(r'^(?:yours\s+(?:faithfully|sincerely|truly)|thank(?:ing)?\s+you|આપનો|આપની|भवदीय|'
+                             r'प्रार्थी)', regex.I)
+
+
+def _plain_title(line):
+    return bool(line) and len(line.split()) <= 10 and not TERMINAL_MARK.search(line) and ':' not in line \
+        and not regex.search(r'\p{N}', line)
+
+
+def _heading_lines(text):
+    """Leading title or letter-opening lines ('Bicycle complaint', 'To,', 'Subject: ...', 'Respected Sir,').
+
+    They give a passage its context but state no fact, so they need no statement of their own. A 'Label: value'
+    line (other than a subject line) and anything with digits is never exempt."""
+    lines = text.strip().split('\n')
+    heading = []
+    for line in lines[:-1]:
+        line = line.strip()
+        if not line:
+            continue
+        letter = LETTER_OPEN.match(line) and len(line.split()) <= 14 and not regex.search(r'\p{N}', line)
+        if not (letter or _plain_title(line)):
+            break
+        heading.append(line)
+    return heading
+
+
+def _closing_lines(text):
+    """A trailing sign-off: 'Yours faithfully,' and at most two short name lines after it."""
+    lines = [line.strip() for line in text.strip().split('\n')]
+    for back in range(1, min(4, len(lines))):
+        if LETTER_CLOSE.match(lines[-back]) and all(
+                len(line.split()) <= 5 and not regex.search(r'\p{N}', line) and ':' not in line
+                for line in lines[len(lines) - back + 1:]):
+            return lines[len(lines) - back:]
+    return []
+
+
+CONNECTIVES = {'and', 'or', 'also', 'then', 'both', 'as', 'well', 'while', 'that', 'which', 'who', 'the', 'a', 'an',
+               'અને', 'તથા', 'और', 'तथा'}
+
+
+# Formulae that introduce a statement without stating anything ("I ... state as follows").
+FORMULA = regex.compile(r'^(?:(?:do\s+)?(?:hereby\s+)?(?:state|declare|say|submit)s?\s+(?:as\s+follows|as\s+under|that)'
+                        r'|as\s+follows|as\s+under)$')
+
+
+def _body(text):
+    """The text without its leading title lines, for comparing two translations of the same passage."""
+    lines = text.strip().split('\n')
+    skip = len(_heading_lines(text))
+    kept = [line for line in lines if line.strip()]
+    return '\n'.join(kept[skip:]) or text
+
+
+def _locate(folded, quote):
+    """Find a quote; if the model changed only punctuation or spacing (15 -> 1:5), match on letters and digits."""
+    start = folded.find(quote)
+    if start >= 0:
+        return start, start + len(quote)
+    keep = [i for i, c in enumerate(folded) if c.isalnum()]
+    letters = ''.join(folded[i] for i in keep)
+    target = ''.join(c for c in quote if c.isalnum())
+    at = letters.find(target) if target else -1
+    if at < 0:
+        return None
+    return keep[at], keep[at + len(target) - 1] + 1
+
+
+def _coverage(text, frames):
+    """Which parts of the English no quoted statement accounts for. Returns (ok, uncovered phrases)."""
     compact = _compact(text)
+    folded = _fold(compact)
     covered = set()
     for statement in frames.statements:
-        quote = _compact(statement.evidence)
-        start = compact.find(quote)
-        if not quote or start < 0 or not _key(statement.act) or _key(statement.polarity) not in ('affirmed', 'negated'):
-            return False
-        covered.update(range(start, start + len(quote)))
-    return all(index in covered for index, char in enumerate(compact)
-               if unicodedata.category(char)[0] in 'LMN')
+        quote = _fold(_compact(statement.evidence)).strip(' .,;:!?')
+        span = _locate(folded, quote) if quote else None
+        if span is None:
+            return False, ['(quoted wording not found in the text: "' + statement.evidence[:120] + '")']
+        if not _key(statement.act) or _key(statement.polarity) not in ('affirmed', 'negated'):
+            return False, ['(a statement has no action: "' + statement.evidence[:120] + '")']
+        covered.update(range(*span))
+    heading = len(_compact('\n'.join(_heading_lines(text))))
+    covered.update(range(heading))
+    closing = _closing_lines(text)
+    if closing:
+        covered.update(range(len(compact) - len(_compact('\n'.join(closing))), len(compact)))
+    missing, phrase = [], []
+    for index, char in enumerate(compact):
+        if index not in covered and unicodedata.category(char)[0] in 'LMN':
+            phrase.append(index)
+        elif phrase and index in covered:
+            missing.append(compact[phrase[0]:phrase[-1] + 1])
+            phrase = []
+    if phrase:
+        missing.append(compact[phrase[0]:phrase[-1] + 1])
+    # A bare connective left between two quoted statements ("... red helmet and the pillion ...") states nothing.
+    missing = [m for m in missing if not set(regex.findall(r'\w+', _fold(m))) <= CONNECTIVES
+               and not FORMULA.match(_fold(m).strip(' .,;:'))]
+    return not missing, missing
+
+
+def _grounded(text, frames):
+    return _coverage(text, frames)[0]
 
 
 ROMANIZED = regex.compile(r'\b(?:che|chhe|hatu|hati|hata|hoy|nathi|nahi|tatha|ane|thi|nu|ni|na|ne|ma|par|ke|jyare|'
@@ -325,35 +435,65 @@ class Validator:
         # slot, failed on correct translations in the real-document test; L2 judges source fidelity instead.)
         for frame_attempt in range(2):  # one retry if the statements miss part of the text
             english_frames = self._frames(chat, 'A', english, 'en', glossary, item)
-            covered = _grounded(english, english_frames)
+            covered, missing = _coverage(english, english_frames)
             if covered or frame_attempt:
                 break
         if not _layer(item, 'L3', _check('English statement coverage', covered,
-                                         'Every part of the English is covered by an exactly quoted statement.')):
-            return 'clarify', 'statement', 'The checker could not account for every statement in the English.'
+                                         'Every part of the English is covered by an exactly quoted statement.',
+                                         uncovered=missing)):
+            return 'clarify', 'statement', ('The checker could not match this wording to any statement: '
+                                            + '; '.join('"' + phrase + '"' for phrase in missing[:3])
+                                            + '. Rewrite it as a full sentence, or remove it if it is not part of '
+                                              'the complaint (for example a title).')
         if not _layer(item, 'L3', _check('Factual ambiguity', not english_frames.ambiguous,
                                          'The checker found no unresolved ambiguity.')):
-            return 'clarify', 'statement', 'The checker found an unresolved ambiguity.'
+            return 'clarify', 'statement', ('The checker found this passage ambiguous. Confirm with the person what '
+                                            'happened and record it in plain words, or leave it open.')
 
         if code == 'en':
             _layer(item, 'L2', _check('Independent review', True, 'English source is carried through unchanged.'))
             return 'pass', 'statement', 'Every required layer passed.'
-        if single_model(self.models):
-            _layer(item, 'L2', _check('Single model', True,
-                                      'One model is configured; L1 and L3 compare its English with the source.'))
-            return 'pass', 'statement', 'Every required layer passed.'
+        single = single_model(self.models)
         language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
+        # With one model the review is a self-review: weaker, so the check name says so.
+        reviewer = 'Self-review (one model)' if single else 'Independent review'
         result = chat(None, 'Independent review', REVIEW_PROMPT,
                       {'language': language, 'source': source, 'english': english, 'glossary': glossary}, Review, 500)
         issues = [issue.model_dump() for issue in result.issues]
         ok = result.faithful and not issues
         slot = issues[0]['slot'] if issues else 'statement'
-        _layer(item, 'L2', _check('Independent review', ok,
-                                  'Model B, from a different model family, found the English faithful.'
-                                  if ok else 'Model B found a material difference from the source.', slot, issues=issues))
-        if ok:
+        _layer(item, 'L2', _check(reviewer, ok,
+                                  ('Model B, from a different model family, found the English faithful.' if not single
+                                   else 'The single configured model re-read the source and found the English faithful.')
+                                  if ok else 'The reviewer found a material difference from the source.', slot,
+                                  issues=issues))
+        if not ok:
+            return 'clarify', slot, 'Independent review: ' + (issues[0]['detail'] if issues else 'the English is not faithful.')
+        if single:
             return 'pass', 'statement', 'Every required layer passed.'
-        return 'clarify', slot, 'Independent review: ' + (issues[0]['detail'] if issues else 'the English is not faithful.')
+        # Second opinion that does not rest on one yes/no judgement: model B writes its own English and the NLI model
+        # looks for a contradiction between the two versions in either direction (swapped roles, flipped meaning).
+        # Only contradiction counts, so a correct paraphrase is not held.
+        alternative = chat(None, 'Translation B', TRANSLATION_PROMPT,
+                           {'id': record['evidence']['passage'], 'source': source, 'language': language,
+                            'language_code': code, 'retry_feedback': None}, Translation, 900)
+        item['translations']['B'] = alternative.english
+        try:
+            first, second = _body(english), _body(alternative.english)
+            scores = self.models.entailment([(first, second), (second, first)])
+            # Held only when each version contradicts the other: a real change of meaning (who did what, a negation,
+            # a different object) does; a differently spelled place name usually contradicts in one direction only.
+            contradiction = min(score['contradiction'] for score in scores)
+            agrees = contradiction < CONTRADICTION_LIMIT
+            detail = 'The two independent English versions do not contradict each other.'
+        except ModelError:
+            scores, agrees = [], True
+            detail = 'Too long for the NLI model; the independent review above stands.'
+        if not _layer(item, 'L2', _check('Cross-translation consistency', agrees, detail, 'statement', scores=scores)):
+            return 'clarify', 'statement', ('The two models translated this passage with different meanings. Compare '
+                                            '"' + english[:200] + '" with "' + alternative.english[:200] + '" and '
+                                            'record what the person actually said.')
+        return 'pass', 'statement', 'Every required layer passed.'
 
     def _write(self, passage, source, context, item, record, feedback):
         if len(passage['effective_source']) > MAX_PASSAGE:
@@ -412,6 +552,6 @@ class Validator:
                          'en': 'English', 'mul': 'Code mixed'}.get(language, language)
         frames = chat(None, f'Frame {label}', FRAME_PROMPT,
                       {'passage': text, 'language': language_name,
-                       'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 1350)
+                       'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 2600)  # a 750-character form can hold 15+ short statements
         item['frames'][label] = frames.model_dump()
         return frames

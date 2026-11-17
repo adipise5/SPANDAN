@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Literal, Mapping
 from zipfile import BadZipFile, ZipFile
 
+from .io import file_digest
+
 
 Severity = Literal['error', 'warning', 'info']
 
@@ -884,7 +886,7 @@ def _release_checks(root: Path, sources: Mapping[str, _Row], report: ValidationR
                 path='RELEASE.json', file=file_name,
             )
         else:
-            observed = _file_digest(target)
+            observed = file_digest(target)
             if observed != expected.casefold():
                 report.add(
                     'error', 'release.checksum_mismatch', 'Release file checksum does not match.',

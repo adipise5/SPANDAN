@@ -38,7 +38,7 @@ Kind = Literal['event', 'state', 'identity', 'statement', 'suspicion', 'opinion'
 
 class Candidate(Response):
     quote: str = Field(min_length=1, max_length=1200)
-    text: str = Field(min_length=1, max_length=500)
+    text: str = Field(min_length=1, max_length=1200)  # as long as the quote it restates
     kind: Kind
     actor: str | None = Field(max_length=180)
     act: str = Field(min_length=1, max_length=80)
@@ -119,6 +119,11 @@ VERIFY = (
 
 def key(value):
     return re.sub(r'\s+', ' ', (value or '').casefold().strip(' \t\r\n.,!?;:"“”'))
+
+
+def alnum_key(value):
+    """Letters and digits only, so '14' and a model's '1:4' or a changed comma still match."""
+    return re.sub(r'[\W_]+', '', key(value))
 
 
 def actor_key(value):
@@ -204,7 +209,8 @@ def rule_checks(candidate, item, references=None):
     quote = candidate.quote
     markers = marker_anchors(quote)
     stated = [(index, f) for index, f in enumerate(item['frames'])
-              if key(f['evidence']) and (key(quote) in key(f['evidence']) or key(f['evidence']) in key(quote))]
+              if alnum_key(f['evidence']) and (alnum_key(quote) in alnum_key(f['evidence'])
+                                               or alnum_key(f['evidence']) in alnum_key(quote))]
     matching = [(index, f) for index, f in stated
                 if action_key(candidate.act) == action_key(f['act']) or
                 (candidate.kind == 'statement' and candidate.evidentiality == 'reported' and

@@ -63,7 +63,8 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision|quality)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  if (hash === '#pipeline') return {key: 'pipeline', view: 'pipeline', passage: ''};
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
 
@@ -78,11 +79,12 @@ async function refresh(force = false) {
     current.passageFilter = 'all';
   }
   const state = current;
-  if (!force && (state.draft || view === 'quality')) return;
+  if (!force && (state.draft || view === 'quality' || (view === 'pipeline' && pipeReplay))) return;
   try {
     const url = key === 'home' || key === 'new' ? '/api/cases' :
       '/api/cases/' + key + (view === 'case' ? '' : '/' + view);
-    const data = await request(url);
+    const data = view === 'pipeline' ? {graph: await request('/api/pipeline'),
+      status: key === 'pipeline' ? null : await request(url)} : await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
     if (view === 'overview') data.pipeline = await request('/api/cases/' + key + '/pipeline');
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
@@ -93,13 +95,14 @@ async function refresh(force = false) {
     state.signature = signature;
     state.data = data;
     const page = Array.isArray(data) ? dashboard(data, key === 'new') :
+      view === 'pipeline' ? pipelineGraphView(data.graph, data.status, key) :
       view === 'overview' ? overviewView(data, key) :
       view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
       view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :
       view === 'supervision' ? supervisionView(data, key) :
       view === 'quality' ? qualityView(data, key) : caseView(data);
     const rootId = view === 'case' ? data.parent_case || key : key;
-    content.innerHTML = (Array.isArray(data) ? '' : workspaceSession.principal?.role === 'legal' ?
+    content.innerHTML = (Array.isArray(data) || key === 'pipeline' ? '' : workspaceSession.principal?.role === 'legal' ?
       legalCaseNavigation(rootId) : caseNavigation(rootId, view)) + page;
     if (workspaceSession.principal?.role === 'legal') {
       content.querySelectorAll('form[data-form]').forEach(form => {
@@ -116,8 +119,9 @@ async function refresh(force = false) {
     content.setAttribute('aria-busy', 'false');
     document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
       caseStages.find(([stage]) => stage === view)?.[1] || 'Cases';
-    document.querySelector('#nav-cases').classList.toggle('active', key !== 'new');
+    document.querySelector('#nav-cases').classList.toggle('active', key !== 'new' && key !== 'pipeline');
     document.querySelector('#nav-new').classList.toggle('active', key === 'new');
+    document.querySelector('#nav-pipeline').classList.toggle('active', key === 'pipeline');
   } catch (error) {
     if (state !== current) return;
     content.setAttribute('aria-busy', 'false');
@@ -218,11 +222,11 @@ function passageView(doc, p, base) {
     const next = result.slot === 'transcription' ? 'Open the original file and compare this section line by line. Add any text the scan missed before continuing.' :
       result.slot === 'language' ? 'The app could not tell which language this section is in. Choose the language below.' :
       result.slot === 'service' ? 'The app could not finish checking this section. Use Try again to check it once more.' :
-      'Read the original text above. If you can clarify what it says, record the answer below.';
+      result.reason || 'Read the original text above. If you can clarify what it says, record the answer below.';
     section += '<div class="notice"><strong>' + safe(p.status === 'unresolved' ? 'You left this open' : 'This section needs your help') +
       '</strong><p>' + safe(next) + '</p>' + (result.slot === 'transcription' ?
         '<a class="button secondary" href="' + base + '/original">Download original</a>' : '') +
-      (!['language', 'service', 'transcription'].includes(result.slot) && result.question ?
+      (!['language', 'service', 'transcription', 'statement'].includes(result.slot) && result.question ?
         '<p dir="auto">' + safe(result.question) + '</p>' : '') + '</div>' + reviewForm(doc, p, base);
   }
   if (attempt) {
@@ -261,12 +265,13 @@ function reviewForm(doc, p, base) {
     '<label class="field">What do you want to do?<select name="action">' +
     (retry ? '<option value="retry">Try again</option>' : '') + '<option value="clarify">' +
     (transcription ? 'Check transcription' : 'Clarify the text') + '</option>' +
-    '<option value="unresolved">Leave open for now</option></select></label></div>' +
+    '<option value="unresolved">Leave open and continue the case</option></select></label></div>' +
     '<label class="field" data-actions="clarify unresolved">What did you find out, or why are you leaving this open?' +
     '<textarea name="answer" maxlength="750" rows="2" required></textarea></label>' +
     '<label class="field" data-actions="clarify">What should the section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
     (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
-      'placeholder="Enter the full section if the wording changed"></textarea><small>You can leave this blank if you are only confirming the language.</small>') + '</label>' +
+      (p.result.slot === 'statement' ? '>' + safe(p.effective_source) + '</textarea><small>Edit the wording above, for example remove a title line or finish a sentence.</small>' :
+      'placeholder="Enter the full section if the wording changed"></textarea><small>You can leave this blank if you are only confirming the language.</small>')) + '</label>' +
     '<label class="field" data-actions="clarify">Language of this section<select name="language"><option value="">Keep the current language</option>' +
     documentLanguages.map(code => '<option value="' + code + '"' + (code === p.language_override ? ' selected' : '') +
       '>' + safe(languageNames.of(code)) + '</option>').join('') + '</select></label>' +

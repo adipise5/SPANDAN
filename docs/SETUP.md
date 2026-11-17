@@ -9,8 +9,9 @@
 | `SPANDAN_MODEL_A` / `SPANDAN_MODEL_B` | `gemma3:4b` / `qwen3:4b` | Writer and checker; use different model families. Set B equal to A for single-model mode. With a GPU, `gemma3:12b` / `qwen3:8b` translate better |
 | `SPANDAN_CPU_ONLY` | unset | `1` forces CPU inference, to reproduce the target workstation |
 | `SPANDAN_NLI_DIR` | `models/nli` | MiniLM NLI model (downloaded by `spandan.setup_models`) |
-| `SPANDAN_KB_DIR` | unset | Legal KB folder, for example `kb`. Required for sections, FIR, plan and report |
+| `SPANDAN_KB_DIR` | `kb` in demo mode | Legal KB folder. Required for sections, FIR, plan and report. `none` turns it off; pilot mode needs it set explicitly |
 | `SPANDAN_EMBED_MODEL` | `bge-m3` | Embedding model for section retrieval; `none` turns dense retrieval off |
+| `SPANDAN_CACHE_DIR` | `models/retrieval-cache` | KB embeddings, computed once per machine on the first section analysis (a few minutes on a CPU) |
 | `SPANDAN_MODE` | `demo` | `pilot` turns on accounts and a signed KB |
 
 ## Legal knowledge base

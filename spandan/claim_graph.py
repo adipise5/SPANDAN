@@ -3,7 +3,7 @@ from collections import defaultdict
 from itertools import combinations
 
 from .claim_time import disjoint, normalize_time
-from .claims import (Candidate, PRONOUN, SELF, UNIDENTIFIED, action_key, actor_key, key, rule_checks)
+from .claims import (Candidate, PRONOUN, SELF, UNIDENTIFIED, action_key, actor_key, alnum_key, key, rule_checks)
 from .rules import digest, value_anchors
 
 GRAPH_VERSION = 'claim-graph-v1'
@@ -271,6 +271,15 @@ def build(snapshot):
                                        for role, v in value_anchors(claim['quote']) if role == 'amount']})
 
     active = [c for c in claims if c['status'] in ('verified', 'officer_confirmed')]
+    # One claim may quote several intake statements ("did not wear a helmet; he was thin, about 25"). An intake
+    # statement whose wording sits inside a verified or confirmed claim's quote is covered, whatever its index.
+    quoted = defaultdict(list)
+    for claim in active:
+        quoted[(claim['document_id'], claim['passage_id'])].append(alnum_key(claim['quote']))
+    issues = [issue for issue in issues if not (
+        issue['name'] == 'Frame coverage' and issue.get('frame_evidence') and any(
+            alnum_key(issue['frame_evidence']) in quote
+            for quote in quoted[(issue['evidence']['document_id'], issue['passage_id'])]))]
     entities, entity_links = _entities(snapshot, active)
     lanes = {s['id']: {'id': s['id'], 'document_id': s['id'], 'label': s['reporter'], 'kind': s.get('kind', 'source')}
              for s in snapshot['statements']}

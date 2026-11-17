@@ -26,7 +26,7 @@ from zipfile import ZipFile
 
 import httpx
 from pypdf import PdfReader
-from .io import load_jsonl, load_table, write_table
+from .io import file_digest, load_jsonl, load_table, write_table
 from .schema import REGISTRY
 
 
@@ -621,7 +621,7 @@ def build_release(root: str | Path, kb_version: str | None = None) -> dict[str, 
         relative = path.relative_to(folder).as_posix()
         if relative == "RELEASE.json":
             continue
-        checksums[relative] = _file_sha256(path)
+        checksums[relative] = file_digest(path)
     release = {
         "kb_version": version,
         "date": date.today().isoformat(),

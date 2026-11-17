@@ -17,6 +17,22 @@ from .schema import REGISTRY
 ModelT = TypeVar('ModelT', bound=BaseModel)
 
 
+TEXT_SUFFIXES = {'.json', '.jsonl', '.md', '.txt', '.csv', '.py', '.yaml', '.yml'}
+
+
+def content_digest(data: bytes, name: str = '') -> str:
+    """SHA-256 of a KB file. Text files are hashed with LF line endings so that a Windows
+    checkout (git autocrlf) and a Linux checkout of the same release produce the same digest."""
+    import hashlib
+    if not name or PurePosixPath(name).suffix.lower() in TEXT_SUFFIXES:
+        data = data.replace(b'\r\n', b'\n')
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_digest(path: Path) -> str:
+    return content_digest(Path(path).read_bytes(), Path(path).name)
+
+
 class JSONLValidationError(ValueError):
     """A JSONL row could not be decoded or did not match its contract."""
 

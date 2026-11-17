@@ -247,12 +247,67 @@ PROCEDURES = [
 ]
 
 
+def _field(identifier, label, kind='text', required=True):
+    return {'id': identifier, 'label': label, 'kind': kind, 'required': required}
+
+
+# Plan steps the investigation stage builds from a registered FIR. FIR registration (BNSS 173) is recorded by the
+# FIR stage itself and the final report (BNSS 193) by the police-report stage, so neither is a plan step.
+# Steps that only apply in some cases (search, arrest) ask the officer to confirm applicability first.
+INVESTIGATION = {
+    'BNSS:176': {'instructions': 'Send the report of the cognizable offence to the Magistrate empowered to take '
+                                 'cognizance (BNSS 176(1)). Record when and how it was sent.',
+                 'fields': [_field('sent_on', 'Date the report was sent', 'date'),
+                            _field('dispatch_ref', 'Dispatch or diary reference')],
+                 'due_days_after_registration': 1},
+    'BNSS:180': {'instructions': 'Examine the complainant and every person who appears acquainted with the facts '
+                                 '(BNSS 180). Note who was examined and where each statement is kept.',
+                 'fields': [_field('persons_examined', 'Persons examined'),
+                            _field('examined_on', 'Date of the latest statement', 'date'),
+                            _field('statement_refs', 'Where the statements are filed', required=False)],
+                 'due_days_after_registration': 14},
+    'BNSS:105': {'instructions': 'If anything was searched or seized, record the search and seizure by audio-video '
+                                 'means and prepare the seizure list signed by witnesses (BNSS 105).',
+                 'fields': [_field('seizure_list_ref', 'Seizure list reference'),
+                            _field('recording_ref', 'Audio-video recording reference')],
+                 'requires_confirmation': True},
+    'BNSS:47': {'instructions': 'If a person is arrested, inform them of the full grounds of arrest and, for a '
+                                'bailable offence, of the right to bail (BNSS 47).',
+                'fields': [_field('arrest_memo_ref', 'Arrest memo reference'),
+                           _field('informed_on', 'Date the grounds were communicated', 'date')],
+                'requires_confirmation': True},
+    'BNSS:51': {'instructions': 'Arrange examination of the injured person by a registered medical practitioner '
+                                'and file the certificate.',
+                'fields': [_field('certificate_ref', 'Medical certificate reference')],
+                'due_days_after_registration': 2},
+}
+# Contents of the police report on completion of investigation, following BNSS 193(3).
+REPORT_TEMPLATE = {'jurisdiction': None, 'fields': [
+    _field('parties', 'Names of the parties'),
+    _field('nature_of_information', 'Nature of the information'),
+    _field('persons_acquainted', 'Names of the persons acquainted with the circumstances of the case'),
+    _field('offence_finding', 'Whether an offence appears to have been committed and, if so, by whom'),
+    _field('arrest_status', 'Whether the accused has been arrested'),
+    _field('custody_status', 'Whether released on bond, with or without sureties, or forwarded in custody',
+           required=False),
+    _field('electronic_custody', 'Sequence of custody of any electronic device', required=False),
+    _field('informant_informed_on', 'Date the informant was told of the progress of the investigation', 'date'),
+]}
+
+
 def procedure_rules():
-    return [{**base(f'PR:{rule.split(":")[1]}:{n}', 'SRC-BNSS-2023', f'Section {rule.split(":")[1]}'),
-             'step': step, 'legal_basis': rule, 'applies_to': applies,
-             'trigger': {'type': 'always', 'value': True}, 'deadline': deadline, 'responsible_rank': rank,
-             'proof_of_completion': [proof], 'mandatory': mandatory}
-            for n, (step, rule, applies, proof, rank, deadline, mandatory) in enumerate(PROCEDURES, 1)]
+    rows = []
+    for n, (step, rule, applies, proof, rank, deadline, mandatory) in enumerate(PROCEDURES, 1):
+        spec = INVESTIGATION.get(rule)
+        rows.append({**base(f'PR:{rule.split(":")[1]}:{n}', 'SRC-BNSS-2023', f'Section {rule.split(":")[1]}'),
+                     'step': step, 'legal_basis': rule, 'applies_to': applies,
+                     'trigger': {'type': 'always', 'value': True}, 'deadline': deadline, 'responsible_rank': rank,
+                     'proof_of_completion': [proof], 'mandatory': mandatory,
+                     'investigation': {'jurisdiction': None, 'prerequisites': [], 'attachment_kinds': [],
+                                       'due_days_after_registration': None, 'requires_confirmation': False,
+                                       **spec} if spec else None,
+                     'report_template': REPORT_TEMPLATE if rule == 'BNSS:193' else None})
+    return rows
 
 
 GLOSSARY = [('complainant', ['शिकायतकर्ता'], ['ફરિયાદી', 'ફરીયાદી']), ('accused', ['अभियुक्त', 'आरोपी'], ['આરોપી']),
@@ -276,13 +331,14 @@ def main(out):
               'procedure/procedure_rules.jsonl': procedure_rules(), 'language/glossary.jsonl': glossary()}
     for table, rows in tables.items():
         path = out / table.replace('/', '__')
-        path.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows), encoding='utf-8')
+        path.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows), encoding='utf-8',
+                        newline='\n')
         print(table, len(rows), path)
     (Path(__file__).resolve().parents[1] / 'scope.json').write_text(json.dumps(
         {'description': 'Offences covered by this draft release: the most-cited BNS offences in the sample of '
                         'Gujarat FIRs plus common property and hurt offences. Other offences are retrieved but '
                         'withheld at analysis.',
-         'offences': [f'BNS:{s}' for s in OFFENCES]}, indent=1), encoding='utf-8')
+         'offences': [f'BNS:{s}' for s in OFFENCES]}, indent=1), encoding='utf-8', newline='\n')
 
 
 if __name__ == '__main__':

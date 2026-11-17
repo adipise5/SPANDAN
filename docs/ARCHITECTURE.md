@@ -85,14 +85,17 @@ real Gujarati FIRs ([REAL_DOCUMENT_TEST.md](REAL_DOCUMENT_TEST.md)).
 
 | Node | Input | What it checks | Output |
 |---|---|---|---|
-| `verify_translation` | Queued passages (≤750 chars) | **L0** English script, length, protected values, not romanized · **L1** every number written in digits survives, amounts keep their order, negation and reported speech survive · **L2** model B finds the English faithful to the source · **L3** model B breaks the English into exactly quoted statements | Checked English, or a clarification question |
+| `verify_translation` | Queued passages (≤750 chars) | **L0** English script, length, protected values, not romanized · **L1** every number written in digits survives, amounts keep their order, negation and reported speech survive · **L2** model B finds the English faithful to the source, then writes its own English and the NLI model must find no contradiction between the two versions · **L3** model B breaks the English into exactly quoted statements (leading title lines excepted); uncovered wording is quoted back to the officer | Checked English, or a clarification question |
 | `extract_claims` | Checked English, up to 25 passages | Exact quote present, fields grounded, model B and NLI (≥ 0.75) agree, every statement covered; up to two repair rounds | Claims with quotes and attribution, or escalations |
 | `analyze_sections` | Officer-selected incident, KB | Hybrid retrieval and re-ranking (below), then each legal element checked against verified quotes; schedule must be unambiguous | Section findings with evidence and open questions |
 | `assess_impact` | A cleared new statement and the baseline analysis | Same legal check, restricted to the incident; differences in sections, elements, exceptions and schedule | No change, evidence change, or material change |
 
 English passages skip translation but still pass L0–L3. A failed check is
 retried once if it was a service error. Otherwise the passage waits for the
-officer with a specific question.
+officer, who can correct the wording or leave it open with a reason. A passage
+left open is excluded from claims and does not stop the case in demo mode; in
+pilot mode it still blocks FIR approval. With one model configured, L2 is a
+self-review and is labelled as such.
 
 ### Finding the right sections
 
@@ -145,6 +148,11 @@ release.
 | `police_report` | Links each element to supporting and contrary evidence; saves a version | Final report |
 | `supervisory_review` | A different reviewer recommends approval or returns the report | Review and court |
 | `court_follow_up` | Records filing and court events against the approved version | Review and court |
+
+**Checks and questions** is not a gate: it lists what is still open at each stage and answers questions.
+For a question in the officer's own words, the most related verified claims are numbered as evidence, model A
+drafts at most four sentences that each cite evidence ids, and the NLI model drops any sentence its cited
+quotes do not support. If nothing survives, the related evidence is shown instead of an answer.
 
 ## Data
 

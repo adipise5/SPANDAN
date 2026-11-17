@@ -72,11 +72,11 @@ def save(conn, case_id, kind, value):
 
 def kb_release(state):
     if state.kb_dir is None:
-        raise HTTPException(503, 'Set SPANDAN_KB_DIR to a validated legal KB.')
+        raise HTTPException(503, 'No legal KB is loaded. Restart SPANDAN with SPANDAN_KB_DIR=kb.')
     try:
         return load_release(state.kb_dir, state.pilot)
     except (OSError, ValueError, SubprocessError):
-        raise HTTPException(503, 'The configured KB release is unavailable or invalid.') from None
+        raise HTTPException(503, 'The legal KB failed validation. Run python -m spandan.kb validate kb to see why.') from None
 
 
 def release(request):
@@ -351,7 +351,9 @@ def approvable(conn, case_id, body, kb_digest, pilot=False):
     if pilot and (value.get('mode') != 'pilot' or not value.get('incident')):
         raise HTTPException(409, 'Create an incident-linked pilot draft first.')
     blocking = [p for p in graph['pending'] if pilot or p['status'] != 'unresolved']
+    # Demo mode accepts claims the officer decided to leave open; pilot mode requires every claim to be cleared.
     if blocking or any(not c['handoff'] and c.get('disposition') != 'other_account_preserved'
+                       and (pilot or (c['status'] == 'escalated' and not c.get('decision')))
                        for c in graph['claims']) or any(not i['decision'] or
                        (pilot and i['decision']['action'] == 'unresolved') for i in graph['issues']):
         raise HTTPException(409, 'Resolve outstanding intake and claim reviews first.')

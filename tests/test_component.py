@@ -45,7 +45,7 @@ class FixedModels:
     a, b, verifier = 'first', 'second', 'first'
 
     def __init__(self, a='I saw a red car.', fail=False, review=None, source_object='blue car'):
-        self.translations = {'Translation A': a}
+        self.translations = {'Translation A': a, 'Translation B': a}
         self.fail, self.review, self.source_object = fail, review, source_object
 
     def inventory(self):
@@ -138,7 +138,7 @@ class ValidationTests(unittest.TestCase):
         result = self.run_passage(SingleModel(), 'मैंने लाल गाड़ी देखी।')
         self.assertEqual(result['verdict'], 'pass')
         checks = result['attempts'][-1]['checks']
-        self.assertIn('Single model', [c['name'] for c in checks if c['layer'] == 'L2'])
+        self.assertIn('Self-review (one model)', [c['name'] for c in checks if c['layer'] == 'L2'])
         self.assertEqual(result['checked_english'], 'I saw a red car.')
 
     def test_renamed_word_file_is_read_by_content(self):

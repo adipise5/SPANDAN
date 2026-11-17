@@ -28,7 +28,7 @@ from .investigation import install as install_investigation, router as investiga
 from .impact import router as impact_router, run_impact_check
 from .models import NLI_DIR, NLI_FILES, LocalModels, models_available, single_model
 from .pilot import Pilot
-from .pipeline import Busy, Pipeline
+from .pipeline import Busy, Pipeline, describe as describe_pipeline
 from .quality import install as install_quality, router as quality_router
 from .store import Conflict, Store
 from .validation import LANGUAGES, VALIDATOR_VERSION, passed_all_layers
@@ -198,6 +198,11 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     @app.exception_handler(Busy)
     def conflict_handler(_, error):
         return JSONResponse({'detail': str(error)}, status_code=409)
+
+    @app.get('/api/pipeline')
+    def pipeline_graph():
+        """The compiled LangGraph (nodes, edges, what each node does), drawn by the workspace's pipeline view."""
+        return describe_pipeline()
 
     @app.get('/api/cases/{case_id}/pipeline')
     def pipeline_status(request: Request, case_id: str):

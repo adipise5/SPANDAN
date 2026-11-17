@@ -1,0 +1,8 @@
+# The legal KB is checksummed byte-for-byte (kb/RELEASE.json), so Windows checkouts
+# must not convert its line endings. Keep every text file LF everywhere.
+* text=auto eol=lf
+*.pdf binary
+*.pptx binary
+*.onnx binary
+*.png binary
+*.jpg binary

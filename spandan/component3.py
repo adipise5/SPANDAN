@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .kb.io import load_tables
+from .kb.io import content_digest, load_tables
 from .kb.validate import validate_kb
 from .models import ModelError, NLI_REVISION, Response, models_available
 from .retrieval import build_units, rank, rerank, tokens
@@ -40,7 +40,7 @@ def load_release(path, pilot=None):
         tables = {}
         for key, model in REGISTRY.items():
             payload = (root / key).read_bytes()
-            if hashlib.sha256(payload).hexdigest() != release['checksums'].get(key):
+            if content_digest(payload, key) != release['checksums'].get(key):
                 raise ValueError('A pilot KB table changed after review.')
             rows = [model.model_validate_json(line) for line in payload.splitlines() if line.strip()]
             tables[key] = [row.model_dump(by_alias=True) for row in rows

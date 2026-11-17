@@ -30,7 +30,7 @@ function guidanceView(data, id) {
     '</h2></div><div class="card-body">' + html + '</div></section>';
   if (!data.kb_configured) {
     return output + nextAction('Section checks are unavailable',
-      'Ask your administrator to load the reviewed legal rules for this workspace.');
+      'No legal knowledge base is loaded. Restart SPANDAN with SPANDAN_KB_DIR=kb (the default when started with python -m spandan).');
   }
   output += data.registration ? nextAction('Continue the investigation', 'The registered FIR is saved.',
     caseAction('investigation', id, 'Open investigation')) :

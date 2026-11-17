@@ -68,7 +68,9 @@ def _dense_index(units, models, model, inventory):
     digest = hashlib.sha256((model + inventory[model] + '\n'.join(text for _, text, _ in units)).encode()).hexdigest()
     if digest in _DENSE:
         return _DENSE[digest]
-    folder = Path(os.environ.get('SPANDAN_DATA_DIR', 'data')) / 'retrieval-cache'
+    # Keyed by KB text and model digest, so one cache serves every data folder: a new folder (or a fresh demo)
+    # does not embed the whole KB again, which takes minutes on a CPU.
+    folder = Path(os.environ.get('SPANDAN_CACHE_DIR', 'models/retrieval-cache'))
     path = folder / f'{digest[:32]}.npy'
     if path.is_file():
         vectors = np.load(path)

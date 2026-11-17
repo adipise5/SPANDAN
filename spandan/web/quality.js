@@ -30,15 +30,15 @@ function qualityView(data, id) {
     workspaceCard('Ask about this case', '<form data-quality-form="question" data-url="' + base + '">' +
       '<label class="field">Question<select name="topic">' + Object.entries(data.topics).map(([key, label]) =>
         '<option value="' + safe(key) + '">' + safe(label) + '</option>').join('') + '</select></label>' +
-      '<label class="field" data-quality-detail hidden>Words to match in the checked evidence' +
-      '<input name="detail" maxlength="240"></label>' + formError + submitButton('Show answer') + '</form>' +
+      '<label class="field" data-quality-detail>Your question, or words to find in the checked evidence' +
+      '<input name="detail" maxlength="240" required placeholder="For example: Who saw the man leave?"></label>' + formError + submitButton('Show answer') + '</form>' +
       '<div data-quality-answer aria-live="polite"></div>') + signals + feedback;
 }
 
 function renderQualityAnswer(response, question, base) {
   const title = {grounded: 'Answer', needs_review: 'Answer needs review', unavailable: 'Answer unavailable'};
   const sources = response.sources.map(source => source.quote ?
-    '<a href="' + passageUrl(source.document_id, source.passage_id) + '">' + safe(source.quote) + '</a> · ' +
+    (source.id && source.id.startsWith('E') ? '<strong>' + safe(source.id) + '</strong> ' : '') + '<a href="' + passageUrl(source.document_id, source.passage_id) + '">' + safe(source.quote) + '</a> · ' +
       safe(source.polarity + ' · ' + source.evidentiality) :
     safe([source.record, source.source_id, source.locator].filter(Boolean).join(' · ')));
   const corrections = response.corrections.map(row => safe(qualityCategories[row.category] + ' · ' + row.count));
@@ -55,7 +55,7 @@ function renderQualityAnswer(response, question, base) {
 document.addEventListener('change', event => {
   if (!event.target.matches('[data-quality-form="question"] select')) return;
   const field = event.target.form.querySelector('[data-quality-detail]');
-  field.hidden = event.target.value !== 'evidence';
+  field.hidden = !['ask', 'evidence'].includes(event.target.value);
   const detail = field.querySelector('input');
   detail.required = !field.hidden;
   if (field.hidden) detail.value = '';
@@ -73,6 +73,7 @@ document.addEventListener('submit', async event => {
   const output = content.querySelector('[data-quality-answer]');
   button.disabled = true;
   errorOutput.hidden = true;
+  if (action === 'question' && body.topic === 'ask') output.innerHTML = '<p class="notice info">Reading the checked evidence and drafting an answer with the local model…</p>';
   try {
     if (action === 'feedback') {
       await jsonRequest(base + '/feedback', 'POST', {...body, outcome: body.category === 'none' ? 'helpful' : 'needs_correction'});

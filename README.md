@@ -32,12 +32,18 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m spandan
 ```
 
-Open <http://127.0.0.1:8765/>, choose **New complaint** and upload
+The app prints its address on start. Open <http://127.0.0.1:8765/> (other ports, such as
+11434, belong to Ollama), choose **New complaint** and upload
 `output/pdf/spandan-demo-complaint.pdf`. The case overview shows the pipeline
 stage. It should stop at the first officer gate in about a minute on a laptop CPU.
+For a full case with witnesses, a Gujarati statement, a scan, evidence and reference FIR and police report,
+follow [demo/README.md](demo/README.md).
+**How it works** in the side bar draws the LangGraph pipeline from the compiled graph;
+a case's **Pipeline** tab shows where that case is and replays the nodes it ran.
 
-Section analysis, the FIR and later stages need the legal knowledge base. Start with
-`SPANDAN_KB_DIR=kb` to use the included draft KB (BNS, BNSS and BSA; see
+Section analysis, the FIR and later stages use the included draft KB in `kb/` (BNS, BNSS, BSA, the Gujarat
+Prohibition Act and the Motor Vehicles Act). Demo mode loads it automatically; `SPANDAN_KB_DIR` points
+elsewhere and `SPANDAN_KB_DIR=none` turns it off. Its rows are drafts pending legal review (see
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#the-legal-knowledge-base) and [docs/KB_PIPELINE.md](docs/KB_PIPELINE.md)). Other settings and pilot mode
 are covered in [docs/SETUP.md](docs/SETUP.md).
 
