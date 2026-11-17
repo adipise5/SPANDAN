@@ -47,7 +47,7 @@ Leave the page open: the pipeline keeps working and the page refreshes itself. T
 Open **How it works** in the side bar first. It draws the LangGraph pipeline the app runs for every case.
 Each case also has a **Pipeline** tab that shows where that case is and can replay the steps it has run.
 
-### 1. Complaint intake and translation check (`verify_translation`)
+### 1. Complaint intake and translation check (`translate`, `check_translation`)
 
 1. **New complaint** → upload `1_intake/complaint_ritu_desai.pdf`, case reference `LKV-0187/2026`, mode
    *Live*.

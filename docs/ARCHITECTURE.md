@@ -11,12 +11,20 @@ state graph (`spandan/pipeline.py`). The graph has two kinds of node:
 
 - **Automatic nodes** call the local models and save their results.
 - **Officer gates** pause the graph with `interrupt()` until someone acts in the workspace.
+- **`route`** is the hub. It reads the case from SQLite and its conditional edge `next_gate()` sends the case to
+  whatever has work waiting. Every other path returns to it.
+
+The workspace draws this graph from the compiled LangGraph under **How it works**, with the steps and models inside
+each node.
 
 ```mermaid
 flowchart TD
-    upload([Complaint or witness statement uploaded]) --> V
-    V["verify_translation<br/>two models translate · checks L0–L3"] --> C
-    C["extract_claims<br/>model A extracts · model B + NLI verify"] --> R{route}
+    upload([Complaint or witness statement uploaded]) --> R{route}
+    R -->|text waiting| TR["translate<br/>model A · rules L0–L1"]
+    TR --> CT["check_translation<br/>model B · NLI · L2–L3"]
+    CT --> C["extract_claims<br/>model A extracts · model B + NLI verify"]
+    C --> R
+    R -.->|only checking or claims waiting| CT & C
     R -->|a passage failed a check| T[[review_text]]
     R -->|a claim or conflict is open| K[[review_claims]]
     R -->|no FIR registered| F[[review_fir]]
@@ -27,25 +35,26 @@ flowchart TD
     R -->|report approved| CF[[court_follow_up]]
     F -. run analysis .-> A["analyze_sections<br/>retrieve BNS sections · verify each element"]
     I -. check a new statement .-> IM["assess_impact<br/>re-run legal check · compare with baseline"]
-    A --> V
-    IM --> V
-    T & K & F & P & I & PR & S & CF -. officer acts .-> V
+    A --> R
+    IM --> R
+    T & K & F & P & I & PR & S & CF -. officer acts .-> R
 ```
 
 Rounded boxes are automatic. Double-bordered boxes are officer gates.
 
-**The loop is the main idea.** Every officer action resumes the graph at
-`verify_translation`. If a new witness statement or corrected passage is
-waiting, it is checked before anything downstream continues. If nothing is
-waiting, the automatic nodes finish in milliseconds and the router picks the
-next gate.
+**The loop is the main idea.** Every officer action, and every analysis, returns
+to `route`. If a new witness statement or corrected passage is waiting, it goes
+through `translate` and `check_translation` before anything downstream continues;
+otherwise `route` picks the next gate. Translation and checking are separate nodes
+so that all of model A's work runs before model B's, which keeps model swaps down,
+and the hand-off between them is saved in the case database (status `review`).
 
 ### How LangGraph is used
 
 | Feature | Where | Why |
 |---|---|---|
-| `StateGraph` with a thread per case | `build()`, `thread_id = case id` | Each case keeps its own position and history |
-| Conditional edge (`route`) | after `extract_claims` | One function decides the next stage from the case data |
+| `StateGraph` with a thread per case | `build()`, `thread_id = case id:graph revision` | Each case keeps its own position and history |
+| Conditional edge `next_gate()` | out of the `route` node | One function decides the next stage from the case data |
 | `interrupt()` / `Command(resume=…)` | officer gates | The graph waits for a person, then continues where it stopped |
 | `Command(goto=…)` | gates → `analyze_sections`, `assess_impact` | An officer request starts a specific automatic node |
 | `SqliteSaver` checkpointer | `data/pipeline.sqlite3` | A restarted app continues every case from its last step |
@@ -85,7 +94,8 @@ real Gujarati FIRs ([REAL_DOCUMENT_TEST.md](REAL_DOCUMENT_TEST.md)).
 
 | Node | Input | What it checks | Output |
 |---|---|---|---|
-| `verify_translation` | Queued passages (≤750 chars) | **L0** English script, length, protected values, not romanized · **L1** every number written in digits survives, amounts keep their order, negation and reported speech survive · **L2** model B finds the English faithful to the source, then writes its own English and the NLI model must find no contradiction between the two versions · **L3** model B breaks the English into exactly quoted statements (leading title lines excepted); uncovered wording is quoted back to the officer | Checked English, or a clarification question |
+| `translate` | Queued passages (≤750 chars) | Language from the script or model A; translation by model A · **L0** English script, length, protected values, not romanized · **L1** every number written in digits survives, amounts keep their order, negation and reported speech survive | English awaiting the checker, or a clarification question |
+| `check_translation` | Translated passages | **L3** model B breaks the English into exactly quoted statements (leading title and letter lines excepted); uncovered wording is quoted back to the officer · **L2** model B finds the English faithful to the source, then writes its own English and the NLI model must not find the two versions contradicting each other both ways | Checked English, or a clarification question |
 | `extract_claims` | Checked English, up to 25 passages | Exact quote present, fields grounded, model B and NLI (≥ 0.75) agree, every statement covered; up to two repair rounds | Claims with quotes and attribution, or escalations |
 | `analyze_sections` | Officer-selected incident, KB | Hybrid retrieval and re-ranking (below), then each legal element checked against verified quotes; schedule must be unambiguous | Section findings with evidence and open questions |
 | `assess_impact` | A cleared new statement and the baseline analysis | Same legal check, restricted to the incident; differences in sections, elements, exceptions and schedule | No change, evidence change, or material change |

@@ -159,6 +159,23 @@ class Store:
             ''', (row['document_id'],)).fetchall()
             return dict(row), [dict(peer) for peer in peers]
 
+    def claim_review(self, case_id, limit=40):
+        """Take translated passages (status 'review') for the checker. They are marked running, so a crash puts
+        them back in the queue and they are translated again rather than lost."""
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = conn.execute('''
+                SELECT p.*, d.sha256 AS document_hash, d.officer_language
+                FROM passages p JOIN documents d ON d.id = p.document_id
+                WHERE p.status = 'review' AND (p.document_id = ? OR p.document_id IN (
+                    SELECT document_id FROM witness_statements WHERE case_id = ?))
+                ORDER BY p.rowid LIMIT ?
+            ''', (case_id, case_id, limit)).fetchall()
+            for row in rows:
+                conn.execute("UPDATE passages SET status='running' WHERE document_id=? AND id=? AND revision=?",
+                             (row['document_id'], row['id'], row['revision']))
+        return [(dict(row), json.loads(row['result'])) for row in rows]
+
     def release(self, passage):
         """Return a claimed passage to the queue without a result."""
         with self.connection() as conn:
@@ -173,7 +190,8 @@ class Store:
                 WHERE document_id=? AND id=? AND revision=? AND status='running'
             ''', (result['verdict'], encode(result), *key)).rowcount
             if updated:
-                conn.execute('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)',
+                # A passage is saved after translation and again after checking; the checked result replaces it.
+                conn.execute('INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?, ?)',
                              (*key, now(), passage['effective_source'], encode(result)))
 
     def list(self, principal=None, *, station_scoped=False, station=None):
@@ -181,7 +199,7 @@ class Store:
             rows = conn.execute('''
                 SELECT d.id, d.case_ref, d.filename, d.format, d.received_at, d.mode,
                     COUNT(*) AS total, SUM(p.status='pass') AS passed,
-                    SUM(p.status IN ('queued','running')) AS pending,
+                    SUM(p.status IN ('queued','running','review')) AS pending,
                     SUM(p.status IN ('clarify','unresolved')) AS review
                 FROM documents d
                 LEFT JOIN witness_statements own ON own.document_id=d.id

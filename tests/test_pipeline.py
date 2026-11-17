@@ -15,8 +15,9 @@ OPEN = {'text_queued': 0, 'claims_queued': 0, 'text_to_review': 0, 'claims_to_re
 
 class RouteTests(unittest.TestCase):
     def test_automatic_work_runs_before_officer_gates(self):
-        self.assertEqual(route({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'verify_translation')
-        self.assertEqual(route({**OPEN, 'claims_queued': 1}), 'verify_translation')
+        self.assertEqual(route({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'translate')
+        self.assertEqual(route({**OPEN, 'text_translated': 1}), 'check_translation')
+        self.assertEqual(route({**OPEN, 'claims_queued': 1}), 'extract_claims')
         self.assertEqual(next_work({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'review_text')
         self.assertEqual(next_work({**OPEN, 'claims_queued': 1}), 'wait_for_checks')
 
@@ -39,7 +40,8 @@ class RouteTests(unittest.TestCase):
         import importlib
         from spandan.pipeline import STEPS, describe
         view = describe()
-        self.assertEqual({n['id'] for n in view['nodes'] if n['kind'] in ('auto', 'action')}, set(STEPS))
+        self.assertEqual({n['id'] for n in view['nodes'] if n['kind'] in ('auto', 'action', 'router')}, set(STEPS))
+        self.assertNotIn('translate', [e['target'] for e in view['edges'] if e['source'] in ('analyze_sections', 'assess_impact')])
         for node, steps in STEPS.items():
             for step in steps:
                 module, name = step['code'].split(':')
@@ -67,7 +69,7 @@ class PipelineTests(unittest.TestCase):
             case_id = client.post('/api/cases', files={'file': ('report.txt', b'I saw a red car.')}).json()['id']
             status = self.wait(client, case_id)
             self.assertEqual(status['stage'], 'review_claims')
-            self.assertEqual([entry['node'] for entry in status['log']], ['verify_translation', 'extract_claims'])
+            self.assertEqual([entry['node'] for entry in status['log']], ['translate', 'check_translation', 'extract_claims'])
             self.assertEqual(client.get(f'/api/cases/{case_id}/overview').json()['next_work'], 'review_accounts')
 
             # The officer confirms the escalated claim; the graph resumes and moves to the FIR gate.
@@ -78,12 +80,12 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(client.post(f'/api/cases/{case_id}/graph/decisions', json=decision).status_code, 201)
             self.assertEqual(self.wait(client, case_id, 'review_fir')['stage'], 'review_fir')
 
-            # A witness statement re-enters at verify_translation and is checked before the graph waits again.
+            # A witness statement goes back through route to translation and its checks before the graph waits again.
             client.post('/api/cases', files={'file': ('w.txt', b'I saw a red car.')},
                         data={'parent_case': case_id, 'reporter': 'Witness A'})
             status = self.wait(client, case_id, 'review_claims')
             self.assertEqual(status['stage'], 'review_claims')
-            self.assertEqual([entry['node'] for entry in status['log']][-2:], ['verify_translation', 'extract_claims'])
+            self.assertEqual([entry['node'] for entry in status['log']][-3:], ['translate', 'check_translation', 'extract_claims'])
 
     def test_checkpoint_survives_restart(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -96,7 +98,7 @@ class PipelineTests(unittest.TestCase):
             with TestClient(create_app(folder, WorkflowModels)) as client:
                 status = self.wait(client, case_id)
                 self.assertEqual(status['stage'], 'review_claims')
-                self.assertEqual(status['log'][0]['node'], 'verify_translation')
+                self.assertEqual(status['log'][0]['node'], 'translate')
 
 
 if __name__ == '__main__':

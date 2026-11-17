@@ -296,3 +296,22 @@ pre { margin: 9px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: va
 .pipe-holds { color: #7a5310; }
 .pipe-code { display: block; margin-top: 8px; font-size: .72rem; color: var(--muted); overflow-wrap: anywhere; }
 button.link { background: none; border: 0; padding: 0; color: var(--green); font: inherit; font-weight: 700; cursor: pointer; }
+.pipe-lane.l2 { fill: #f0f2fa; }
+.pipe-edge.faint { stroke: #c9d4cd; }
+.pipe-node.router rect { fill: #e8eef9; stroke: #5d74a8; stroke-width: 1.8; }
+.pipe-node.router.current rect { fill: var(--green); }
+.pipe-badge { stroke: none; }
+.pipe-badge.model_a { fill: #cfe6d8; }
+.pipe-badge.model_b { fill: #ddd3f2; }
+.pipe-badge.nli { fill: #fde3b3; }
+.pipe-badge.search { fill: #cbe8ee; }
+.pipe-badge.rules { fill: #e2e6e3; }
+.pipe-badge.officer { fill: #f3dfb0; }
+.pipe-node .pipe-badge-text { font: 700 9.5px "Segoe UI", system-ui, sans-serif; fill: #24332e; }
+.pipe-node.current .pipe-badge-text { fill: #24332e; }
+.pipe-legend.models { gap: 8px 18px; color: #24332e; }
+.pipe-legend.models span::before, .pipe-legend .pipe-model::before { display: none; }
+.pipe-model b.pipe-chip { margin-right: 4px; }
+.pipe-legend .router::before { background: #e8eef9; border-color: #5d74a8; border-radius: 6px; }
+.pipe-legend .line.solid::before { border-top-color: #9fb3a6; }
+.pipe-models { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }

@@ -200,9 +200,9 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         return JSONResponse({'detail': str(error)}, status_code=409)
 
     @app.get('/api/pipeline')
-    def pipeline_graph():
-        """The compiled LangGraph (nodes, edges, what each node does), drawn by the workspace's pipeline view."""
-        return describe_pipeline()
+    def pipeline_graph(request: Request):
+        """The compiled LangGraph (nodes, edges, steps, models), drawn by the workspace's pipeline view."""
+        return describe_pipeline(request.app.state.models)
 
     @app.get('/api/cases/{case_id}/pipeline')
     def pipeline_status(request: Request, case_id: str):

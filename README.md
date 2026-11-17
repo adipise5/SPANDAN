@@ -7,14 +7,17 @@ and stops wherever an officer has to decide.
 It accepts typed PDF, Word (`.docx`, `.doc`) and UTF-8 text, and scans or photos (JPG, PNG) through OCR.
 
 ```
-upload → verify_translation → extract_claims → route ─┬─ review_text
-                ▲                                      ├─ review_claims
-                │                                      ├─ review_fir ──(analyze_sections)
-                │        officer acts (resume)         ├─ start_plan
-                └──────────────────────────────────────┼─ investigate ──(assess_impact)
-                                                       ├─ police_report
-                                                       ├─ supervisory_review
-                                                       └─ court_follow_up
+upload ─► route ─(text waiting)─► translate ─► check_translation ─► extract_claims ─┐
+            ▲  │                  model A        model B + NLI       A, B + NLI     │
+            │  └─(otherwise)─► earliest open officer gate ─┬─ review_text           │
+            │                                              ├─ review_claims         │
+            │                                              ├─ review_fir ─► analyze_sections
+            │                                              ├─ start_plan            │
+            │                                              ├─ investigate ─► assess_impact
+            │                                              ├─ police_report         │
+            │                                              ├─ supervisory_review    │
+            │                                              └─ court_follow_up       │
+            └──────────── every gate, action and the claim step return to route ────┘
 ```
 
 Read **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how the pipeline,

@@ -3,12 +3,13 @@
 Every complaint is a LangGraph thread (thread_id = case id). Automatic nodes do
 the model work and write their results to SQLite. Officer gates pause the graph
 with ``interrupt()`` until someone acts in the workspace. Every officer action
-re-enters the graph at ``verify_translation``, so new or corrected evidence is
-always checked before anything downstream runs. The checkpointer saves the
+returns to ``route``, which sends any new or corrected text through translation
+and its checks before anything downstream runs. The checkpointer saves the
 graph position, so a restarted app continues each case where it stopped.
 
-    START -> verify_translation -> extract_claims -> (route) -> officer gate
-    officer gate --interrupt/resume--> verify_translation | analyze_sections | assess_impact
+    START -> route --next_gate()--> translate -> check_translation -> extract_claims -> route
+                                --> officer gate --interrupt/resume--> route | analyze_sections | assess_impact
+    analyze_sections, assess_impact -> route
 """
 
 import logging
@@ -48,12 +49,15 @@ GATES = {
     'court_follow_up': 'Approved report is filed; court follow-up is recorded',
 }
 AUTOMATIC = {
-    'verify_translation': 'Two local models translate each passage; four checks (L0-L3) must pass',
+    'route': 'next_gate() reads the case from SQLite: queued text first, then claims, then the earliest open gate',
+    'translate': 'Model A identifies the language and translates each queued passage; rules check L0 and L1',
+    'check_translation': 'Model B and the NLI model check every translated passage (L2, L3, second translation)',
     'extract_claims': 'Model A extracts quoted claims; model B and NLI verify them',
     'analyze_sections': 'Retrieve BNS candidates from the signed KB and verify each legal element',
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
+GRAPH_REVISION = 2  # bump when node names change, so old checkpoints are not resumed into missing nodes
 # Which officer gates may start which automatic action.
 ALLOWED = {'review_fir': ('analyze', 'check_impact'), 'start_plan': ('check_impact',), 'investigate': ('check_impact',),
            'police_report': ('check_impact',)}
@@ -135,6 +139,7 @@ def case_summary(conn, case_id):
         'text_to_review': len(text), 'first_text_review': text[0] if text else None,
         'claims_to_review': bool(claims or issues),
         'text_queued': sum(item['status'] in ('queued', 'running') for item in graph['pending']),
+        'text_translated': sum(item['status'] == 'review' for item in graph['pending']),
         'claims_queued': sum(item['status'] == 'claim_queue' for item in graph['pending']),
         'processing': len(graph['pending']) - len(text),
         'tasks_open': open_steps, 'tasks_required': required,
@@ -144,8 +149,12 @@ def case_summary(conn, case_id):
 
 def route(summary):
     """Pick the next node: automatic work first, then the earliest open officer gate."""
-    if summary['text_queued'] or summary['claims_queued']:
-        return 'verify_translation'
+    if summary['text_queued']:
+        return 'translate'
+    if summary.get('text_translated'):
+        return 'check_translation'  # translated but not yet checked, for example after a restart
+    if summary['claims_queued']:
+        return 'extract_claims'
     if summary['text_to_review']:
         return 'review_text'
     if summary['claims_to_review']:
@@ -174,7 +183,8 @@ def next_work(summary):
         if summary['report_review'] == 'returned' and not summary['report_stale']:
             return 'correct_report'
         return 'check_report'
-    return {'verify_translation': 'wait_for_checks', 'review_claims': 'review_accounts',
+    return {'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
+            'extract_claims': 'wait_for_checks', 'review_claims': 'review_accounts',
             'investigate': 'work_investigation'}.get(stage, stage)
 
 
@@ -200,24 +210,27 @@ def _validate(validator, passage, peers):
                 'question': QUESTIONS[passage['officer_language']]['service'], 'attempts': []}
 
 
-def verify_translation(state: CaseState, runtime: Runtime[Context]):
-    """Model A translates and checks every queued passage; then model B reviews them all in one pass.
+def translate(state: CaseState, runtime: Runtime[Context]):
+    """Model A (the writer): language, translation and the rule checks L0-L1 for every queued passage.
 
-    Ordering the work by model means an 8 GB GPU swaps models twice per batch, not twice per passage."""
-    ctx, checked = runtime.context, {'pass': 0, 'clarify': 0}
+    A passage that clears them is saved with status 'review' for check_translation; one that fails is held."""
+    ctx, counts = runtime.context, {'translated': 0, 'held': 0}
     while not ctx.stopping.is_set() and (job := ctx.store.claim(state['case_id'])):
-        batch = []
-        while job and len(batch) < 40:
-            passage, peers = job
-            result = _validate(ctx.validator, passage, peers)
-            if result['verdict'] == 'review':
-                batch.append((passage, result))
-            else:
-                ctx.store.finish(passage, result)
-                checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
-            job = None if ctx.stopping.is_set() or len(batch) >= 40 else ctx.store.claim(state['case_id'])
-        if job:  # claimed but not processed: put it back in the queue
-            ctx.store.release(job[0])
+        passage, peers = job
+        result = _validate(ctx.validator, passage, peers)
+        ctx.store.finish(passage, result)
+        counts['translated' if result['verdict'] in ('review', 'pass') else 'held'] += 1
+    update = {'stage': 'translate'}
+    if any(counts.values()):
+        update['log'] = _log('translate', **counts)
+    return update
+
+
+def check_translation(state: CaseState, runtime: Runtime[Context]):
+    """Model B (the checker) and the NLI model review every translated passage in one pass (L3, L2, second
+    translation). Running all of model A's work first, then all of model B's, keeps model swaps to a minimum."""
+    ctx, checked = runtime.context, {'passed': 0, 'held': 0}
+    while not ctx.stopping.is_set() and (batch := ctx.store.claim_review(state['case_id'])):
         try:
             ctx.validator.review([result for _, result in batch])
         except Exception as error:
@@ -227,10 +240,10 @@ def verify_translation(state: CaseState, runtime: Runtime[Context]):
                 result.update(verdict='clarify', slot='service', question=QUESTIONS[passage['officer_language']]['service'],
                               reason='The independent review could not complete. Recheck this passage.')
             ctx.store.finish(passage, result)
-            checked[result['verdict'] if result['verdict'] == 'pass' else 'clarify'] += 1
-    update = {'stage': 'verify_translation'}
+            checked['passed' if result['verdict'] == 'pass' else 'held'] += 1
+    update = {'stage': 'check_translation'}
     if any(checked.values()):
-        update['log'] = _log('verify_translation', passed=checked['pass'], held=checked['clarify'])
+        update['log'] = _log('check_translation', **checked)
     return update
 
 
@@ -248,6 +261,11 @@ def extract_claims(state: CaseState, runtime: Runtime[Context]):
     if passages:
         update['log'] = _log('extract_claims', passages=passages)
     return update
+
+
+def route_node(state: CaseState):
+    """The hub every path returns to. The decision itself is the conditional edge next_gate()."""
+    return {'stage': 'route'}
 
 
 def next_gate(state: CaseState, runtime: Runtime[Context]):
@@ -281,11 +299,11 @@ def _gate(name):
         decision = interrupt({'stage': name, 'waiting_for': GATES[name]}) or {}
         action = decision.get('action', 'recheck')
         if action == 'recheck':
-            return Command(goto='verify_translation', update={'stage': name})
+            return Command(goto='route', update={'stage': name})
         if action not in ALLOWED.get(name, ()):
             refused = {'request_id': decision.get('id'), 'error': {
                 'status': 409, 'detail': f'Finish "{GATES[name]}" before running this step.'}}
-            return Command(goto='verify_translation', update={'stage': name, 'outcome': refused})
+            return Command(goto='route', update={'stage': name, 'outcome': refused})
         return Command(goto=ACTIONS[action], update={'stage': name, 'request': decision,
                                                       'log': _log(name, action=action, by=decision.get('officer'))})
     node.__name__ = name
@@ -294,17 +312,21 @@ def _gate(name):
 
 def build():
     graph = StateGraph(CaseState, context_schema=Context)
-    graph.add_node('verify_translation', verify_translation)
+    graph.add_node('route', route_node)
+    graph.add_node('translate', translate)
+    graph.add_node('check_translation', check_translation)
     graph.add_node('extract_claims', extract_claims)
     for name in ACTIONS.values():
         graph.add_node(name, _action_node(name))
-        graph.add_edge(name, 'verify_translation')
+        graph.add_edge(name, 'route')
     for name in GATES:
         actions = tuple(ACTIONS[action] for action in ALLOWED.get(name, ()))
-        graph.add_node(name, _gate(name), destinations=('verify_translation', *actions))
-    graph.add_edge(START, 'verify_translation')
-    graph.add_edge('verify_translation', 'extract_claims')
-    graph.add_conditional_edges('extract_claims', next_gate, ['verify_translation', *GATES, END])
+        graph.add_node(name, _gate(name), destinations=('route', *actions))
+    graph.add_edge(START, 'route')
+    graph.add_conditional_edges('route', next_gate, ['translate', 'check_translation', 'extract_claims', *GATES, END])
+    graph.add_edge('translate', 'check_translation')
+    graph.add_edge('check_translation', 'extract_claims')
+    graph.add_edge('extract_claims', 'route')
     return graph
 
 
@@ -377,12 +399,14 @@ class Pipeline:
     def status(self, case_id):
         snapshot = self.graph.get_state(self._config(case_id))
         waiting = [item.value for item in snapshot.interrupts]
-        stage = waiting[0]['stage'] if waiting else (snapshot.next[0] if snapshot.next else 'verify_translation')
+        stage = waiting[0]['stage'] if waiting else (snapshot.next[0] if snapshot.next else 'route')
         return {'stage': stage, 'waiting': bool(waiting), 'running': self.locks[case_id].locked(),
                 'description': GATES.get(stage) or AUTOMATIC.get(stage, ''), 'log': snapshot.values.get('log', [])}
 
     def _config(self, case_id):
-        return {'configurable': {'thread_id': case_id}, 'recursion_limit': 200}
+        # The graph revision is part of the thread id: a case checkpointed by an older graph starts a fresh thread,
+        # and the router rebuilds its position from the case records in SQLite.
+        return {'configurable': {'thread_id': f'{case_id}:{GRAPH_REVISION}'}, 'recursion_limit': 200}
 
     def _advance(self, case_id):
         """Run until the case waits at an officer gate. Caller holds the case lock."""
@@ -423,7 +447,15 @@ def _step(title, kinds, code, does, holds=None):
 
 
 STEPS = {
-    'verify_translation': [
+    'route': [
+        _step('Read the case', ['data'], 'pipeline:case_summary',
+              'Counts what is open in SQLite: queued or translated text, queued claims, open reviews, FIR, plan, '
+              'report and review state.'),
+        _step('Pick the next node', ['rules'], 'pipeline:route',
+              'Queued text goes to Translate, translated text to Check translation, queued claims to Extract '
+              'claims; otherwise the earliest officer gate that still has open work.'),
+    ],
+    'translate': [
         _step('Identify language', ['rules', 'model_a'], 'validation:_script_language',
               'The script decides when it is clear (Gujarati, Latin); otherwise model A names the language.',
               'Language unclear: the officer chooses it.'),
@@ -436,6 +468,8 @@ STEPS = {
         _step('L1 anchors', ['rules'], 'rules:check_anchors',
               'Every number written in digits and every amount survives; negation, uncertainty and reported speech '
               'survive.', 'Names the value or marker that was lost.'),
+    ],
+    'check_translation': [
         _step('L3 statements', ['model_b', 'rules'], 'validation:_coverage',
               'Model B splits the English into statements, each with an exact quote. Every word must be covered, '
               'except titles and letter lines.', 'Quotes the words no statement accounts for.'),
@@ -490,27 +524,43 @@ STEPS = {
               'Points to the investigation steps the change affects.'),
     ],
 }
-LANES = {'auto': 'Automatic', 'action': 'Automatic (started by the officer)', 'gate': 'Officer'}
-TITLES = {'verify_translation': 'Check translation', 'extract_claims': 'Extract claims',
+LANES = {'auto': 'Automatic', 'action': 'Automatic (started by the officer)', 'gate': 'Officer', 'router': 'Router'}
+# Which models a node runs, in the order they act. Derived from its steps so the two cannot disagree.
+MODEL_KINDS = ('model_a', 'model_b', 'nli', 'search')
+
+
+def node_models(key):
+    used = {kind for step in STEPS.get(key, []) for kind in step['kinds']}
+    return [kind for kind in MODEL_KINDS if kind in used]
+TITLES = {'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
+          'extract_claims': 'Extract claims',
           'analyze_sections': 'Analyse sections', 'assess_impact': 'Assess impact',
           'review_text': 'Clarify text', 'review_claims': 'Review accounts', 'review_fir': 'Sections and FIR',
           'start_plan': 'Start plan', 'investigate': 'Investigate', 'police_report': 'Police report',
           'supervisory_review': 'Supervisory review', 'court_follow_up': 'Court follow-up'}
 
 
-def describe():
-    """The compiled LangGraph (nodes, edges) with titles and the steps inside each automatic node."""
+def describe(models=None):
+    """The compiled LangGraph (nodes, edges) with titles, the steps inside each node and the models it runs."""
+    import os
+    from .models import NLI_REVISION
     drawn = build().compile().get_graph()
     nodes = []
     for key in drawn.nodes:
         if key in ('__start__', '__end__'):
             nodes.append({'id': key, 'kind': 'terminal', 'title': 'Start' if key == '__start__' else 'End'})
             continue
-        kind = 'gate' if key in GATES else 'action' if key in ACTIONS.values() else 'auto'
+        kind = ('router' if key == 'route' else 'gate' if key in GATES else 'action' if key in ACTIONS.values()
+                else 'auto')
         nodes.append({'id': key, 'kind': kind, 'lane': LANES[kind], 'title': TITLES[key],
                       'does': GATES.get(key) or AUTOMATIC.get(key, ''), 'steps': STEPS.get(key, []),
-                      'can_start': [ACTIONS[a] for a in ALLOWED.get(key, ())]})
+                      'models': node_models(key), 'can_start': [ACTIONS[a] for a in ALLOWED.get(key, ())]})
     edges = [{'source': e.source, 'target': e.target, 'conditional': e.conditional} for e in drawn.edges]
-    return {'nodes': nodes, 'edges': edges, 'gates': list(GATES),
+    names = {'model_a': getattr(models, 'a', None) or os.environ.get('SPANDAN_MODEL_A', 'gemma3:4b'),
+             'model_b': getattr(models, 'b', None) or os.environ.get('SPANDAN_MODEL_B', 'qwen3:4b'),
+             'nli': 'MiniLM NLI (ONNX) ' + NLI_REVISION[:7],
+             'search': os.environ.get('SPANDAN_EMBED_MODEL', 'bge-m3') + ' + BM25'}
+    return {'nodes': nodes, 'edges': edges, 'gates': list(GATES), 'models': names,
             'router': {'function': 'next_gate() → route()',
-                       'rule': 'Automatic work first; otherwise the earliest officer gate that still has open work.'}}
+                       'rule': 'Queued text first, then translated text, then queued claims; otherwise the earliest '
+                               'officer gate that still has open work.'}}

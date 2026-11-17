@@ -22,14 +22,14 @@ function caseAction(view, id, label) {
 }
 
 const pipelineStages = [
-  ['verify_translation', 'Translate & verify', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
+  ['translate', 'Translate', 'auto'], ['check_translation', 'Check translation', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
   ['review_text', 'Clarify text', 'officer'], ['review_claims', 'Review accounts', 'officer'],
   ['review_fir', 'Sections & FIR', 'officer'], ['start_plan', 'Start plan', 'officer'],
   ['investigate', 'Investigate', 'officer'], ['police_report', 'Police report', 'officer'],
   ['supervisory_review', 'Supervisory review', 'officer'], ['court_follow_up', 'Court follow-up', 'officer'],
 ];
 const pipelineNames = Object.fromEntries([...pipelineStages.map(([key, label]) => [key, label]),
-  ['analyze_sections', 'Analyze sections'], ['assess_impact', 'Assess impact']]);
+  ['route', 'Route'], ['analyze_sections', 'Analyse sections'], ['assess_impact', 'Assess impact']]);
 
 function pipelineView(pipeline) {
   if (!pipeline) return '';
