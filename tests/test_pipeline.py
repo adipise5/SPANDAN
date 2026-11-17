@@ -35,6 +35,19 @@ class RouteTests(unittest.TestCase):
         for change, expected in steps:
             self.assertEqual(route({**OPEN, **change}), expected, change)
 
+    def test_pipeline_view_steps_point_at_real_functions(self):
+        import importlib
+        from spandan.pipeline import STEPS, describe
+        view = describe()
+        self.assertEqual({n['id'] for n in view['nodes'] if n['kind'] in ('auto', 'action')}, set(STEPS))
+        for node, steps in STEPS.items():
+            for step in steps:
+                module, name = step['code'].split(':')
+                target = importlib.import_module('spandan.' + module)
+                for part in name.split('.'):
+                    target = getattr(target, part)  # AttributeError here means the view names a missing function
+                self.assertTrue(callable(target), step['code'])
+
     def test_graph_has_every_stage(self):
         nodes = set(build().compile().get_graph().nodes)
         self.assertTrue(set(GATES) | set(AUTOMATIC) <= nodes)

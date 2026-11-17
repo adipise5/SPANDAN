@@ -95,7 +95,7 @@ async function refresh(force = false) {
     state.signature = signature;
     state.data = data;
     const page = Array.isArray(data) ? dashboard(data, key === 'new') :
-      view === 'pipeline' ? pipelineGraphView(data.graph, data.status, key) :
+      view === 'pipeline' ? pipelineGraphView(data.graph, data.status) :
       view === 'overview' ? overviewView(data, key) :
       view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
       view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :

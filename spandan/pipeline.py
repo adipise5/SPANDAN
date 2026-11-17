@@ -412,35 +412,105 @@ class Pipeline:
 
 # ---------------------------------------------------------------- explainer
 
-# What each node is, for the workspace's pipeline view. Node and edge lists come from the compiled graph itself.
-DETAILS = {
-    'verify_translation': {'code': 'verify_translation()', 'uses': 'Model A translates; rules L0-L1; model B checks '
-                           'L2-L3; NLI compares two translations', 'stops': 'Never; it writes pass or hold per passage'},
-    'extract_claims': {'code': 'extract_claims()', 'uses': 'Model A extracts quoted claims; model B and the NLI model '
-                       'verify each one', 'stops': 'Never; next_gate() then picks where to go'},
-    'analyze_sections': {'code': '_action_node()', 'uses': 'Hybrid retrieval over the KB; element checks with model '
-                         'B and NLI', 'stops': 'Returns to verify_translation'},
-    'assess_impact': {'code': '_action_node()', 'uses': 'Re-runs the legal check with a new statement and compares it '
-                      'with the registered baseline', 'stops': 'Returns to verify_translation'},
+# What the pipeline view shows. The graph itself (nodes, edges) is read from the compiled LangGraph; the steps
+# inside each automatic node are listed here, each pointing at the function that does it. tests/test_pipeline.py
+# fails if a listed function no longer exists, so the view cannot drift far from the code.
+# Step kinds: rules (deterministic code), model_a (writer), model_b (checker, other model family), nli (small
+# entailment model), search (keyword and embedding retrieval), data (bookkeeping).
+
+def _step(title, kinds, code, does, holds=None):
+    return {'title': title, 'kinds': kinds, 'code': code, 'does': does, 'holds': holds}
+
+
+STEPS = {
+    'verify_translation': [
+        _step('Identify language', ['rules', 'model_a'], 'validation:_script_language',
+              'The script decides when it is clear (Gujarati, Latin); otherwise model A names the language.',
+              'Language unclear: the officer chooses it.'),
+        _step('Translate', ['model_a'], 'validation:Validator._write',
+              'English passes through unchanged. Other languages are translated by model A with police vocabulary; '
+              'names and numbers are masked so they cannot change.'),
+        _step('L0 shape', ['rules'], 'validation:_structure',
+              'English script, plausible length, not romanised, every masked value returned unchanged.',
+              'Retried once, then held.'),
+        _step('L1 anchors', ['rules'], 'rules:check_anchors',
+              'Every number written in digits and every amount survives; negation, uncertainty and reported speech '
+              'survive.', 'Names the value or marker that was lost.'),
+        _step('L3 statements', ['model_b', 'rules'], 'validation:_coverage',
+              'Model B splits the English into statements, each with an exact quote. Every word must be covered, '
+              'except titles and letter lines.', 'Quotes the words no statement accounts for.'),
+        _step('L2 review', ['model_b'], 'validation:Validator._check',
+              'Model B, from a different model family, compares source and English and lists material differences.',
+              'Shows the difference it found.'),
+        _step('Second translation', ['model_b', 'nli'], 'validation:Validator._check',
+              'Model B writes its own English; the NLI model must not find the two versions contradicting each other '
+              'in both directions.', 'Shows both versions for the officer to settle.'),
+    ],
+    'extract_claims': [
+        _step('Queue sections', ['data'], 'claim_store:next_batch', 'Checked sections are queued, up to 25 per run.'),
+        _step('Extract claims', ['model_a'], 'claims:ClaimExtractor._attempt',
+              'Model A writes claims: exact quote, who did what to whom, where, when, how sure, first-hand or told.'),
+        _step('Rule checks', ['rules'], 'claims:rule_checks',
+              'Quote is exact; fields come from the quote; negation agrees; hearsay stays hearsay; one fact per claim; '
+              'numbers keep their precision; suspicion stays attributed; pronouns are resolved.',
+              'Claim escalated with the failed check.'),
+        _step('Verify', ['nli', 'model_b'], 'claims:ClaimExtractor._verify',
+              'The quote must entail the claim (NLI ≥ 0.75) and model B must judge it supported, without seeing '
+              'model A\'s reasoning.', 'Claim escalated.'),
+        _step('Repair', ['model_a'], 'claims:ClaimExtractor.process',
+              'Up to two repair rounds, feeding the failure reasons back to model A.'),
+        _step('Claim graph', ['rules'], 'claim_graph:build',
+              'People and things, a timeline from normalised times, event order, conflicts between accounts, and '
+              'statements no claim covers.', 'Questions and conflicts for the officer.'),
+    ],
+    'analyze_sections': [
+        _step('Law gate', ['rules'], 'component3:law_gate',
+              'The offence date decides which law applies (BNS from 1 July 2024) and whether the case is in scope.',
+              'Out of scope: no sections are suggested.'),
+        _step('Search the KB', ['search'], 'retrieval:rank',
+              'Keyword (BM25) and bge-m3 embedding search over sections, legal elements and retrieval aids; the '
+              'rankings are fused.'),
+        _step('Re-rank', ['search', 'nli'], 'retrieval:rerank',
+              'Candidates move up when the checked claims cover more of their legal elements.'),
+        _step('Propose elements', ['model_a'], 'component3:assess',
+              'For each candidate, model A says which checked claims meet each element and possible exception.'),
+        _step('Blind check', ['model_b', 'nli'], 'component3:assess',
+              'Model B checks each proposal without seeing model A\'s reasoning; the NLI model must find the quote '
+              'entails the element (≥ 0.75).'),
+        _step('Findings', ['rules'], 'component3:analyze',
+              'Element checklist, exceptions and the punishment schedule decide: possible, question to resolve, or '
+              'withheld. Special laws and similar cases are flagged.', 'Questions for the officer to ask.'),
+    ],
+    'assess_impact': [
+        _step('Re-run the legal check', ['search', 'model_a', 'model_b', 'nli'], 'impact:assess_update',
+              'The same section analysis, with the new statement, restricted to the incident.'),
+        _step('Compare', ['rules'], 'impact:comparison',
+              'Section by section against the registered FIR: no change, evidence change or material change.'),
+        _step('Related steps', ['rules'], 'impact:related_steps',
+              'Points to the investigation steps the change affects.'),
+    ],
 }
+LANES = {'auto': 'Automatic', 'action': 'Automatic (started by the officer)', 'gate': 'Officer'}
+TITLES = {'verify_translation': 'Check translation', 'extract_claims': 'Extract claims',
+          'analyze_sections': 'Analyse sections', 'assess_impact': 'Assess impact',
+          'review_text': 'Clarify text', 'review_claims': 'Review accounts', 'review_fir': 'Sections and FIR',
+          'start_plan': 'Start plan', 'investigate': 'Investigate', 'police_report': 'Police report',
+          'supervisory_review': 'Supervisory review', 'court_follow_up': 'Court follow-up'}
 
 
 def describe():
-    """Nodes and edges of the compiled LangGraph, with what each node does."""
+    """The compiled LangGraph (nodes, edges) with titles and the steps inside each automatic node."""
     drawn = build().compile().get_graph()
     nodes = []
     for key in drawn.nodes:
         if key in ('__start__', '__end__'):
-            nodes.append({'id': key, 'kind': 'terminal', 'title': 'START' if key == '__start__' else 'END'})
+            nodes.append({'id': key, 'kind': 'terminal', 'title': 'Start' if key == '__start__' else 'End'})
             continue
         kind = 'gate' if key in GATES else 'action' if key in ACTIONS.values() else 'auto'
-        detail = DETAILS.get(key, {'code': '_gate()', 'uses': 'interrupt() pauses the graph; the officer acts in the '
-                                   'workspace and the graph resumes',
-                                   'stops': 'Waits for the officer (checkpointed in SQLite)'})
-        nodes.append({'id': key, 'kind': kind, 'title': key.replace('_', ' ').capitalize(),
-                      'does': GATES.get(key) or AUTOMATIC.get(key, ''), **detail,
+        nodes.append({'id': key, 'kind': kind, 'lane': LANES[kind], 'title': TITLES[key],
+                      'does': GATES.get(key) or AUTOMATIC.get(key, ''), 'steps': STEPS.get(key, []),
                       'can_start': [ACTIONS[a] for a in ALLOWED.get(key, ())]})
     edges = [{'source': e.source, 'target': e.target, 'conditional': e.conditional} for e in drawn.edges]
-    return {'nodes': nodes, 'edges': edges,
-            'router': {'function': 'next_gate() -> route()', 'order': ['verify_translation (automatic work queued)',
-                                                                      *GATES]}}
+    return {'nodes': nodes, 'edges': edges, 'gates': list(GATES),
+            'router': {'function': 'next_gate() → route()',
+                       'rule': 'Automatic work first; otherwise the earliest officer gate that still has open work.'}}
