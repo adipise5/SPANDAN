@@ -976,12 +976,12 @@ def case_evidence(conn, case_id):
                            'detail': 'Extraction finished but found no facts. Check the passages.'})
     busy = any(state['busy'] for state in states.values()) or bool(pending)
     failed = any(issue['code'] == 'extraction_failed' for issue in issues)
-    open_facts = any(f['status'] in ('needs_review', 'conflict', 'stale') for f in view)
+    open_conflicts = any(f['status'] == 'conflict' for f in view)
     if busy:
         status = 'pending'
     elif failed:
         status = 'failed'
-    elif issues or open_facts or not view:
+    elif issues or open_conflicts or not any(_trusted_for_acceptance(fact) for fact in view):
         status = 'needs_review'
     else:
         status = 'ready'

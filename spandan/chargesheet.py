@@ -270,7 +270,7 @@ def readiness(state, rules, body, *, details=None):
                             'message': message})
     open_facts = state.get('evidence_review') or []
     if open_facts:
-        investigation.append('Confirm or correct accepted evidence before relying on it in the report.')
+        investigation.append('Resolve conflicting evidence in scope for this report.')
     for fact in open_facts:
         message = (f"Evidence fact {fact['id'][:8]} · {fact['status'].replace('_', ' ')} · "
                    f"passage {fact['passage_id']} · document {fact['document_id']}")
@@ -392,14 +392,14 @@ def scoped_accepted_facts(conn, case_id, state):
 
 
 def draft_evidence_review(conn, case_id, state, evidence_view=None):
-    """Machine or conflict facts in scope that are not yet accepted for drafting."""
+    """Conflicting readings that require a decision before report approval."""
     if not EVIDENCE_ENABLED:
         return []
     passages = scoped_passages(state)
     review = []
     view = evidence_view if evidence_view is not None else case_evidence(conn, case_id)
     for fact in view['facts']:
-        if fact['status'] not in ('needs_review', 'conflict', 'stale'):
+        if fact['status'] != 'conflict':
             continue
         if passages is not None and (fact['document_id'], fact['passage_id']) not in passages:
             continue

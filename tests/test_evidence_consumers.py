@@ -52,17 +52,21 @@ class ScopedAcceptedFactsTests(unittest.TestCase):
 
 class DraftEvidenceReviewTests(unittest.TestCase):
     @patch('spandan.chargesheet.EVIDENCE_ENABLED', True)
-    def test_open_facts_respect_scope(self):
+    def test_only_in_scope_conflicts_block_report_approval(self):
         state = registration_state(['c1'])
         view = {'facts': [
             {'id': 'f1', 'version': 1, 'kind': 'event', 'value': 'Needs check', 'status': 'needs_review',
              'document_id': 'doc-main', 'passage_id': 'H1', 'source': 'quote'},
             {'id': 'f2', 'version': 1, 'kind': 'event', 'value': 'Other doc', 'status': 'conflict',
              'document_id': 'doc-other', 'passage_id': 'H2', 'source': 'quote'},
+            {'id': 'f3', 'version': 1, 'kind': 'event', 'value': 'In scope', 'status': 'conflict',
+             'document_id': 'doc-main', 'passage_id': 'H1', 'source': 'quote'},
+            {'id': 'f4', 'version': 1, 'kind': 'event', 'value': 'Previous reading', 'status': 'stale',
+             'document_id': 'doc-main', 'passage_id': 'H1', 'source': 'quote'},
         ]}
         with patch('spandan.chargesheet.case_evidence', return_value=view):
             review = draft_evidence_review(None, 'case-1', state)
-        self.assertEqual([row['id'] for row in review], ['f1'])
+        self.assertEqual([row['id'] for row in review], ['f3'])
 
     @patch('spandan.chargesheet.EVIDENCE_ENABLED', False)
     def test_disabled_evidence_skips_review(self):

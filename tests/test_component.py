@@ -87,6 +87,23 @@ class ValidationTests(unittest.TestCase):
                    'page': None, 'document_hash': 'synthetic', 'language_override': 'hi'}
         return Validator(models).check(passage, Masker([source]), [], 'en')
 
+    def test_registration_and_placeholder_errors_get_one_guided_rewrite(self):
+        source = 'મેં જી.જે.૦૧.ઝેડ.ઝેડ.૦૦૪૨ નંબરની ગાડી જોઈ.'
+        corrected = 'I saw the car with registration GJ01ZZ0042.'
+
+        class RepairModels(FixedModels):
+            def chat(self, model, role, instruction, data, schema, trace, inventory, budget):
+                if role == 'Translation A' and data['retry_feedback']:
+                    trace.append({'role': role})
+                    return schema(id=data['id'], english=corrected)
+                return super().chat(model, role, instruction, data, schema, trace, inventory, budget)
+
+        models = RepairModels(a='[Witness Name] saw the car with registration GJ01AZ0042.')
+        models.translations['Translation B'] = corrected
+        result = self.run_passage(models, source)
+        self.assertEqual([item['verdict'] for item in result['attempts']], ['retry', 'pass'])
+        self.assertEqual(result['checked_english'], corrected)
+
     def test_pdf_and_word_preserve_typed_text(self):
         complaint = 'I saw a red car.'
         self.assertEqual(segment(extract('report.pdf', pdf(complaint)))[0]['page'], 1)

@@ -202,7 +202,7 @@ function evidenceMismatches(brief, evidence, id) {
     for (const fact of evidence.facts) {
       if (evidenceKind(fact.kind) !== kind || known.has(normalizeId(fact.value))) continue;
       if (fact.document_id && fact.document_id !== id) continue;  // only what was read from this complaint
-      if (['rejected', 'stale', 'conflict', 'superseded', 'withdrawn'].includes(fact.status)) continue;
+      if (!['verified', 'confirmed', 'corrected'].includes(fact.status)) continue;
       out.push({field, kind, fact, mine});
     }
   }
@@ -247,7 +247,7 @@ function evidencePanel(brief, evidence, id) {
     mismatches.map(item => mismatchView(item, id, officer)).join('') + '</ul></div>' : '') + facts;
 }
 
-const openFactStatuses = new Set(['needs_review', 'conflict', 'stale', 'verified']);
+const factStatusLabels = {needs_review: 'Excluded until reviewed', verified: 'Checked by the app', conflict: 'Conflicting readings'};
 
 async function postFactDecision(id, held, change) {
   const base = '/api/cases/' + id + '/evidence';
@@ -287,15 +287,15 @@ async function writeEvidenceCorrection(id, change) {
 }
 
 function factReviewForm(fact, id, revision, officer) {
-  const status = String(fact.status || '').replace(/_/g, ' ');
+  const status = factStatusLabels[fact.status] || String(fact.status || '').replace(/_/g, ' ');
   const conflicts = fact.conflict?.reasons?.length ? '<p class="warn">Conflict · ' +
     safe(fact.conflict.reasons.join(', ')) + '</p>' : '';
   return '<li id="fact-' + safe(fact.id) + '" class="review-item fact-review"><strong>' + safe(String(fact.kind).replace(/_/g, ' ')) +
-    '</strong> <span class="status clarify">' + safe(status) + '</span>' +
+    '</strong> <span class="status ' + (fact.status === 'verified' ? 'pass' : 'clarify') + '">' + safe(status) + '</span>' +
     (fact.version ? ' <small>version ' + safe(fact.version) + '</small>' : '') +
     '<p dir="auto">' + safe(fact.value) + '</p>' + quoteLine(fact.source) +
     sourceLink(fact.document_id || id, fact.passage_id, 'View source line') + conflicts +
-    '<details class="fold" open><summary>Confirm, reject or correct</summary>' +
+    '<details class="fold"><summary>Record a decision</summary>' +
     '<form data-form="brief-review" data-case="' + safe(id) + '" data-fact="' + safe(fact.id) +
     '" data-version="' + safe(fact.version) + '" data-revision="' + safe(revision) + '">' +
     '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
@@ -312,15 +312,18 @@ function factReviewForm(fact, id, revision, officer) {
 
 function factsReviewPanel(evidence, id) {
   if (!evidence?.facts?.length) return '';
-  const open = evidence.facts.filter(f => openFactStatuses.has(String(f.status || '').toLowerCase()));
-  if (!open.length) return '';
   const officer = workspaceSession?.principal?.id;
-  return '<div class="notice review-panel" role="region" aria-label="Evidence facts to review"><strong>' + open.length +
-    ' fact' + (open.length === 1 ? '' : 's') + ' need an officer decision</strong><ul class="review-list">' +
-    open.slice(0, 8).map(f => factReviewForm(f, id, evidence.revision, officer)).join('') +
-    '</ul>' + (open.length > 8 ? '<details class="fold"><summary>Review ' + (open.length - 8) +
-      ' more facts</summary><ul class="review-list">' +
-      open.slice(8).map(f => factReviewForm(f, id, evidence.revision, officer)).join('') + '</ul></details>' : '') + '</div>';
+  const conflicts = evidence.facts.filter(fact => fact.status === 'conflict');
+  const checked = evidence.facts.filter(fact => fact.status === 'verified');
+  const unconfirmed = evidence.facts.filter(fact => fact.status === 'needs_review');
+  const list = facts => '<ul class="review-list">' +
+    facts.map(fact => factReviewForm(fact, id, evidence.revision, officer)).join('') + '</ul>';
+  return (conflicts.length ? '<section class="notice review-panel" aria-label="Conflicting evidence">' +
+    '<strong>Resolve conflicting evidence</strong>' + list(conflicts) + '</section>' : '') +
+    (checked.length || unconfirmed.length ? '<details class="fold"><summary>Inspect extracted facts · ' +
+      checked.length + ' checked by the app · ' + unconfirmed.length + ' unconfirmed</summary>' +
+      '<p class="hint">Unconfirmed suggestions stay out of drafts.</p>' +
+      list([...checked, ...unconfirmed]) + '</details>' : '');
 }
 
 document.addEventListener('change', event => {

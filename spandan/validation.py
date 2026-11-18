@@ -797,6 +797,14 @@ class Validator:
                             *protective_checks(source, translation.english, context))]
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
+            if language.language != 'en' and feedback is None:
+                repair = next((check for check in l1 if not check['ok'] and check['name'] in (
+                    'Path A · Vehicle registrations', 'Path A · Placeholder integrity')), None)
+                if repair:
+                    hints = [repair['detail']]
+                    if repair.get('source'):
+                        hints.append('Copy these exact registrations: ' + ', '.join(repair['source']) + '.')
+                    return 'retry', repair['slot'], ' '.join(hints)
             return 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
         return 'review', 'statement', 'Waiting for the independent check.'
 
