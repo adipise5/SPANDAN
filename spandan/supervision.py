@@ -82,7 +82,8 @@ def view(request: Request, case_id: str):
             'draft': {'id': draft['id'], 'officer': draft['officer'], 'kind': draft['kind'],
                       'current': draft['context_version'] == state['version'],
                       'ready': not any(draft['readiness'].values()),
-                      'preview': draft['input'], 'sources': [
+                      'preview': draft['input'], 'changed_dependencies': draft.get('changed_dependencies', []),
+                      'sources': [
                           {key: claim[key] for key in ('id', 'quote', 'document_id', 'passage_id')}
                           for claim in draft['claim_sources']],
                       'annexures': [{'id': item['id'], 'filename': item['filename'], 'sha256': item['sha256']}

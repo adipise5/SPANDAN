@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from tokenizers import Tokenizer
 
 from .rules import digest
+from .inference import serialized_inference
 
 PROMPT_VERSION = 'typed-prompts-v2'
 NLI_REPO = 'cross-encoder/nli-MiniLM2-L6-H768'
@@ -158,6 +159,7 @@ class LocalModels:
         if self.cache:
             self.cache.close()
 
+    @serialized_inference
     def embed(self, model, texts, inventory):
         if model not in inventory or model.endswith('-cloud') or ':cloud' in model:
             raise ModelError('The configured local embedding model is unavailable.')
@@ -184,6 +186,7 @@ class LocalModels:
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             return {}
 
+    @serialized_inference
     def chat(self, model, role, instruction, data, schema, trace, models, budget=700):
         version = models.get(model)
         if not version or model.endswith('-cloud') or ':cloud' in model:
@@ -259,6 +262,7 @@ class LocalModels:
         return [score for start in range(0, len(pairs), 16)
                 for score in self._entailment_batch(pairs[start:start + 16])]
 
+    @serialized_inference
     def _entailment_batch(self, pairs):
         tokenizer, session = self.nli_runtime
         encodings = tokenizer.encode_batch(pairs)

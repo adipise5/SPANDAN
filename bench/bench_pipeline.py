@@ -77,6 +77,10 @@ def main():
                     results.append({'file': path.name, 'error': response.text})
                     continue
                 case_id = response.json()['id']
+                original = client.get(f'/api/cases/{case_id}/original')
+                if original.status_code != 200 or original.content != path.read_bytes():
+                    raise RuntimeError(f'Original file could not be recovered after intake: {path.name}')
+                first_source = time.monotonic() - started
                 first_useful = None
                 reached_gate = False
                 brief, status = None, {}
@@ -110,6 +114,7 @@ def main():
                     ''', (case_id,)).fetchone()[0]
                 result = {
                     'file': path.name, 'timed_out': not reached_gate,
+                    'seconds_to_source_observed': round(first_source, 3),
                     'seconds_to_gate': round(elapsed, 3) if reached_gate else None,
                     'seconds_to_first_brief': (round((datetime.fromisoformat(brief_committed) - received).total_seconds(), 3)
                                                if brief_committed else None),

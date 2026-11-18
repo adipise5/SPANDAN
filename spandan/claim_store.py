@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from .rules import digest
 from .store import encode, now
-from .validation import passed_all_layers
+from .validation import historical_translation_issue, passed_all_layers
 
 BATCH_SIZE = 25  # passages per claim run; extraction is chunked inside
 
@@ -77,7 +77,7 @@ def case_rows(conn, case_id):
         LEFT JOIN statement_dates s ON s.document_id=d.id WHERE w.case_id=? ORDER BY d.rowid
     ''', (case_id,)).fetchall()
     passages = conn.execute('''
-        SELECT p.document_id, p.id, p.status, p.revision, p.result AS intake, c.result AS extracted
+        SELECT p.document_id, p.id, p.status, p.revision, p.result AS intake, p.effective_source, c.result AS extracted
         FROM passages p LEFT JOIN claim_runs c ON c.document_id=p.document_id AND c.passage_id=p.id
             AND c.revision=p.revision
         WHERE p.document_id=? OR p.document_id IN (SELECT document_id FROM witness_statements WHERE case_id=?)
@@ -89,7 +89,12 @@ def case_rows(conn, case_id):
     for p in passages:
         if p['status'] == 'form':
             continue  # a form line the case brief already holds (v2); it is not waiting for anything
-        if p['status'] == 'pass' and p['intake'] and passed_all_layers(json.loads(p['intake'])):
+        intake = json.loads(p['intake']) if p['intake'] else {}
+        if p['status'] == 'pass' and historical_translation_issue(p['effective_source'], intake):
+            pending.append({'document_id': p['document_id'], 'passage_id': p['id'],
+                            'revision': p['revision'], 'status': 'needs_recheck'})
+            continue
+        if p['status'] == 'pass' and passed_all_layers(intake):
             if p['extracted']:
                 entries.append(json.loads(p['extracted']))
                 continue
@@ -106,6 +111,10 @@ def case_rows(conn, case_id):
     version_inputs = [[e['id'] for e in entries], pending, [entry['id'] for entry in audit]]
     if dated:
         version_inputs.append(dated)
+    evidence_revision = conn.execute('SELECT MAX(revision) FROM evidence_revisions WHERE case_id=?',
+                                     (case_id,)).fetchone()[0]
+    if evidence_revision:
+        version_inputs.append(['evidence', evidence_revision])
     if any(RELATIVE_DATE.search(claim.get('time') or '') for entry in entries for claim in entry['claims']):
         # Recheck legacy analyses that may have inferred a relative date from receipt time.
         version_inputs.append('statement-date-v1')

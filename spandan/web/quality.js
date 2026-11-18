@@ -11,6 +11,10 @@ const qualityStates = {review: 'Needs review', stale: 'Recheck needed', checked:
 const qualityCategories = {missing_evidence: 'Missing evidence', irrelevant: 'Irrelevant answer',
   incorrect: 'Incorrect answer', unclear: 'Unclear answer'};
 
+// Each open passage, claim or conflict links to the exact item where it is resolved.
+const qualityRoutes = routes => guidanceList(routes.map(route => safe(route.message) +
+  ' <a href="' + safe(route.href) + '">' + (route.role === 'system' ? 'View check' : 'Open item') + '</a>'));
+
 function qualityView(data, id) {
   const base = '/api/cases/' + id + '/quality';
   const checks = Object.entries(data.checks).map(([key, check]) => {
@@ -27,6 +31,7 @@ function qualityView(data, id) {
     safe(item.stage + ' · ' + item.issue.replaceAll('_', ' ') + ' · ' + item.count + ' affected records')))) : '';
   return '<div class="heading"><h1>Checks and questions</h1></div>' +
     workspaceCard('Case verification', guidanceList(checks)) +
+    (data.routes?.length ? workspaceCard('Open items on the timeline', qualityRoutes(data.routes)) : '') +
     workspaceCard('Ask about this case', '<form data-quality-form="question" data-url="' + base + '">' +
       '<label class="field">Question<select name="topic">' + Object.entries(data.topics).map(([key, label]) =>
         '<option value="' + safe(key) + '">' + safe(label) + '</option>').join('') + '</select></label>' +
@@ -42,8 +47,10 @@ function renderQualityAnswer(response, question, base) {
       safe(source.polarity + ' · ' + source.evidentiality) :
     safe([source.record, source.source_id, source.locator].filter(Boolean).join(' · ')));
   const corrections = response.corrections.map(row => safe(qualityCategories[row.category] + ' · ' + row.count));
+  const routes = ['checks', 'report'].includes(question.topic) || response.status === 'needs_review' ? response.routes || [] : [];
   return '<h3>' + title[response.status] + '</h3>' + guidanceList(response.lines.map(safe)) +
     (sources.length ? '<h4>Sources</h4>' + guidanceList(sources) : '') +
+    (routes.length ? '<h4>Open items on the timeline</h4>' + qualityRoutes(routes) : '') +
     (corrections.length ? '<h4>Reviewer feedback on this answer</h4>' + guidanceList(corrections) : '') +
     (current.data.feedback_enabled ? '<form data-quality-form="feedback" data-url="' + base + '">' +
       Object.entries({...question, fingerprint: response.fingerprint}).map(([key, value]) => hiddenInput(key, value)).join('') +

@@ -1,0 +1,26 @@
+{
+  "case_draft_gu.txt": {
+    "document_status": "draft_fir",
+    "cited_section": "BNS 303(2)",
+    "occurrence_start_local": "2025-01-14T17:00",
+    "occurrence_end_local": "2025-01-15T10:00",
+    "police_received_local": "2025-01-16T15:30",
+    "vehicle": "GJ01ZZ0042",
+    "amount_inr": 12000,
+    "owner": "complainant's mother",
+    "suspect": "unknown",
+    "complainant_witnessed_taking": false,
+    "arrest_reported": false
+  },
+  "witness_mixed.txt": {
+    "observation_date": "2025-01-16",
+    "observed": "grey scooter outside the building",
+    "witness_knows_plate": false,
+    "missing_vehicle_information": "reported speech",
+    "witness_saw_taker": false
+  },
+  "receipt_only.txt": {
+    "police_received_local": null,
+    "registration_confirmed": false
+  }
+}

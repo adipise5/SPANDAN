@@ -4,7 +4,7 @@ const content = document.querySelector('#content');
 const statusIndicator = document.querySelector('#system-status');
 const toast = document.querySelector('#toast');
 const labels = {pass: 'Checked', clarify: 'Needs review', unresolved: 'Left open', running: 'Checking', queued: 'Waiting',
-  review: 'Checking', form: 'In case brief', ocr_pending: 'Waiting for OCR'};
+  review: 'Checking', form: 'Form line', ocr_pending: 'Waiting for OCR'};
 const layers = {L0: 'Text and format', L1: 'Numbers and key details', L2: 'Agreement in meaning', L3: 'Match with the original'};
 const textCheckNames = {
   'Passage ID and output': 'Text is present', 'English and length': 'English text and length',
@@ -123,10 +123,14 @@ async function refresh(force = false) {
     const data = view === 'pipeline' ? {graph: await request('/api/pipeline'),
       status: key === 'pipeline' ? null : await request(url)} :
       view === 'brief' ? {translation: await request('/api/cases/' + key + '/translation'),
-        brief: await request('/api/cases/' + key + '/brief').catch(() => null)} :
+        brief: await request('/api/cases/' + key + '/brief').catch(() => null),
+        // The evidence record is read-only here and optional: the brief still shows if it is unavailable.
+        evidence: await request('/api/cases/' + key + '/evidence').catch(() => null)} :
       view === 'documents' ? {documents: await request('/api/cases/' + key + '/documents')} : await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
     if (view === 'guidance') data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
+    // The complaint text names the brief field each form line was read into (statements have no brief).
+    if (view === 'case' && !data.parent_case) data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
     if (view === 'overview') {
       data.pipeline = await request('/api/cases/' + key + '/pipeline');
       data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
@@ -231,13 +235,22 @@ function uploadCard() {
     '<input name="file" type="file" accept="' + complaintFileTypes + '" multiple required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB each · ' +
     'select several FIRs or chargesheets to open one case each</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
-    sourceLanguageControl() + statementDateControl() +
+    documentStatusControl() + sourceLanguageControl() + statementDateControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
     '<option value="deferred">No, follow up later</option></select></label>' +
     '<label class="field">Language for follow-up questions<select name="officer_language"><option value="en">English</option>' +
     '<option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option></select></label></div>' +
     '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Check complaint <span aria-hidden="true">→</span></button>' +
     '</form></div></section>';
+}
+
+// What the officer says this file is. Left on "not stated", nothing is recorded; the brief still shows what the
+// document reads as, and the status can be changed later from the case brief.
+function documentStatusControl() {
+  return '<label class="field">What is this file?<select name="document_status"><option value="">Not stated</option>' +
+    '<option value="complaint">Complaint (not yet an FIR)</option><option value="draft_fir">Draft FIR</option>' +
+    '<option value="registered_fir">Registered FIR</option><option value="uncertain">I am not sure</option></select>' +
+    '<small>SPANDAN compares this with what the document reads as and flags a mismatch. It never changes what was read.</small></label>';
 }
 
 function statementDateControl() {
@@ -270,6 +283,13 @@ function dashboard(cases, isNew) {
       '<p>Start with a new complaint.</p></div>') + '</section>';
 }
 
+// A form line is badged with the brief field it was read into ("Crime number"), not a generic label.
+function passageBadge(doc, p) {
+  const items = doc.brief?.destinations?.[p.id];
+  if (p.status !== 'form' || !items?.length) return badge(p.status);
+  return '<span class="status form">' + safe(items[0].label + (items.length > 1 ? ' +' + (items.length - 1) : '')) + '</span>';
+}
+
 function caseView(doc) {
   const passages = doc.passages;
   const passed = passages.filter(p => p.status === 'pass').length;
@@ -295,7 +315,7 @@ function caseView(doc) {
       ((current.passageFilter || 'all') === filter) + '">' + label + '</button>').join('') + '</div></div><div class="passage-list">' +
     visible.map(p => '<button type="button" class="passage-button ' + (p.id === selected?.id ? 'selected' : '') +
       '" data-passage="' + safe(p.id) + '" aria-pressed="' + (p.id === selected.id) + '"><span><strong>' + safe(p.id) +
-      '</strong><small class="passage-excerpt">' + safe(excerpt(p.source, 85)) + '</small></span>' + badge(p.status) + '</button>').join('') +
+      '</strong><small class="passage-excerpt">' + safe(excerpt(p.source, 85)) + '</small></span>' + passageBadge(doc, p) + '</button>').join('') +
     '</div></section>' + (selected ? passageView(doc, selected, base) : '<p class="notice info">No sections need your review.</p>') + '</div>';
 }
 
@@ -325,11 +345,18 @@ function passageView(doc, p, base) {
     section += '<details class="fold" open><summary>Translation review</summary>' +
       reviewHistory(p.translation_reviews) + '</details>';
   }
+  const destinations = doc.brief?.destinations?.[p.id] || [];
   if (p.status === 'form') {
-    section += '<div class="notice info"><strong>Read into the case brief</strong><p>' + safe(result?.reason || '') +
-      '. The models skip this line so they can spend their time on the narrative. Send it for translation if it holds ' +
-      'more than the brief shows.</p><button type="button" class="button secondary" data-include="' + base + '/passages/' +
+    section += '<div class="notice info"><strong>' + safe(destinations.length ? 'Read into: ' + destinations.map(d => d.label).join(', ') :
+      'Read by rules, not translated') + '</strong>' + (destinations.length ? '<ul>' + destinations.map(d => '<li>' + safe(d.label) +
+      (d.quotes?.length ? ': <span dir="auto" lang="gu">' + safe(d.quotes.join(' · ')) + '</span>' : '') + '</li>').join('') + '</ul>' :
+      '<p>' + safe(result?.reason || '') + '</p>') +
+      '<p>The models skip this line so they can spend their time on the narrative. Send it for translation if it holds ' +
+      'more than those fields show.</p><button type="button" class="button secondary" data-include="' + base + '/passages/' +
       safe(p.id) + '/include">Translate and check this line</button></div>';
+  } else if (doc.brief?.mixed?.[p.id]) {
+    section += '<div class="notice info"><strong>Fields were read from this section, and the rest is still checked</strong><p>' +
+      safe('Read into: ' + doc.brief.mixed[p.id].fields.join(', ') + '.') + '</p></div>';
   }
   if (p.status === 'queued' || p.status === 'running') {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
@@ -562,6 +589,7 @@ content.addEventListener('submit', async event => {
   const type = form.dataset.form;
   const data = new FormData(form);
   if (data.get('statement_date') === '') data.delete('statement_date');
+  if (data.get('document_status') === '') data.delete('document_status');
   const originalButton = submit.innerHTML;
   if (type === 'upload' || type === 'witness' || form.dataset.action === 'statement') {
     submit.textContent = 'Reading document…';
@@ -598,6 +626,17 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify('Link decision saved.');
+    } else if (type === 'brief-review') {
+      await submitBriefReview(form, data);
+      current.draft = false;
+      await refresh(true);
+      notify('Decision saved.');
+    } else if (type === 'intake-status') {
+      await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status: data.get('status'), officer: data.get('officer'), previous_id: data.get('previous_id') || null})});
+      current.draft = false;
+      await refresh(true);
+      notify('Intake status saved.');
     } else if (type === 'brief-rebuild' || type === 'statement-date') {
       const body = Object.fromEntries(data);
       if (type === 'statement-date') {
@@ -619,6 +658,7 @@ content.addEventListener('submit', async event => {
         one.set('file', file);
         one.set('case_ref', '');
         one.delete('statement_date');
+        if (one.get('document_status') === '') one.delete('document_status');
         submit.textContent = 'Reading ' + (made + failed.length + 1) + ' of ' + files.length + '…';
         try { await request('/api/cases', {method: 'POST', body: one}); made++; } catch (error) { failed.push(file.name + ': ' + error.message); }
       }

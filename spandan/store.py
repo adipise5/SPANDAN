@@ -28,6 +28,80 @@ class Conflict(ValueError):
     pass
 
 
+# What the uploader says the document is. Nothing about registration is ever inferred from the text: a document is a
+# registered FIR only when an officer said so, and a document with no declaration is 'uncertain' and unconfirmed.
+DOCUMENT_STATUSES = ('complaint', 'draft_fir', 'registered_fir', 'uncertain')
+
+# Evidence layer (spandan/evidence.py). Fact versions, revisions and run-to-fact links are append-only: triggers refuse
+# any UPDATE or DELETE, so an officer correction is always a new version and the earlier one stays readable.
+EVIDENCE_SCHEMA = '''
+    CREATE TABLE IF NOT EXISTS document_classifications (
+        document_id TEXT NOT NULL REFERENCES documents(id), revision INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('complaint', 'draft_fir', 'registered_fir', 'uncertain')),
+        confirmed INTEGER NOT NULL, officer TEXT, reason TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY(document_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS evidence_runs (
+        id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES documents(id),
+        document_id TEXT NOT NULL REFERENCES documents(id), input_hash TEXT NOT NULL,
+        attempt INTEGER NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL, plan TEXT NOT NULL,
+        models TEXT, summary TEXT, created_at TEXT NOT NULL, finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS evidence_run_document ON evidence_runs(document_id);
+    CREATE INDEX IF NOT EXISTS evidence_run_case ON evidence_runs(case_id);
+    CREATE TABLE IF NOT EXISTS evidence_chunks (
+        run_id TEXT NOT NULL REFERENCES evidence_runs(id), idx INTEGER NOT NULL, reuse_key TEXT NOT NULL,
+        status TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(run_id, idx)
+    );
+    CREATE INDEX IF NOT EXISTS evidence_chunk_reuse ON evidence_chunks(reuse_key);
+    CREATE TABLE IF NOT EXISTS evidence_facts (
+        fact_id TEXT NOT NULL, version INTEGER NOT NULL, case_id TEXT NOT NULL, document_id TEXT NOT NULL,
+        passage_id TEXT NOT NULL, passage_revision INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+        role TEXT, date TEXT, source TEXT NOT NULL, attributes TEXT NOT NULL, provenance TEXT NOT NULL,
+        verification TEXT NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, action TEXT NOT NULL,
+        actor TEXT, reason TEXT, changes TEXT, run_id TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY(fact_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS evidence_fact_case ON evidence_facts(case_id);
+    CREATE TABLE IF NOT EXISTS evidence_run_facts (
+        run_id TEXT NOT NULL REFERENCES evidence_runs(id), fact_id TEXT NOT NULL,
+        PRIMARY KEY(run_id, fact_id)
+    );
+    CREATE TABLE IF NOT EXISTS evidence_revisions (
+        case_id TEXT NOT NULL REFERENCES documents(id), revision INTEGER NOT NULL, created_at TEXT NOT NULL,
+        cause TEXT NOT NULL, actor TEXT, detail TEXT NOT NULL,
+        PRIMARY KEY(case_id, revision)
+    );
+    CREATE TRIGGER IF NOT EXISTS evidence_facts_no_update BEFORE UPDATE ON evidence_facts
+        BEGIN SELECT RAISE(ABORT, 'Evidence fact versions are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS evidence_facts_no_delete BEFORE DELETE ON evidence_facts
+        BEGIN SELECT RAISE(ABORT, 'Evidence fact versions are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS evidence_run_facts_no_update BEFORE UPDATE ON evidence_run_facts
+        BEGIN SELECT RAISE(ABORT, 'Evidence run links are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS evidence_run_facts_no_delete BEFORE DELETE ON evidence_run_facts
+        BEGIN SELECT RAISE(ABORT, 'Evidence run links are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS evidence_revisions_no_update BEFORE UPDATE ON evidence_revisions
+        BEGIN SELECT RAISE(ABORT, 'Evidence revisions are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS evidence_revisions_no_delete BEFORE DELETE ON evidence_revisions
+        BEGIN SELECT RAISE(ABORT, 'Evidence revisions are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS document_classifications_no_update BEFORE UPDATE ON document_classifications
+        BEGIN SELECT RAISE(ABORT, 'Document classifications are append-only.'); END;
+    CREATE TRIGGER IF NOT EXISTS document_classifications_no_delete BEFORE DELETE ON document_classifications
+        BEGIN SELECT RAISE(ABORT, 'Document classifications are append-only.'); END;
+'''
+
+
+def classification(conn, doc_id):
+    """The latest declared status of a document. A document nobody classified is 'uncertain' and unconfirmed."""
+    row = conn.execute('SELECT * FROM document_classifications WHERE document_id=? ORDER BY revision DESC LIMIT 1',
+                       (doc_id,)).fetchone()
+    if row is None:
+        return {'status': 'uncertain', 'confirmed': False, 'revision': 0, 'officer': None, 'at': None}
+    return {'status': row['status'], 'confirmed': bool(row['confirmed']), 'revision': row['revision'],
+            'officer': row['officer'], 'at': row['created_at']}
+
+
 def transcription_result(reason):
     return encode({'verdict': 'clarify', 'slot': 'transcription', 'attempts': [],
                    'reason': reason, 'question': 'Compare the text with the original before continuing.'})
@@ -103,6 +177,7 @@ class Store:
             ''')
             if 'ocr' not in {row['name'] for row in conn.execute('PRAGMA table_info(passages)')}:
                 conn.execute('ALTER TABLE passages ADD COLUMN ocr INTEGER NOT NULL DEFAULT 0')
+            conn.executescript(EVIDENCE_SCHEMA)
 
     @contextmanager
     def connection(self):
@@ -120,12 +195,18 @@ class Store:
             conn.execute("UPDATE passages SET status = 'queued' WHERE status = 'running'")
 
     def create(self, filename, data, case_ref, mode, officer_language, blocks, passages, parent=None, reporter=None,
-               source_language=None, owner=None, on_create=None, *, statement_date=None, defer_ocr=False):
+               source_language=None, owner=None, on_create=None, *, statement_date=None, defer_ocr=False,
+               document_status=None):
+        if document_status is not None and document_status not in DOCUMENT_STATUSES:
+            raise ValueError('Unknown document status.')
         doc_id = uuid4().hex
         with self.connection() as conn:
             conn.execute('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (doc_id, case_ref, filename, Path(filename).suffix.lstrip('.').lower(), data,
                           digest(data), now(), '\n\n'.join(block for _, block in blocks), mode, officer_language))
+            # An upload that names no status is 'uncertain' and unconfirmed; the text is never used to guess.
+            conn.execute('INSERT INTO document_classifications VALUES (?, 1, ?, ?, ?, NULL, ?)',
+                         (doc_id, document_status or 'uncertain', document_status is not None, owner, now()))
             if statement_date:
                 conn.execute('INSERT INTO statement_dates VALUES (?, ?)', (doc_id, statement_date.isoformat()))
             if parent:
@@ -300,7 +381,24 @@ class Store:
             if document is None:
                 return None
             passages = conn.execute('SELECT * FROM passages WHERE document_id=? ORDER BY ordinal', (doc_id,))
-            return {**document, 'output_language': 'en', 'passages': [_decoded(p, 'result') for p in passages]}
+            return {**document, 'output_language': 'en', 'document_status': classification(conn, doc_id),
+                    'passages': [_decoded(p, 'result') for p in passages]}
+
+    def classify(self, doc_id, status, officer, expected_revision, reason=None):
+        """Record an officer's declaration of what a document is, as a new revision of its classification."""
+        if status not in DOCUMENT_STATUSES:
+            raise ValueError('Unknown document status.')
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute('SELECT 1 FROM documents WHERE id=?', (doc_id,)).fetchone() is None:
+                return None
+            current = classification(conn, doc_id)
+            if current['revision'] != expected_revision:
+                raise Conflict('The document status changed. Reload it before recording a new one.')
+            revision = current['revision'] + 1
+            conn.execute('INSERT INTO document_classifications VALUES (?, ?, ?, 1, ?, ?, ?)',
+                         (doc_id, revision, status, officer, reason, now()))
+            return {'status': status, 'confirmed': True, 'revision': revision, 'officer': officer}
 
     def original(self, doc_id):
         with self.connection() as conn:

@@ -13,8 +13,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import Field
 
 from .claim_time import IST
-from .component3 import active, cleared
-from .component3_api import Input, get_record, release, require_approver, save, snapshot
+from .component3 import active, cleared, effective_fields
+from .component3_api import Input, all_records, get_record, release, require_approver, save, snapshot
 from .impact import records
 from .investigation import applicability, check_values, current_plan, evidence_for_plan, history, user
 from .rules import digest
@@ -108,10 +108,57 @@ def context(conn, case_id):
     supplement = get_record(conn, case_id, 'report_checklist:' + registered['id']) if registered else None
     if supplement:
         version_parts.append(supplement['id'])
+    # Discrepancies and supplements to the frozen registration change the report's inputs, so they change its version.
+    supplements = [item for item in all_records(conn, case_id, 'registration_supplement')
+                   if registered and item.get('registration_id') == registered['id']]
+    if supplements:
+        version_parts.append([item['id'] for item in supplements])
     version = digest(version_parts)
     return {'graph': graph, 'registration': registered, 'plan': plan, 'steps': steps,
             'evidence': evidence, 'updates': updates, 'court_follow_up': follow_up, 'version': version,
-            'checklist_supplement': supplement}
+            'checklist_supplement': supplement, 'supplements': supplements}
+
+
+def changed_dependencies(state):
+    """What the report depends on that changed after registration: section findings per update, tasks an update
+    touched, task prerequisites that no longer hold, and supplements to the registration."""
+    changes = []
+    for item in state['updates']:
+        impact = item['impact'] or {}
+        label = f"{item['kind']} {item['id'][:8]}"
+        for change in impact.get('section_changes', []):
+            changes.append({
+                'kind': 'section', 'update_id': item['id'], 'update': label, 'section': change['section'],
+                'before': change.get('before'), 'after': change.get('after'),
+                'elements': [f"{e['id']}: {e.get('before') or 'not assessed'} → {e.get('after') or 'not assessed'}"
+                             for e in change.get('elements', [])],
+                'schedule': [f"{e['field'].replace('_', ' ')}: {e.get('before')} → {e.get('after')}"
+                             for e in change.get('schedule_changes', [])],
+                'exceptions': [f"{e['id']}: {e.get('before') or 'not raised'} → {e.get('after') or 'not raised'}"
+                               for e in change.get('exception_changes', [])]})
+        tasks = [f"{s['label']} · {s['reason']}"
+                 for s in [*impact.get('affected_steps', []), *impact.get('suggested_steps', [])]]
+        if tasks:
+            changes.append({'kind': 'tasks', 'update_id': item['id'], 'update': label, 'steps': tasks})
+    by_id = {step['id']: step for step in state['steps']}
+    for step in state['steps']:
+        status = (step['latest'] or {}).get('status')
+        waiting = [by_id[key]['rule']['step'] for key in step.get('dependencies', [])
+                   if key in by_id and (by_id[key]['latest'] or {}).get('status') != 'complete']
+        name = step['rule']['step']
+        if step.get('dependency_error'):
+            changes.append({'kind': 'step_dependency', 'step': name,
+                            'detail': 'A prerequisite is unavailable or circular.'})
+        elif status == 'complete' and waiting:
+            changes.append({'kind': 'step_dependency', 'step': name,
+                            'detail': 'Completed, but these prerequisites are no longer complete: ' + ', '.join(waiting)})
+        elif status == 'reopened':
+            changes.append({'kind': 'step_dependency', 'step': name, 'detail': 'Reopened after completion.'})
+    for item in state.get('supplements', []):
+        changes.append({'kind': 'registration', 'supplement_id': item['id'], 'detail': item['detail'],
+                        'fields': [f"{key}: {value['value']} (source: {value['source']})"
+                                   for key, value in (item.get('corrections') or {}).items()]})
+    return changes
 
 
 def pinned_matrix(draft, findings=None):
@@ -427,15 +474,25 @@ def case_suggestions(conn, case_id, state, rules):
     add('sections', ', '.join(item['provision']['id'] for item in frozen['sections']), fir)
     if 'sections' not in suggestions and brief.get('sections'):
         add('sections', ', '.join(item['label'] for item in brief['sections']), brief_source('sections'))
-    fir_fields = {field['rule']['id']: field.get('value') for field in frozen.get('fields', [])}
-    add('police_station', fir_fields.get('FIR:FIELD:1'), fir)
+    # The frozen registration is read, never edited. Values from drafts known to be unreliable are left out, and a
+    # later supplement's value is used with the supplement as its source.
+    effective = effective_fields(frozen, state.get('supplements', []))
+    fir_fields = {key: entry['value'] for key, entry in effective.items()}
+
+    def fir_source(field_id):
+        entry = effective.get(field_id, {})
+        if entry.get('basis') == 'supplement':
+            return f"Supplement {entry['supplement_id']} to {fir} · {entry['source']}"
+        return fir
+
+    add('police_station', fir_fields.get('FIR:FIELD:1'), fir_source('FIR:FIELD:1'))
     if 'police_station' not in suggestions and fields.get('police_station', {}).get('value'):
         add('police_station', fields['police_station']['value'], brief_source('police_station'))
 
     party_fields = {'complainant': 'FIR:FIELD:7', 'accused': 'FIR:FIELD:8'}
     for key in ('complainant', 'accused', 'witnesses', 'panch', 'investigated_by'):
         value = fir_fields.get(party_fields.get(key))
-        add(key, value, fir)
+        add(key, value, fir_source(party_fields.get(key)))
         if key in suggestions:
             add('parties', f'{key.capitalize()} · {value.strip()}', fir)
             if key == 'accused':
@@ -587,6 +644,7 @@ def view(request: Request, case_id: str,
     return {'registered': bool(state['registration']), 'rules': rules, 'blocked': blocked,
             'blockers': blockers, 'current_readiness': current_readiness,
             'recoverable_checklists': recovery,
+            'changed_dependencies': changed_dependencies(state),
             'checklist_review': checklist_review,
             'review': review, 'pilot': bool(request.app.state.pilot),
             'context_version': state['version'], 'draft': current, 'approval': approved,
@@ -637,6 +695,8 @@ def create_draft(request: Request, case_id: str, body: Draft):
             'fir_reference': {'number': state['registration']['fir_number'],
                               'registered_at': state['registration']['registered_at']},
             'investigation_steps': state['steps'],
+            'changed_dependencies': changed_dependencies(state),
+            'registration_supplements': state['supplements'],
             'impact_reviews': state['updates'],
             'court_follow_up': state['court_follow_up'],
             'claim_sources': [c for c in state['graph']['claims'] if c['id'] in submitted],
@@ -754,7 +814,20 @@ def report_html(report, approval, checksum):
     claims = [labeled(f"Claim {claim['id']} · passage {claim['passage_id']} · document {claim['document_id']}",
                       claim['quote']) for claim in report['claim_sources']]
     updates = [labeled(key, note) for key, note in body['impact_dispositions'].items()]
-    disposition = {'charge_sheet': 'Charge-sheet', 'insufficient_evidence': 'Insufficient evidence report'}
+    changed = []
+    for change in report.get('changed_dependencies', []):
+        if change['kind'] == 'section':
+            heading = f"{change['section']} · {change.get('before') or 'not assessed'} → {change.get('after') or 'not assessed'}"
+            detail = [*change['elements'], *change['schedule'], *change['exceptions']]
+            changed.append(labeled(f"After {change['update']}: {heading}",
+                                   '; '.join(detail) or 'No element, schedule or exception detail recorded.'))
+        elif change['kind'] == 'tasks':
+            changed.append(f"<h3>{escape('After ' + change['update'] + ': tasks touched')}</h3>" + source_list(change['steps']))
+        elif change['kind'] == 'step_dependency':
+            changed.append(labeled(change['step'], change['detail']))
+        else:
+            changed.append(labeled('Supplement to the registered FIR', change['detail']) + source_list(change['fields']))
+    disposition ={'charge_sheet': 'Charge-sheet', 'insufficient_evidence': 'Insufficient evidence report'}
     header = render_fields(('fir_number', 'police_station', 'fir_date', 'sections', 'investigated_by'))
     sections = [
         section('Parties', render_fields(('complainant', 'accused', 'parties'))),
@@ -764,6 +837,7 @@ def report_html(report, approval, checksum):
         section('Arrest and custody of the accused', render_fields(('arrest_status', 'custody_status'))),
         section('Seized property, exhibits and custody', render_fields(('property_seized', 'exhibits', 'electronic_custody'))),
         section('Other report details', render_fields(list(fields))),
+        section('Changed dependencies since registration', ''.join(changed) or '<p>No changed dependencies recorded.</p>'),
         section('Officer conclusion', paragraph(disposition[body['disposition']]) + paragraph(body['conclusion']) + ''.join(updates)),
         section('Annexure index and claim references', ''.join(annexures + claims) or '<p>No annexures or linked claims recorded.</p>'),
     ]

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import PurePath
 from typing import Literal
@@ -15,8 +16,8 @@ from pydantic import Field
 from .accounts import can_open_case
 
 from .claim_time import IST
-from .component3 import active
-from .component3_api import Input, get_record, release, save, snapshot
+from .component3 import accepted_facts, active
+from .component3_api import Input, evidence_facts, get_record, release, save, snapshot
 from .intake import MAX_UPLOAD
 from .store import now
 
@@ -87,7 +88,109 @@ class Applicability(Input):
     note: str = Field(min_length=1, max_length=2000)
 
 
-def plan_steps(rules, registration, jurisdiction):
+PLAN_SCHEMA = 2
+ARREST_BASIS = re.compile(r'^BNSS:(?:35|43|46|47|48)(?!\d)')
+ARREST_WORDS = re.compile(r'\barrest', re.I)
+GAP_STATUSES = ('missing', 'verification_unavailable')
+# Discretionary leads come from accepted evidence facts of these kinds (contract: kind, value, source, document_id,
+# passage_id, status). They are suggestions the officer may pursue, not legal requirements.
+LEADS = {
+    'vehicle': 'Trace vehicle {value} through registration, toll and camera records',
+    'mobile': 'Obtain subscriber details and call records for {value}',
+    'imei': 'Request the handset history for IMEI {value}',
+    'bank_account': 'Request account statements for {value}',
+    'cctv': 'Collect and preserve the camera footage at {value}',
+}
+
+
+def is_arrest_task(rule):
+    return bool(ARREST_WORDS.search(rule.get('step') or '') or ARREST_BASIS.match(rule.get('legal_basis') or ''))
+
+
+def source_authority(rule):
+    return {'tier': rule.get('authority_tier'), 'status': rule.get('status'),
+            'sources': [f"{s['source_id']} · {s['locator']}" for s in rule.get('sources', [])]}
+
+
+def trigger_text(trigger, value):
+    if trigger == 'always' and value is True:
+        return 'Applies to every registered case'
+    if trigger == 'max_punishment_years_gte':
+        return f'Applies when a registered section carries {value} years or more'
+    return f'Applies when {trigger.replace("_", " ")} is {value}'
+
+
+def synthetic_rule(rule_id, step, instructions, *, sources, status, tier, applies_to, trigger):
+    """A rule-shaped record for a task that no KB procedure rule defines (an element gap or a lead), so that every
+    consumer of a plan step reads one shape."""
+    return {'id': rule_id, 'step': step, 'applies_to': applies_to, 'mandatory': False, 'sources': sources,
+            'status': status, 'authority_tier': tier, 'legal_basis': None, 'responsible_rank': None,
+            'deadline': None, 'trigger': trigger, 'proof_of_completion': ['Record what was done and where it is kept.'],
+            'investigation': {'jurisdiction': None, 'requires_confirmation': False, 'due_days_after_registration': None,
+                              'prerequisites': [], 'attachment_kinds': [], 'instructions': instructions,
+                              'fields': [{'id': 'outcome', 'label': 'What was found', 'kind': 'text', 'required': False}]}}
+
+
+def element_gap_steps(registration):
+    """One task per checklist element the registration's section analysis could not support."""
+    frozen = registration['frozen_draft']
+    steps = {}
+    for finding in frozen.get('section_evidence', []):
+        section = finding['provision']['id']
+        for item in finding.get('elements', []):
+            if item['status'] not in GAP_STATUSES:
+                continue
+            element = item['rule']
+            key = 'GAP:' + section + ':' + element['id']
+            wording = element.get('question_if_missing') or element['element']
+            rule = synthetic_rule(
+                key, 'Establish: ' + element['element'], wording, sources=element.get('sources', []),
+                status=element.get('status') or 'draft', tier=element.get('authority_tier'), applies_to=[section],
+                trigger={'type': 'element_not_supported', 'value': element['id']})
+            steps[key] = {'id': key, 'rule': rule, 'origin': 'element_gap', 'discretionary': False,
+                          'reason': f'{section}: no checked statement supported this element when the FIR was registered.',
+                          'trigger': {'type': 'element_not_supported', 'value': element['id'],
+                                      'description': f"Element status was {item['status'].replace('_', ' ')}"},
+                          'provenance': {'analysis_id': frozen.get('run_id'), 'section': section,
+                                         'element': element['id'], 'registration_id': registration['id']},
+                          'source_authority': source_authority(rule), 'draft_status': rule['status'],
+                          'due': None, 'dependency_error': False, 'category': 'gap', 'applicability': 'applies'}
+    return steps
+
+
+def lead_steps(facts, registration):
+    """Discretionary leads from accepted evidence facts. The officer decides whether each applies."""
+    steps = {}
+    for fact in accepted_facts(facts):
+        template = LEADS.get(fact['kind'])
+        if not template:
+            continue
+        key = f"LEAD:{fact['kind']}:{fact['value']}"
+        if key in steps:
+            continue
+        trigger = {'type': 'evidence_fact', 'value': fact['kind'],
+                   'description': f"Accepted {fact['kind']} fact: {fact['value']}"}
+        rule = synthetic_rule(
+            key, template.format(value=fact['value']),
+            'Discretionary lead from accepted evidence. The law does not require it; decide whether it is worth pursuing.',
+            sources=[], status='discretionary', tier=None, applies_to=[], trigger=trigger)
+        steps[key] = {'id': key, 'rule': rule, 'origin': 'lead', 'discretionary': True,
+                      'reason': 'A lead from accepted evidence. The officer decides whether to pursue it.',
+                      'trigger': trigger,
+                      'provenance': {'fact': fact, 'document_id': fact['document_id'], 'passage_id': fact['passage_id'],
+                                     'registration_id': registration['id']},
+                      'source_authority': {'tier': None, 'status': 'discretionary', 'sources': [fact['source']]},
+                      'draft_status': 'discretionary', 'due': None, 'dependency_error': False, 'category': 'lead',
+                      'applicability': 'needs_confirmation'}
+    return steps
+
+
+def plan_steps(rules, registration, jurisdiction, *, facts=None, arrest_evidenced=False):
+    """The investigation plan's tasks: KB procedure rules triggered by the registration, then element gaps from its
+    section analysis, then discretionary leads from accepted evidence facts.
+
+    Every task carries its origin, trigger, provenance, source authority and draft status. A task about arrest
+    stays conditional (applicability needs confirmation) until arrest evidence is recorded."""
     registered = datetime.fromisoformat(registration['registered_at']).astimezone(IST)
     sections = {s['provision']['id']: s['schedule'] for s in registration['frozen_draft']['sections']}
     steps = {}
@@ -101,26 +204,41 @@ def plan_steps(rules, registration, jurisdiction):
         if spec['jurisdiction'] and jurisdiction and spec['jurisdiction'] != jurisdiction:
             continue
         trigger, value = rule['trigger']['type'], rule['trigger']['value']
-        reason = 'General registered-case step' if not targets else 'Registered sections: ' + ', '.join(targets)
+        reason = 'Registered sections: ' + ', '.join(targets) if targets else trigger_text(trigger, value)
         needs_confirmation = bool(spec['requires_confirmation'] or (spec['jurisdiction'] and not jurisdiction))
+        met = None
         if trigger == 'always' and value is True:
-            pass
+            met = True
         elif trigger == 'max_punishment_years_gte' and type(value) in (int, float):
             values = [sections[k]['max_years'] for k in (targets or sections)]
-            if not any(n is not None and n >= value for n in values):
-                if values and all(n is not None for n in values):
-                    continue
+            if any(n is not None and n >= value for n in values):
+                met = True
+            elif values and all(n is not None for n in values):
+                continue
+            else:
                 needs_confirmation = True
         else:
             needs_confirmation = True
+        conditional = is_arrest_task(rule) and not arrest_evidenced
+        if conditional:
+            needs_confirmation = True
+            reason += '. Conditional: no arrest or arrest ground is recorded, so this applies only if one is'
         if needs_confirmation:
             reason += '. Applicability needs confirmation.'
         days = spec['due_days_after_registration']
         due = (registered + timedelta(days=days)).isoformat() if days is not None and not needs_confirmation else None
         steps[rule['id']] = {'id': rule['id'], 'rule': rule, 'reason': reason, 'due': due,
-                             'dependency_error': False,
+                             'dependency_error': False, 'origin': 'kb_task', 'discretionary': False,
+                             'trigger': {'type': trigger, 'value': value, 'met': met,
+                                         'description': trigger_text(trigger, value),
+                                         **({'conditional_on': 'arrest_evidence'} if conditional else {})},
+                             'provenance': {'rule_id': rule['id'], 'registration_id': registration['id'],
+                                            'sections': targets},
+                             'source_authority': source_authority(rule), 'draft_status': rule.get('status'),
                              'category': 'case-specific' if targets else 'general',
                              'applicability': 'needs_confirmation' if needs_confirmation else 'applies'}
+    steps.update(element_gap_steps(registration))
+    steps.update(lead_steps(facts, registration))
     # Unavailable prerequisites are visible rather than silently dropped.
     for key, step in steps.items():
         def check(identifier, visited):
@@ -139,8 +257,41 @@ def plan_steps(rules, registration, jurisdiction):
     return sorted(steps.values(), key=lambda item: (item['due'] is None, item['due'] or '', item['rule']['id']))
 
 
+def normalize_plan(plan, worked=()):
+    """Give a plan saved before plan schema 2 the fields newer code reads, without changing what was recorded.
+
+    Missing origin, trigger, provenance, authority and draft status are derived from each step's own rule. A legacy
+    arrest task nobody has worked on is made conditional, as new plans make it; one with recorded work is left as it
+    was so that work is not stranded."""
+    if not plan:
+        return plan
+    legacy = (plan.get('plan_schema') or 0) < PLAN_SCHEMA
+    for step in plan['steps']:
+        rule = step['rule']
+        trigger = rule.get('trigger') or {}
+        step.setdefault('origin', 'kb_task')
+        step.setdefault('discretionary', False)
+        step.setdefault('trigger', {'type': trigger.get('type'), 'value': trigger.get('value'),
+                                    'description': trigger_text(trigger.get('type') or '', trigger.get('value'))})
+        step.setdefault('provenance', {'rule_id': rule.get('id'), 'registration_id': plan.get('registration_id')})
+        step.setdefault('source_authority', source_authority(rule))
+        step.setdefault('draft_status', rule.get('status'))
+        if legacy and step['origin'] == 'kb_task' and is_arrest_task(rule) and step['id'] not in worked \
+                and step['applicability'] == 'applies':
+            step.update(applicability='needs_confirmation', due=None)
+            step['trigger'] = {**step['trigger'], 'conditional_on': 'arrest_evidence'}
+            step['reason'] += ' Conditional: saved before arrest tasks depended on arrest evidence; confirm it applies.'
+    plan['legacy'] = legacy
+    return plan
+
+
 def current_plan(conn, case_id):
-    return get_record(conn, case_id, 'investigation_plan')
+    plan = get_record(conn, case_id, 'investigation_plan')
+    if plan and (plan.get('plan_schema') or 0) < PLAN_SCHEMA:
+        plan = normalize_plan(plan, set(history(conn, case_id, plan['id'])))
+    elif plan:
+        plan = normalize_plan(plan)
+    return plan
 
 
 def plan_step(conn, case_id, plan_id, step_id):
@@ -196,6 +347,9 @@ def view(request: Request, case_id: str):
                                        + timedelta(days=days)).isoformat()
         access = [dict(row) for row in conn.execute('SELECT principal, role FROM case_access WHERE case_id=?', (case_id,))]
         return {'registration': registration['fir_number'] if registration else None, 'plan': plan,
+                'registration_source': (registration.get('source') or 'approved_draft') if registration else None,
+                'registration_discrepancies': registration.get('discrepancies', []) if registration else [],
+                'legacy_plan': bool(plan and plan.get('legacy')),
                 'history': history(conn, case_id, plan['id']) if plan else {},
                 'evidence': evidence_for_plan(conn, case_id, plan['id']) if plan else [],
                 'can_share': any(a['principal'] == user(request) and a['role'] == 'owner' for a in access),
@@ -213,7 +367,14 @@ def create_plan(request: Request, case_id: str, body: Start):
     version, fingerprint, tables = release(request)
     if registration['frozen_draft']['kb_digest'] != fingerprint:
         raise HTTPException(409, 'Load the reviewed KB version used for this registration.')
-    steps = plan_steps(tables['procedure/procedure_rules.jsonl'], registration, body.jurisdiction)
+    with store.connection() as conn:
+        facts = evidence_facts(conn, case_id)
+        brief = get_record(conn, case_id, 'case_brief') or {}
+    people = (((brief.get('fields') or {}).get('accused') or {}).get('value') or {}).get('people') or []
+    arrest_evidenced = (any(f['kind'] == 'arrest' for f in accepted_facts(facts))
+                        or any(isinstance(p, dict) and p.get('arrested') is True for p in people))
+    steps = plan_steps(tables['procedure/procedure_rules.jsonl'], registration, body.jurisdiction,
+                       facts=facts, arrest_evidenced=arrest_evidenced)
     if not steps:
         raise HTTPException(409, 'No configured investigation rules apply. Review the KB scope.')
     with store.connection() as conn:
@@ -223,6 +384,8 @@ def create_plan(request: Request, case_id: str, body: Start):
         return save(conn, case_id, 'investigation_plan', {
             'registration_id': registration['id'], 'kb_version': version, 'kb_digest': fingerprint,
             'jurisdiction': body.jurisdiction, 'steps': steps, 'created_by': user(request),
+            'plan_schema': PLAN_SCHEMA, 'registration_source': registration.get('source', 'approved_draft'),
+            'evidence_facts_available': facts is not None,
         })
 
 

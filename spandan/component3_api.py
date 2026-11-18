@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from subprocess import SubprocessError
 from hmac import compare_digest
 from datetime import date, datetime
@@ -12,13 +13,15 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .claim_graph import build
 from .claim_store import case_rows
-from .component3 import POSSIBLE, analyze, cleared, draft, load_release
+from .claim_time import IST
+from .component3 import (DRAFT_SCHEMA, POSSIBLE, active, analyze, cleared, draft, effective_fields, load_release,
+                         police_receipt, untrusted_fields)
 from .rules import digest
-from .store import encode, now
+from .store import classification, encode, now
 
 router = APIRouter(prefix='/api/cases/{case_id}/guidance')
 
@@ -68,6 +71,37 @@ def save(conn, case_id, kind, value):
     conn.execute('INSERT INTO guidance_records VALUES (?, ?, ?, ?, ?)',
                  (identifier, case_id, kind, timestamp, encode(body)))
     return {**body, 'id': identifier, 'created_at': timestamp}
+
+
+def all_records(conn, case_id, kind):
+    """Every record of one kind for the case, oldest first."""
+    return [{**json.loads(row['body']), 'id': row['id'], 'created_at': row['created_at']}
+            for row in conn.execute('SELECT id, created_at, body FROM guidance_records WHERE case_id=? AND kind=? '
+                                    'ORDER BY rowid', (case_id, kind))]
+
+
+def evidence_facts(conn, case_id):
+    """Facts from the evidence module (kind, value, source, document_id, passage_id, status), or None while that
+    module is not installed. None keeps the earlier cleared-claim behaviour; an empty list means "no accepted facts"."""
+    try:
+        from . import evidence
+    except ImportError:
+        return None
+    provider = getattr(evidence, 'case_facts', None) or getattr(evidence, 'facts', None)
+    return list(provider(conn, case_id)) if callable(provider) else None
+
+
+def imported_form(brief, declared=None):
+    """The already-registered FIR an imported form shows (its crime number is printed on it), else None."""
+    if declared != 'registered_fir' or not brief or brief.get('kind') != 'fir':
+        return None
+    fields = brief.get('fields') or {}
+    number = fields.get('crime_number') or {}
+    if not number.get('value'):
+        return None
+    return {'crime_number': number['value'], 'quote': number.get('quote'),
+            'police_station': (fields.get('police_station') or {}).get('value'),
+            'sections': brief.get('sections') or [], 'police_receipt': police_receipt(brief)}
 
 
 def kb_release(state):
@@ -120,6 +154,33 @@ class RegistrationFeedback(Input):
     officer: str = Field(min_length=1, max_length=100)
     kind: Literal['read_back_confirmed', 'read_back_objection', 'discrepancy', 'section_alteration_note']
     detail: str = Field(min_length=1, max_length=2000)
+
+
+class ConfirmImported(Input):
+    """Confirm that the already-registered FIR printed on the imported form is the one under investigation."""
+    review_id: str = Field(min_length=32, max_length=32)
+    officer: str = Field(min_length=1, max_length=100)
+    fir_number: str = Field(min_length=1, max_length=100)
+    registered_at: datetime | None = None
+
+
+class Correction(Input):
+    value: str = Field(min_length=1, max_length=2000)
+    source: str = Field(min_length=1, max_length=500)
+
+
+class RegistrationSupplement(Input):
+    """A discrepancy found in a frozen registration, or a sourced supplement to it. The registration is not edited."""
+    officer: str = Field(min_length=1, max_length=100)
+    kind: Literal['discrepancy', 'supplement']
+    detail: str = Field(min_length=1, max_length=2000)
+    corrections: dict[str, Correction] = Field(default_factory=dict, max_length=20)
+
+    @model_validator(mode='after')
+    def _corrections_need_supplement(self):
+        if bool(self.corrections) != (self.kind == 'supplement'):
+            raise ValueError('A supplement carries sourced corrections; a discrepancy note does not.')
+        return self
 
 
 class ExpertReview(Input):
@@ -179,6 +240,32 @@ def assert_unregistered(conn, case_id):
         raise HTTPException(409, 'The registered FIR is frozen.')
 
 
+def assert_cleared(graph, pilot):
+    """Refuse while intake, claim or conflict reviews are outstanding."""
+    blocking = [p for p in graph['pending'] if pilot or p['status'] != 'unresolved']
+    # Demo mode accepts claims the officer decided to leave open; pilot mode requires every claim to be cleared.
+    if blocking or any(not c['handoff'] and c.get('disposition') != 'other_account_preserved'
+                       and (pilot or (c['status'] == 'escalated' and not c.get('decision')))
+                       for c in graph['claims']) or any(not i['decision'] or
+                       (pilot and i['decision']['action'] == 'unresolved') for i in graph['issues']):
+        raise HTTPException(409, 'Resolve outstanding intake and claim reviews first.')
+
+
+def select_sections(tables, run, accepted, added):
+    """The KB provision and schedule for each section the officer used (accepted suggestions, then additions)."""
+    day = date.fromisoformat(run['law_gate']['offence_date'])
+    allowed = {p['id']: p for p in tables['law/provisions.jsonl'] if p['act'] == 'BNS' and active(p, day)}
+    schedules = tables['law/schedule.jsonl']
+    selected = []
+    for key in dict.fromkeys([*accepted, *added]):
+        schedule = [s for s in schedules if s['provision'] == key and active(s, day)]
+        if key not in allowed or len(schedule) != 1:
+            raise HTTPException(422, 'Selected sections must have an effective KB provision and schedule.')
+        selected.append({'provision': allowed[key], 'schedule': schedule[0],
+                         'basis': 'officer_added' if key in added else 'accepted_suggestion'})
+    return selected
+
+
 @router.get('')
 def view(request: Request, case_id: str):
     with request.app.state.store.connection() as conn:
@@ -199,6 +286,17 @@ def view(request: Request, case_id: str):
         if records['draft']:
             from .chargesheet import pinned_matrix
             records['report_checklist_gaps'] = [key for key, rows in pinned_matrix(records['draft']).items() if not rows]
+        brief = get_record(conn, case_id, 'case_brief')
+        frozen = (records['registration'] or {}).get('frozen_draft')
+        supplements = all_records(conn, case_id, 'registration_supplement')
+        # A draft FIR is worked on here; an imported form already carries a registered FIR that is only confirmed.
+        records['document_kind'] = (brief or {}).get('kind')
+        records['imported_fir'] = None if records['registration'] else imported_form(brief, classification(conn, case_id)['status'])
+        records['registration_supplements'] = supplements
+        records['registration_untrusted'] = untrusted_fields(frozen)
+        records['registration_effective'] = effective_fields(frozen, supplements) if frozen else None
+        if records['draft'] and (records['draft'].get('draft_schema') or 0) < DRAFT_SCHEMA:
+            records['draft_legacy'] = True
     records['graph_version'] = graph['version']
     records['pending'] = graph['pending']
     records['kb_configured'] = request.app.state.kb_dir is not None
@@ -222,6 +320,93 @@ def registration_feedback(request: Request, case_id: str, body: RegistrationFeed
             raise HTTPException(409, 'Record registration before adding this note.')
         return save(conn, case_id, 'registration_feedback', {**body.model_dump(),
                     'officer': actor(request, body.officer), 'registration_id': frozen['id']})
+
+
+@router.post('/registration-supplement', status_code=201)
+def registration_supplement(request: Request, case_id: str, body: RegistrationSupplement):
+    """Record a discrepancy or sourced supplement against the frozen registration. Nothing in it is rewritten."""
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        snapshot(conn, case_id)
+        frozen = get_record(conn, case_id, 'registration')
+        if not frozen:
+            raise HTTPException(409, 'Record registration before adding a discrepancy or supplement.')
+        draft_fields = frozen['frozen_draft'].get('fields', [])
+        run = get_record(conn, case_id, 'analysis', frozen['frozen_draft'].get('run_id')) \
+            if frozen['frozen_draft'].get('run_id') else None
+        known = {f['rule']['id'] for f in draft_fields} | {r['id'] for r in (run or {}).get('fir_fields', [])}
+        if set(body.corrections) - known:
+            raise HTTPException(422, 'Correct only FIR fields that exist in the registered template.')
+        return save(conn, case_id, 'registration_supplement', {
+            **body.model_dump(), 'officer': actor(request, body.officer), 'registration_id': frozen['id']})
+
+
+@router.post('/confirm-registration', status_code=201)
+def confirm_registration(request: Request, case_id: str, body: ConfirmImported):
+    """Confirm the existing registration an imported FIR form shows, linked to the officer's section review.
+
+    This does not register a new FIR: no draft is approved, and the number must be the one printed on the form."""
+    pilot = bool(request.app.state.pilot)
+    if pilot and request.state.principal['role'] not in ('officer', 'approver'):
+        raise HTTPException(403, 'An assigned officer must confirm the registration.')
+    if body.registered_at is not None and body.registered_at.utcoffset() is None:
+        raise HTTPException(422, 'Registration time must include a time zone.')
+    _, kb_digest, tables = release(request)
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        graph = snapshot(conn, case_id)
+        assert_unregistered(conn, case_id)
+        brief = get_record(conn, case_id, 'case_brief')
+        form = imported_form(brief, classification(conn, case_id)['status'])
+        if not form:
+            raise HTTPException(409, 'This case has no imported registered FIR with a printed crime number. '
+                                     'Prepare and approve an FIR draft instead.')
+        run, review = get_record(conn, case_id, 'analysis'), get_record(conn, case_id, 'review')
+        if (not run or not review or review['id'] != body.review_id or review['run_id'] != run['id']
+                or run['law_gate']['status'] != 'in_scope'):
+            raise HTTPException(409, 'Save a section review for the current analysis first.')
+        assert_current(graph, run, kb_digest)
+        if pilot and (run.get('mode') != 'pilot' or not run.get('incident')):
+            raise HTTPException(409, 'Pilot confirmation needs a current incident analysis.')
+        assert_cleared(graph, pilot)
+        if re.sub(r'\s+', '', body.fir_number) != form['crime_number']:
+            raise HTTPException(422, f"The FIR number must match the number printed on the form ({form['crime_number']}).")
+        selected = select_sections(tables, run, review['accepted'], review['added'])
+        if not selected:
+            raise HTTPException(422, 'Use at least one section in the review before confirming the registration.')
+        receipt = form['police_receipt']
+        discrepancies = []
+        if body.registered_at is not None:
+            registered, basis = body.registered_at, 'officer_entered'
+            if receipt and receipt.get('date') and registered.astimezone(IST).date().isoformat() != receipt['date']:
+                discrepancies.append({'kind': 'registration_time_differs_from_receipt',
+                                      'detail': f"The form's receipt date is {receipt['date']}."})
+        else:
+            raise HTTPException(422, 'The form does not state when the FIR was registered. '
+                                     'Enter the registration time from the station record.')
+        on_form = {(s['act'], s['section']) for s in form['sections']}
+        chosen = {(item['provision']['act'], item['provision']['section']) for item in selected}
+        discrepancies += [{'kind': 'section_not_on_form', 'section': item['provision']['id']}
+                          for item in selected if (item['provision']['act'], item['provision']['section']) not in on_form]
+        discrepancies += [{'kind': 'form_section_not_reviewed', 'section': s['label']}
+                          for s in form['sections'] if s['act'] == 'BNS' and (s['act'], s['section']) not in chosen]
+        findings = {f['provision']['id']: f for f in run['findings']}
+        frozen = {
+            'kind': 'imported_registration', 'draft_schema': DRAFT_SCHEMA, 'sections': selected, 'fields': [],
+            'narrative': [], 'missing': [], 'review_id': review['id'], 'run_id': run['id'],
+            'mode': run.get('mode', 'demo'), 'incident': run.get('incident'), 'kb_digest': kb_digest,
+            'kb_version': run['kb_version'], 'graph_version': graph['version'], 'section_review': review,
+            'section_evidence': [findings[item['provision']['id']] for item in selected
+                                 if item['provision']['id'] in findings],
+            'claims': [], 'imported_from': {'document_id': case_id, **{k: form[k] for k in (
+                'crime_number', 'quote', 'police_station')}},
+        }
+        return save(conn, case_id, 'registration', {
+            'fir_number': form['crime_number'], 'registered_at': registered.isoformat(),
+            'officer': actor(request, body.officer), 'mode': run.get('mode', 'demo'),
+            'source': 'imported_registered_fir', 'draft_id': None, 'approval_id': None,
+            'review_id': review['id'], 'registered_time_basis': basis, 'police_receipt': receipt,
+            'source_quote': form['quote'], 'discrepancies': discrepancies, 'frozen_draft': frozen})
 
 
 @router.get('/expert-audit')
@@ -287,7 +472,7 @@ def run_analysis(state, case_id, request):
             raise HTTPException(409, 'An FIR was registered during analysis.')
         record = save(conn, case_id, 'analysis', {
             **result, 'officer': officer, 'mode': 'pilot' if incident else 'demo',
-            'registered_version': previous['draft_id'] if previous else None,
+            'registered_version': (previous.get('draft_id') or previous['id']) if previous else None,
         })
         finish(conn, request.get('id'), {'request_id': request.get('id'), 'record_id': record['id']})
         return record
@@ -295,7 +480,7 @@ def run_analysis(state, case_id, request):
 
 @router.post('/draft', status_code=201)
 def make_draft(request: Request, case_id: str, body: Review):
-    from .component3 import active, routing
+    from .component3 import routing
 
     _, kb_digest, tables = release(request)
     with request.app.state.store.connection() as conn:
@@ -318,19 +503,17 @@ def make_draft(request: Request, case_id: str, body: Review):
         if not body.rejected.keys() <= findings.keys():
             raise HTTPException(422, 'Reject only sections present in the analysis.')
         day = date.fromisoformat(run['law_gate']['offence_date'])
-        allowed = {p['id']: p for p in tables['law/provisions.jsonl'] if p['act'] == 'BNS' and active(p, day)}
-        schedules = tables['law/schedule.jsonl']
-        selected = []
-        for key in dict.fromkeys([*body.accepted, *body.added]):
-            schedule = [s for s in schedules if s['provision'] == key and active(s, day)]
-            if key not in allowed or len(schedule) != 1:
-                raise HTTPException(422, 'Selected sections must have an effective KB provision and schedule.')
-            selected.append({'provision': allowed[key], 'schedule': schedule[0],
-                             'basis': 'officer_added' if key in body.added else 'accepted_suggestion'})
+        selected = select_sections(tables, run, body.accepted, body.added)
         procedures = [r for r in tables['procedure/procedure_rules.jsonl'] if active(r, day)]
         routes = routing([{**item, 'outcome': 'possible'} for item in selected], procedures, run['jurisdiction'])
         review = save(conn, case_id, 'review', {'run_id': run['id'], 'officer': actor(request, body.officer),
                       'accepted': body.accepted, 'rejected': body.rejected, 'added': body.added, 'routes': routes})
+        brief = get_record(conn, case_id, 'case_brief')
+        if imported_form(brief, classification(conn, case_id)['status']):
+            # The form already carries a registered FIR. Drafting another would register it anew.
+            return {'review': review, 'draft': None, 'imported_fir': True,
+                    'reason': 'This case has an imported registered FIR. Confirm that registration for the '
+                              'investigation instead of drafting a new FIR.'}
         if not any(item['schedule']['cognizable'] for item in selected) or not run['fir_fields']:
             return {'review': review, 'draft': None,
                     'reason': 'FIR drafting requires a cognizable selection and an approved KB template.'}
@@ -340,7 +523,8 @@ def make_draft(request: Request, case_id: str, body: Review):
                for key, value in body.fields.items()):
             raise HTTPException(422, 'Use template field IDs and keep entries under 2,000 characters.')
         try:
-            value = draft(graph, run, selected, {k: v.strip() for k, v in body.fields.items()})
+            value = draft(graph, run, selected, {k: v.strip() for k, v in body.fields.items()},
+                          brief=brief, facts=evidence_facts(conn, case_id))
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         record = save(conn, case_id, 'draft', {**value, 'review_id': review['id'], 'run_id': run['id'],
@@ -365,15 +549,13 @@ def approvable(conn, case_id, body, kb_digest, pilot=False):
             or not review or value['review_id'] != review['id']):
         raise HTTPException(409, 'Select the latest draft from the latest review.')
     assert_current(graph, value, kb_digest)
+    if (value.get('draft_schema') or 0) < DRAFT_SCHEMA:
+        # Older drafts took the receipt time from the upload time and reduced the occurrence interval to one date.
+        raise HTTPException(409, 'This draft was prepared by an earlier version and cannot be approved. '
+                                 'Save the section review again to prepare a new draft.')
     if pilot and (value.get('mode') != 'pilot' or not value.get('incident')):
         raise HTTPException(409, 'Create an incident-linked pilot draft first.')
-    blocking = [p for p in graph['pending'] if pilot or p['status'] != 'unresolved']
-    # Demo mode accepts claims the officer decided to leave open; pilot mode requires every claim to be cleared.
-    if blocking or any(not c['handoff'] and c.get('disposition') != 'other_account_preserved'
-                       and (pilot or (c['status'] == 'escalated' and not c.get('decision')))
-                       for c in graph['claims']) or any(not i['decision'] or
-                       (pilot and i['decision']['action'] == 'unresolved') for i in graph['issues']):
-        raise HTTPException(409, 'Resolve outstanding intake and claim reviews first.')
+    assert_cleared(graph, pilot)
     if value['missing']:
         raise HTTPException(409, 'Fill the required FIR fields first.')
     if pilot:

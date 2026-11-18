@@ -1,6 +1,19 @@
 'use strict';
 
-// v2: the case brief, read by rules from the form header the moment the file arrives.
+// The case brief: what the form says, kept apart as allegation, occurrence window, location and citations, each with
+// its own source lines. Rules read it; nothing on this page is called "checked" unless the models checked that English.
+// v4: placeholders and conflicting identifiers stay visible until an officer decides them, and the whole brief can be
+// read again with a preview of what would change.
+
+const intakeStatuses = {complaint: 'Complaint', draft_fir: 'Draft FIR', registered_fir: 'Registered FIR',
+  uncertain: 'Not sure'};
+const evidenceKinds = {crime_number: 'crime_number', chargesheet_number: 'chargesheet_number',
+  police_station: 'police_station', vehicles: 'vehicle', chassis: 'chassis', engine: 'engine', mobiles: 'mobile'};
+const partStates = {
+  read: ['form', 'Read from the form'], incomplete: ['clarify', 'Incomplete · check the original'],
+  needs_review: ['clarify', 'Check the original'], missing: ['queued', 'Not found on the form'],
+};
+const valueActions = ['historical_conflict', 'placeholder', 'document_conflict'];
 
 function personLine(person) {
   if (!person) return '';
@@ -18,6 +31,369 @@ function briefRow(label, value, field, key) {
   return '<div class="brief-row"><dt>' + safe(label) + '</dt><dd' +
     (field && field.quote ? ' title="Source: ' + safe(field.quote) + '"' : '') + '>' + value + briefSourceLink(key) + '</dd></div>';
 }
+
+const sourceLink = (id, passage, label = 'View original line') => passage ?
+  ' <a class="source-link" href="' + passageUrl(id, passage) + '">' + safe(label) + '</a>' : '';
+const quoteLine = quote => quote ? '<blockquote class="source-quote" dir="auto" lang="gu">' + safe(excerpt(quote, 240)) + '</blockquote>' : '';
+const normalizeId = value => String(value ?? '').replace(/[\s-]/g, '').toUpperCase();
+const evidenceKind = kind => String(kind || '').toLowerCase().replace(/[\s-]+/g, '_');
+
+function briefPart(title, state, body, links = '') {
+  const [cls, label] = partStates[state] || partStates.missing;
+  return '<div class="brief-part"><div class="brief-part-head"><h3>' + safe(title) + '</h3><span class="status ' + cls + '">' +
+    safe(label) + '</span></div>' + body + (links ? '<p class="part-sources">' + links + '</p>' : '') + '</div>';
+}
+
+// ---------------------------------------------------------------- the source-backed brief
+
+function allegationPart(source, id) {
+  const a = source.allegation;
+  if (a.status === 'missing') {
+    return briefPart('Allegation', 'missing', '<p class="subtle">No brief facts (ટુંકી વિગત) were found. Read the complaint text for the allegation.</p>');
+  }
+  const problems = [a.unterminated ? 'The brief facts have no closing words, so only their first paragraph was read.' : '',
+    !a.contiguous ? 'The lines that hold the brief facts are not next to each other.' : '',
+    !a.complete ? 'Part of the brief facts is not covered by any line.' : ''].filter(Boolean);
+  return briefPart('Allegation', a.status, '<p dir="auto" lang="gu">' + safe(a.text) + '</p>' +
+    (problems.length ? '<p class="warn">' + safe(problems.join(' ')) + ' Read the lines yourself.</p>' : ''),
+    (a.passages || []).map(pid => sourceLink(id, pid, 'Line ' + pid)).join(' '));
+}
+
+function windowPart(source, id) {
+  const w = source.occurrence_window;
+  const range = w.start_date ? (w.end_date ? w.start_date + ' to ' + w.end_date : w.start_date) : '';
+  const clock = w.start_time ? (w.end_time ? w.start_time + '–' + w.end_time : 'at ' + w.start_time) : '';
+  const r = w.reported || {};
+  const reported = [(r.dates || []).join(' to '), (r.times || []).join('–')].filter(Boolean).join(' ');
+  if (w.status === 'missing') {
+    return briefPart('When it occurred', 'missing', '<p class="subtle">The form gives no offence date or time.</p>' +
+      (reported ? '<p>Reported ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : ''));
+  }
+  return briefPart('When it occurred', w.status, '<p><strong>' + safe([range, clock].filter(Boolean).join(' · ')) + '</strong></p>' +
+    (w.source === 'brief_facts' ? '<p class="warn">The form header gives no date. This was read from the brief facts.</p>' : '') +
+    (w.issues || []).map(item => '<p class="warn">' + safe(item) + '</p>').join('') +
+    (reported ? '<p>Reported ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : '') + quoteLine(w.quote),
+    sourceLink(id, w.passage));
+}
+
+function locationPart(source, id) {
+  const l = source.location;
+  if (l.status === 'missing') return briefPart('Where', 'missing', '<p class="subtle">The form names no place of offence or police station.</p>');
+  const place = [l.place_latin, l.distance_km ? l.distance_km + ' km from station' : '', l.beat ? l.beat + ' beat' : ''].filter(Boolean).join(' · ');
+  return briefPart('Where', 'read', (place ? '<p><strong>' + safe(place) + '</strong>' + (l.place ? ' <span dir="auto" lang="gu">' + safe(l.place) + '</span>' : '') + '</p>' : '') +
+    (l.police_station ? '<p>' + safe(l.police_station_latin || '') + ' <span dir="auto" lang="gu">' + safe(l.police_station) + '</span> police station' +
+      sourceLink(id, l.station_passage) + '</p>' : ''), sourceLink(id, l.passage));
+}
+
+function citationsPart(source, id) {
+  const items = source.citations || [];
+  if (!items.length) return briefPart('Sections cited', 'missing', '<p class="subtle">No sections of law were read from the form.</p>');
+  return briefPart('Sections cited', 'read', '<ul class="citation-list">' + items.map(c => '<li><strong>' + safe(c.label) + '</strong>' +
+    (c.offence ? ' · ' + safe(c.offence) : '') + (c.from_filename ? ' <small>from the file name</small>' : sourceLink(id, c.passage)) +
+    (c.warning ? '<small class="warn">' + safe(c.warning) + '</small>' : '') + '</li>').join('') + '</ul>');
+}
+
+function allegationComparison(brief, id) {
+  const source = brief.source_brief;
+  const a = source && source.allegation;
+  if (!a || a.status === 'missing') return '';
+  const parts = brief.brief_facts_parts || [];
+  const english = new Map(parts.map(part => [part.passage, part]));
+  const rows = (a.parts || []).map(part => {
+    const state = english.get(part.passage) || {};
+    const body = state.english ? '<span class="status pass">Checked English</span><p dir="auto">' + safe(state.english) + '</p>' +
+        (state.exact === false ? '<p class="hint">This line holds more than the brief facts, so this English covers it all.</p>' : '') :
+      '<span class="status ' + (state.status === 'clarify' || state.status === 'unresolved' ? 'clarify' : 'queued') + '">' +
+        safe(state.status === 'clarify' ? 'Needs review' : state.status === 'unresolved' ? 'Left open' :
+          state.status === 'needs_recheck' ? 'Needs re-checking' : 'Not checked yet') +
+        '</span><p class="subtle">No checked English for this part yet.</p>';
+    return '<div class="facts-row"><div class="text-panel"><h3>Original · line ' + safe(part.passage) + sourceLink(id, part.passage, 'open') +
+      '</h3><p dir="auto" lang="gu">' + safe(part.text) + '</p></div><div class="text-panel' + (state.english ? ' checked' : '') +
+      '"><h3>English</h3>' + body + '</div></div>';
+  }).join('');
+  return '<h3 class="brief-heading">Brief facts · original and English</h3>' + (rows ||
+    '<div class="comparison">' + panel('Brief facts (original)', a.text) + '</div>') +
+    (brief.brief_facts_english && parts.length > 1 ? '<p class="hint">All ' + parts.length +
+      ' lines have passed the checks. They are shown in order, with nothing left out between them.</p>' : '');
+}
+
+// ---------------------------------------------------------------- review items: placeholders and conflicts
+
+function reasonSources(reason, id) {
+  if (reason.code === 'historical_conflict') {
+    const entry = e => '<p><strong>' + safe(e.value) + '</strong>' + sourceLink(id, e.passage) + '</p>' + quoteLine(e.quote);
+    return '<div class="conflict-grid"><div><small>Earlier reading</small>' + reason.before.map(entry).join('') + '</div><div><small>Current reading</small>' +
+      (reason.after.length ? reason.after.map(entry).join('') : '<p class="subtle">Not found in the current reading.</p>') + '</div></div>';
+  }
+  if (reason.code === 'document_conflict') {
+    return '<div class="conflict-grid">' + reason.values.map(v => '<div><p><strong>' + safe(v.value) + '</strong></p>' +
+      v.sources.map(s => quoteLine(s.quote) + sourceLink(id, s.passage)).join('') + '</div>').join('') + '</div>';
+  }
+  return quoteLine(reason.quote) + sourceLink(id, reason.passage);
+}
+
+function reasonForm(reason, id, evidence, officer) {
+  const resolved = reason.resolution;
+  const canValue = valueActions.includes(reason.code) && reason.field;
+  const kind = evidenceKinds[reason.field] || '';
+  const before = reason.before || [];
+  const after = reason.after || [];
+  const candidates = [...new Set([...after, ...before].map(e => e.value))];
+  const first = (before[0] || after[0] || {});
+  return '<details class="fold"><summary>' + (resolved ? 'Change the decision' : 'Record what you decided') + '</summary>' +
+    '<form data-form="brief-review" data-case="' + safe(id) + '" data-key="' + safe(reason.key) + '" data-kind="' + safe(kind) +
+    '" data-previous="' + safe(before[0]?.value || '') + '" data-passage="' + safe(first.passage || reason.passage || '') + '">' +
+    (resolved ? hiddenInput('previous_id', resolved.id) : '') +
+    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+    '<label class="field">What do you want to do?<select name="action"><option value="acknowledged">I checked the original and keep the reading as it is</option>' +
+    (canValue ? '<option value="working_value">Use a working value (saved as a correction in the evidence record)</option>' : '') + '</select></label></div>' +
+    (canValue ? '<div class="field-grid" data-value-fields><label class="field">Value to use' + (candidates.length ?
+      '<select name="choice">' + candidates.map(v => '<option value="' + safe(v) + '">' + safe(v) + '</option>').join('') + '</select>' : '') +
+      '</label><label class="field">Or type the value as written in the original<input name="value" maxlength="300" dir="auto"></label></div>' +
+      '<p class="hint">A working value is saved as a correction in the evidence record. The original text and the reading above stay as they are, ' +
+      'side by side with it.' + (evidence ? '' : ' The evidence record could not be loaded, so saving a working value may fail.') + '</p>' : '') +
+    '<label class="field">Why?<textarea name="reason" maxlength="1000" rows="2" required></textarea></label>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save decision</button></form></details>';
+}
+
+function reasonView(reason, id, evidence, officer) {
+  const r = reason.resolution;
+  const resolution = r ? '<p class="resolution"><span class="status form">' + (r.action === 'working_value' ? 'Working value set' : 'Kept as read') +
+    '</span> ' + safe(r.officer + ': ' + (r.value ? '“' + r.value + '” · ' : '') + r.reason) + ' <small>' + safe(timestamp(r.created_at)) + '</small></p>' : '';
+  return '<li class="review-item' + (r ? ' decided' : '') + '"><strong>' + safe(reason.label) + '</strong><p>' + safe(reason.detail || '') + '</p>' +
+    reasonSources(reason, id) + resolution + (reason.code === 'outdated_brief' ? '' : reasonForm(reason, id, evidence, officer)) + '</li>';
+}
+
+function reviewPanel(brief, id, evidence, compact) {
+  const review = brief.review;
+  if (!review || !review.reasons.length) return '';
+  const open = review.reasons.filter(r => !r.resolution);
+  if (compact) {
+    return open.length ? '<div class="notice"><strong>' + open.length + ' item' + (open.length === 1 ? '' : 's') + ' in this brief need your review</strong>' +
+      '<ul>' + open.slice(0, 4).map(r => '<li>' + safe(r.label) + '</li>').join('') + '</ul>' +
+      '<p><a href="#brief/' + safe(id) + '">Open the brief to review them →</a></p></div>' : '';
+  }
+  const officer = workspaceSession?.principal?.id;
+  const done = review.reasons.filter(r => r.resolution);
+  return (open.length ? '<div class="notice review-panel" role="region" aria-label="Brief review"><strong>' + open.length +
+    ' item' + (open.length === 1 ? '' : 's') + ' need your review before this brief is relied on</strong><ul class="review-list">' +
+    open.map(r => reasonView(r, id, evidence, officer)).join('') + '</ul></div>' : '') +
+    (done.length ? '<details class="fold"><summary>Reviewed items (' + done.length + ')</summary><ul class="review-list">' +
+      done.map(r => reasonView(r, id, evidence, officer)).join('') + '</ul></details>' : '');
+}
+
+// ---------------------------------------------------------------- the evidence record against the brief
+
+function briefIdentifiers(brief, field) {
+  const f = brief.fields || {};
+  if (['crime_number', 'chargesheet_number', 'police_station'].includes(field)) return f[field] && f[field].value ? [f[field].value] : [];
+  return (f[field] || []).map(item => typeof item === 'string' ? item : item.value);
+}
+
+function evidenceMismatches(brief, evidence, id) {
+  if (!evidence || !Array.isArray(evidence.facts)) return [];
+  const out = [];
+  for (const [field, kind] of Object.entries(evidenceKinds)) {
+    const mine = briefIdentifiers(brief, field);
+    if (!mine.length) continue;
+    const known = new Set(mine.map(normalizeId));
+    for (const fact of evidence.facts) {
+      if (evidenceKind(fact.kind) !== kind || known.has(normalizeId(fact.value))) continue;
+      if (fact.document_id && fact.document_id !== id) continue;  // only what was read from this complaint
+      if (['rejected', 'superseded', 'withdrawn'].includes(fact.status)) continue;
+      out.push({field, kind, fact, mine});
+    }
+  }
+  return out;
+}
+
+function mismatchView(item, id, officer) {
+  const {fact, mine, kind} = item;
+  return '<li class="review-item"><strong>The evidence record disagrees with the brief</strong>' +
+    '<p>The evidence record holds <strong>' + safe(fact.value) + '</strong> (' + safe(String(fact.status || 'unknown').replace(/_/g, ' ')) +
+    ') as the ' + safe(kind.replace(/_/g, ' ')) + '; the brief reads <strong>' + safe(mine.join(', ')) + '</strong>.' +
+    sourceLink(fact.document_id || id, fact.passage_id, 'View the line it came from') + '</p>' +
+    quoteLine(fact.source) +
+    '<details class="fold"><summary>Correct the evidence record</summary><form data-form="brief-review" data-case="' + safe(id) + '" data-kind="' +
+    safe(kind) + '" data-fact="' + safe(fact.id) + '" data-previous="' + safe(fact.value) + '" data-passage="' + safe(fact.passage_id || '') + '">' +
+    hiddenInput('action', 'working_value') + '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+    '<label class="field">Value to use<select name="choice">' + mine.map(v => '<option value="' + safe(v) + '">' + safe(v) + '</option>').join('') +
+    '<option value="' + safe(fact.value) + '">' + safe(fact.value) + ' (keep the evidence record)</option></select></label></div>' +
+    '<label class="field">Or type the value as written in the original<input name="value" maxlength="300" dir="auto"></label>' +
+    '<label class="field">Why?<textarea name="reason" maxlength="1000" rows="2" required></textarea></label>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save working correction</button></form></details></li>';
+}
+
+function evidencePanel(brief, evidence, id) {
+  if (!evidence || !Array.isArray(evidence.facts)) return '';
+  const officer = workspaceSession?.principal?.id;
+  const mismatches = evidenceMismatches(brief, evidence, id);
+  const facts = evidence.facts.length ? '<details class="fold"><summary>Evidence record (' + evidence.facts.length + ' facts · revision ' +
+    safe(evidence.revision) + ')</summary><div class="table-wrap"><table><thead><tr><th>Kind</th><th>Value</th><th>Source</th><th>Status</th></tr></thead><tbody>' +
+    evidence.facts.map(f => '<tr><td>' + safe(String(f.kind).replace(/_/g, ' ')) + '</td><td dir="auto">' + safe(f.value) + '</td><td>' +
+      (f.passage_id ? sourceLink(f.document_id || id, f.passage_id, 'Line ' + f.passage_id) : safe(f.source || '—')) +
+      '</td><td><span class="status form">' + safe(String(f.status || 'unknown').replace(/_/g, ' ')) + '</span></td></tr>').join('') +
+    '</tbody></table></div></details>' : '';
+  return (mismatches.length ? '<div class="notice review-panel" role="region" aria-label="Evidence differences"><strong>' + mismatches.length +
+    ' evidence ' + (mismatches.length === 1 ? 'fact differs' : 'facts differ') + ' from the brief</strong><ul class="review-list">' +
+    mismatches.map(item => mismatchView(item, id, officer)).join('') + '</ul></div>' : '') + facts;
+}
+
+async function writeEvidenceCorrection(id, change) {
+  const url = '/api/cases/' + id + '/evidence';
+  const current = await request(url);
+  const held = (current.facts || []).find(f => (change.fact && String(f.id) === change.fact) ||
+    (evidenceKind(f.kind) === change.kind && normalizeId(f.value) === normalizeId(change.previous)));
+  const payload = JSON.stringify({fact_id: held ? held.id : null, kind: change.kind, previous_value: held ? held.value : change.previous || null,
+    value: change.value, reason: change.reason, officer: change.officer, document_id: held?.document_id || id,
+    passage_id: held?.passage_id || change.passage || null, revision: current.revision});
+  let result;
+  try {
+    result = await request(url + '/corrections', {method: 'POST', body: payload, headers: {'Content-Type': 'application/json',
+      'If-Match': String(current.revision), 'Idempotency-Key': crypto.randomUUID().replaceAll('-', '')}});
+    for (let tries = 0; result.status_url && tries < 60; tries++) {
+      if (result.status === 'failed') throw new Error(result.error?.detail || 'The evidence record could not save the correction.');
+      if (result.status === 'complete') break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      result = await request(result.status_url);
+    }
+  } catch (error) {
+    if (['Not Found', 'Method Not Allowed'].includes(error.message)) {
+      throw new Error('The evidence record does not accept corrections yet. Nothing was changed.');
+    }
+    throw error;
+  }
+  const out = result.result || result;
+  return {fact_id: String(out.fact?.id ?? out.fact_id ?? out.id ?? held?.id ?? change.kind + ':' + change.value).slice(0, 100),
+    revision: out.revision ?? out.fact?.revision ?? current.revision};
+}
+
+// The officer decides a review item. A working value is written to the evidence record first; the brief is told only
+// after that succeeded, so a failed correction never looks like a resolved item.
+async function submitBriefReview(form, data) {
+  const id = form.dataset.case;
+  const action = data.get('action');
+  const reason = String(data.get('reason') || '').trim();
+  const officer = data.get('officer');
+  let value = null;
+  let evidence = null;
+  if (action === 'working_value') {
+    value = String(data.get('value') || '').trim() || String(data.get('choice') || '').trim();
+    if (!value) throw new Error('Choose or type the value to use.');
+    evidence = await writeEvidenceCorrection(id, {kind: form.dataset.kind, fact: form.dataset.fact, previous: form.dataset.previous,
+      passage: form.dataset.passage, value, reason, officer});
+  }
+  if (!form.dataset.key) return {evidence};  // a correction to the evidence record only
+  return request('/api/cases/' + id + '/brief/review', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: form.dataset.key, action, reason, officer, value, evidence, previous_id: data.get('previous_id') || null})});
+}
+
+// ---------------------------------------------------------------- the whole brief
+
+function intakeRow(brief, id) {
+  const intake = brief.intake || {};
+  const officer = workspaceSession?.principal?.id;
+  const kind = {fir: 'an FIR', chargesheet: 'a chargesheet', complaint: 'a complaint', statement: 'a statement'}[brief.kind] || brief.kind;
+  return '<div class="brief-row"><dt>Intake status</dt><dd>' + safe(intakeStatuses[intake.declared] || 'Not stated') +
+    ' <small>The document reads as ' + safe(kind) + '</small>' +
+    '<details class="fold"><summary>Change</summary><form data-form="intake-status" data-url="/api/cases/' + safe(id) + '/intake-status">' +
+    (intake.record_id ? hiddenInput('previous_id', intake.record_id) : '') +
+    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+    '<label class="field">What is this file?<select name="status">' + Object.entries(intakeStatuses).map(([value, label]) =>
+      '<option value="' + value + '"' + (value === (intake.declared || 'uncertain') ? ' selected' : '') + '>' + safe(label) + '</option>').join('') +
+    '</select></label></div><p class="form-error" role="alert" hidden></p><button class="button secondary" type="submit">Save status</button></form></details></dd></div>';
+}
+
+function briefView(brief, id, compact = false, evidence = null) {
+  if (!brief) return '';
+  const f = brief.fields;
+  const located = brief.passages || {};
+  briefSourceLink = key => key && located[key] ? ' <a class="source-link" href="' + passageUrl(id, located[key]) +
+    '" title="Open the line this was read from">source</a>' : '';
+  const val = key => f[key] ? f[key].value : undefined;
+  const occurred = val('occurred') || {};
+  const reported = val('reported') || {};
+  const when = o => [(o.dates || []).join(' to '), (o.times || []).join('–')].filter(Boolean).join(' ');
+  const accused = val('accused');
+  const people = Array.isArray(accused) ? accused : (accused && accused.people) || [];
+  const accusedHtml = accused && !Array.isArray(accused) && accused.unknown && !people.length ? '<strong>Unknown</strong>' :
+    people.map(personLine).join('');
+  const list = key => (Array.isArray(val(key)) ? val(key) : val(key) ? [val(key)] : []).map(personLine).join('');
+  const kind = {fir: 'FIR', chargesheet: 'Chargesheet', complaint: 'Complaint', statement: 'Statement'}[brief.kind] || brief.kind;
+  const placeholderFields = new Set((brief.placeholders || []).map(p => p.field));
+  const sections = brief.sections.map(s => '<tr><td><strong>' + safe(s.label) + '</strong>' +
+    (s.from_filename ? '<small>from the file name</small>' : '') + '</td><td>' + safe(s.offence || s.act_name) +
+    (s.warning ? '<small class="warn">' + safe(s.warning) + '</small>' : '') + '</td><td' + (s.punishment && s.punishment.length > 160 ? ' title="' + safe(s.punishment) + '"' : '') + '>' +
+    safe(s.punishment ? (s.punishment.length > 160 ? s.punishment.slice(0, 157) + '…' : s.punishment) : '—') +
+    '</td><td>' + (s.cognizable === undefined ? '—' : (s.cognizable ? 'Cognizable' : 'Non-cognizable') + ' · ' +
+      (s.bailable ? 'Bailable' : 'Non-bailable')) + '</td><td>' + safe(s.triable_by || '—') + '</td></tr>').join('');
+  const vehicleLinks = (f.vehicles || []).map(v => safe('Vehicle ' + v.value) + (v.passage ? ' <a class="source-link" href="' +
+    passageUrl(id, v.passage) + '">source</a>' : '')).join(' · ');
+  const property = [...(f.chassis || []).map(v => 'Chassis ' + v),
+    ...(f.engine || []).map(v => 'Engine ' + v),
+    ...(f.amounts || []).slice(0, 4).map(a => '₹' + Number(a.rupees).toLocaleString('en-IN')),
+    ...(f.property || []).map(v => 'Muddamal ' + v)];
+  const progress = brief.progress || {};
+  const remaining = progress.remaining ? progress.remaining + ' narrative sections still being checked' +
+    (progress.eta_seconds ? ' · about ' + Math.max(1, Math.round(progress.eta_seconds / 60)) + ' min left' : '') : '';
+  const source = brief.source_brief;
+  const skipped = Object.keys(brief.skip || {}).length;
+  const crime = placeholderFields.has('crime_number') ? '' : safe(val('crime_number'));
+  return '<section class="card brief" aria-label="Case brief"><div class="card-title"><h2>Case brief <span class="status form">' +
+    safe(kind) + '</span></h2><p>Read from the form by rules before any model runs. This is what the form says, not a finding. ' +
+    'Each part links to the line it came from.' + (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') +
+    (compact ? ' <a href="#brief/' + safe(id) + '">Read the whole case in English →</a>' : '') + '</p></div>' +
+    '<div class="card-body">' + reviewPanel(brief, id, evidence, compact) +
+    (source ? '<div class="brief-parts">' + allegationPart(source, id) + windowPart(source, id) + locationPart(source, id) +
+      citationsPart(source, id) + '</div>' : '') +
+    '<dl class="brief-grid">' +
+    briefRow('Crime no.', crime || (placeholderFields.has('crime_number') ? '<span class="warn">A placeholder, not a number</span>' : ''), f.crime_number, 'crime_number') +
+    briefRow('Chargesheet no.', safe(val('chargesheet_number')), f.chargesheet_number) +
+    briefRow('Police station', f.police_station ? safe(f.police_station.latin) + ' <span dir="auto">' +
+      safe(val('police_station')) + '</span>' : '', f.police_station, 'police_station') +
+    briefRow('Offence', safe([when(occurred), occurred.place_latin, occurred.distance_km ? occurred.distance_km +
+      ' km from station' : '', occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')), f.occurred, 'occurred') +
+    briefRow('Reported', safe(when(reported)), f.reported, 'reported') +
+    briefRow('Complainant', list('complainant'), f.complainant, 'complainant') +
+    briefRow('Accused', accusedHtml, f.accused, 'accused') +
+    briefRow('Witnesses', list('witnesses'), f.witnesses) +
+    briefRow('Panch', list('panch'), f.panch) +
+    briefRow('Registered by', list('registered_by'), f.registered_by, 'registered_by') +
+    briefRow('Investigating officer', list('investigated_by'), f.investigated_by, 'investigated_by') +
+    briefRow('Property and identifiers', [vehicleLinks, safe(property.join(' · '))].filter(Boolean).join(' · '), null) +
+    (compact ? '' : intakeRow(brief, id)) +
+    '</dl>' + (compact ? '' : allegationComparison(brief, id)) +
+    (!source && f.brief_facts ? '<div class="comparison">' + panel('Brief facts (original)', val('brief_facts')) +
+      (brief.brief_facts_english ? panel('Brief facts (checked English)', brief.brief_facts_english, true) :
+        '<div class="text-panel"><h3>Brief facts in English</h3><p>Not checked yet.</p></div>') + '</div>' : '') +
+    (sections ? '<h3 class="brief-heading">Sections cited</h3><div class="table-wrap"><table class="brief-sections"><thead><tr>' +
+      '<th>Section</th><th>Offence</th><th>Punishment</th><th>Classification</th><th>Triable by</th></tr></thead><tbody>' +
+      sections + '</tbody></table></div><p class="hint">From the draft KB (pending legal review). Section analysis on the ' +
+      'FIR tab checks each element against the evidence.</p>' : '') +
+    (brief.consistency && brief.consistency.length ? '<div class="notice"><strong>Check these on the form</strong><ul>' +
+      brief.consistency.map(item => '<li>' + safe(item) + '</li>').join('') + '</ul></div>' : '') +
+    (brief.missing && brief.missing.length ? '<div class="notice"><strong>Not found on this ' + safe(kind) + '</strong><ul>' +
+      brief.missing.map(item => '<li>' + safe(item) + '</li>').join('') +
+      '</ul><p>Check the original; the reader may have missed an unusual layout.</p></div>' : '') +
+    (compact ? '' : evidencePanel(brief, evidence, id)) +
+    (brief.checklist && brief.checklist.length ? '<details class="fold" open><summary>Investigation checklist (' +
+      brief.checklist.length + ')</summary><ul class="checklist">' +
+      brief.checklist.map(step => '<li>' + safe(step) + '</li>').join('') + '</ul></details>' : '') +
+    linkedCasesView(brief, id) +
+    (skipped ? '<p class="hint">' + skipped + ' form lines were read into the fields above and skip the models. ' +
+      '<a href="#brief/' + safe(id) + '">See which field each line went to</a>, or open the text to send any of them for translation.</p>' : '') +
+    (compact ? '' : '<details class="fold"' + (brief.can_rebuild || (brief.review && brief.review.outdated) ? ' open' : '') +
+      '><summary>Read this case again' + (brief.can_rebuild ? ' · a newer reader is available' : '') + '</summary>' +
+      '<p class="hint">Reads the original document again and shows what would change before anything is saved.</p>' +
+      '<button type="button" class="button secondary" data-brief-preview="' + safe(id) + '">Preview changes</button>' +
+      '<div role="status" data-brief-preview-result></div></details>') +
+    '</div></section>';
+}
+
+// ---------------------------------------------------------------- linked cases (unchanged)
 
 function linkedCasesView(brief, id) {
   if (!brief.linked || !brief.linked.length) return '';
@@ -49,97 +425,58 @@ function linkedCasesView(brief, id) {
   }).join('') + '</section>';
 }
 
-function briefView(brief, id, compact = false) {
-  if (!brief) return '';
-  const f = brief.fields;
-  const located = brief.passages || {};
-  briefSourceLink = key => key && located[key] ? ' <a class="source-link" href="' + passageUrl(id, located[key]) +
-    '" title="Open the line this was read from">source</a>' : '';
-  const val = key => f[key] ? f[key].value : undefined;
-  const occurred = val('occurred') || {};
-  const reported = val('reported') || {};
-  const when = o => [(o.dates || []).join(' to '), (o.times || []).join('–')].filter(Boolean).join(' ');
-  const accused = val('accused');
-  const people = Array.isArray(accused) ? accused : (accused && accused.people) || [];
-  const accusedHtml = accused && !Array.isArray(accused) && accused.unknown && !people.length ? '<strong>Unknown</strong>' :
-    people.map(personLine).join('');
-  const list = key => (Array.isArray(val(key)) ? val(key) : val(key) ? [val(key)] : []).map(personLine).join('');
-  const kind = {fir: 'FIR', chargesheet: 'Chargesheet', complaint: 'Complaint', statement: 'Statement'}[brief.kind] || brief.kind;
-  const sections = brief.sections.map(s => '<tr><td><strong>' + safe(s.label) + '</strong>' +
-    (s.from_filename ? '<small>from the file name</small>' : '') + '</td><td>' + safe(s.offence || s.act_name) +
-    (s.warning ? '<small class="warn">' + safe(s.warning) + '</small>' : '') + '</td><td' + (s.punishment && s.punishment.length > 160 ? ' title="' + safe(s.punishment) + '"' : '') + '>' +
-    safe(s.punishment ? (s.punishment.length > 160 ? s.punishment.slice(0, 157) + '…' : s.punishment) : '—') +
-    '</td><td>' + (s.cognizable === undefined ? '—' : (s.cognizable ? 'Cognizable' : 'Non-cognizable') + ' · ' +
-      (s.bailable ? 'Bailable' : 'Non-bailable')) + '</td><td>' + safe(s.triable_by || '—') + '</td></tr>').join('');
-  const vehicleLinks = (f.vehicles || []).map(v => safe('Vehicle ' + v.value) + (v.passage ? ' <a class="source-link" href="' +
-    passageUrl(id, v.passage) + '">source</a>' : '')).join(' · ');
-  const property = [...(f.chassis || []).map(v => 'Chassis ' + v),
-    ...(f.engine || []).map(v => 'Engine ' + v),
-    ...(f.amounts || []).slice(0, 4).map(a => '₹' + Number(a.rupees).toLocaleString('en-IN')),
-    ...(f.property || []).map(v => 'Muddamal ' + v)];
-  const progress = brief.progress || {};
-  const remaining = progress.remaining ? progress.remaining + ' narrative sections still being checked' +
-    (progress.eta_seconds ? ' · about ' + Math.max(1, Math.round(progress.eta_seconds / 60)) + ' min left' : '') : '';
-  const facts = val('brief_facts');
-  const skipped = Object.keys(brief.skip || {}).length;
-  return '<section class="card brief" aria-label="Case brief"><div class="card-title"><h2>Case brief <span class="status pass">' +
-    safe(kind) + '</span></h2><p>Read from the form by rules in under a second, before any model runs. Hover a value to see the ' +
-    'source text it came from, or use its source link to open the exact line.' +
-    (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') +
-    (compact ? ' <a href="#brief/' + safe(id) + '">Read the whole case in English →</a>' : '') + '</p></div>' +
-    '<div class="card-body">' + (brief.can_rebuild ? '<details class="fold"><summary>Review updated form extraction</summary>' +
-      '<button type="button" class="button secondary" data-brief-preview="' + safe(id) + '">Preview changes</button>' +
-      '<div role="status" data-brief-preview-result></div></details>' : '') + '<dl class="brief-grid">' +
-    briefRow('Crime no.', safe(val('crime_number')), f.crime_number, 'crime_number') +
-    briefRow('Chargesheet no.', safe(val('chargesheet_number')), f.chargesheet_number) +
-    briefRow('Police station', f.police_station ? safe(f.police_station.latin) + ' <span dir="auto">' +
-      safe(val('police_station')) + '</span>' : '', f.police_station, 'police_station') +
-    briefRow('Offence', safe([when(occurred), occurred.place_latin, occurred.distance_km ? occurred.distance_km +
-      ' km from station' : '', occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')), f.occurred, 'occurred') +
-    briefRow('Reported', safe(when(reported)), f.reported, 'reported') +
-    briefRow('Complainant', list('complainant'), f.complainant, 'complainant') +
-    briefRow('Accused', accusedHtml, f.accused, 'accused') +
-    briefRow('Witnesses', list('witnesses'), f.witnesses) +
-    briefRow('Panch', list('panch'), f.panch) +
-    briefRow('Registered by', list('registered_by'), f.registered_by, 'registered_by') +
-    briefRow('Investigating officer', list('investigated_by'), f.investigated_by, 'investigated_by') +
-    briefRow('Property and identifiers', [vehicleLinks, safe(property.join(' · '))].filter(Boolean).join(' · '), null) +
-    '</dl>' +
-    (facts ? '<div class="comparison">' + panel('Brief facts (original)', facts) +
-      (brief.brief_facts_english ? panel('Brief facts (checked English)', brief.brief_facts_english, true) :
-        '<div class="text-panel"><h3>Brief facts in English</h3><p>Being translated and checked.</p></div>') + '</div>' : '') +
-    (sections ? '<h3 class="brief-heading">Sections cited</h3><div class="table-wrap"><table class="brief-sections"><thead><tr>' +
-      '<th>Section</th><th>Offence</th><th>Punishment</th><th>Classification</th><th>Triable by</th></tr></thead><tbody>' +
-      sections + '</tbody></table></div><p class="hint">From the draft KB (pending legal review). Section analysis on the ' +
-      'FIR tab checks each element against the evidence.</p>' : '') +
-    (brief.consistency && brief.consistency.length ? '<div class="notice"><strong>Check these on the form</strong><ul>' +
-      brief.consistency.map(item => '<li>' + safe(item) + '</li>').join('') + '</ul></div>' : '') +
-    (brief.missing && brief.missing.length ? '<div class="notice"><strong>Not found on this ' + safe(kind) + '</strong><ul>' +
-      brief.missing.map(item => '<li>' + safe(item) + '</li>').join('') +
-      '</ul><p>Check the original; the reader may have missed an unusual layout.</p></div>' : '') +
-    (brief.checklist && brief.checklist.length ? '<details class="fold" open><summary>Investigation checklist (' +
-      brief.checklist.length + ')</summary><ul class="checklist">' +
-      brief.checklist.map(step => '<li>' + safe(step) + '</li>').join('') + '</ul></details>' : '') +
-    linkedCasesView(brief, id) +
-    (skipped ? '<p class="hint">' + skipped + ' form lines are held in this brief and skip the models. ' +
-      '<a href="#case/' + safe(id) + '">Open the text</a> to send any of them for translation.</p>' : '') +
-    '</div></section>';
+// ---------------------------------------------------------------- case-level re-review preview
+
+function previewView(result, base, id) {
+  const brief = result.brief;
+  const changes = result.changes || [];
+  const reasons = (result.review && result.review.reasons) || [];
+  const moved = (result.reopen_detail || []);
+  const held = (result.form_detail || []);
+  const changed = changes.length || moved.length || held.length || result.previous_id === null ||
+    (result.previous_version && result.previous_version !== brief.version);
+  const kinds = {placeholder: 'Placeholders', historical_conflict: 'Identifiers that conflict with the earlier reading',
+    document_conflict: 'Identifiers that differ inside the document', facts_coverage: 'Brief facts that may be incomplete',
+    intake_status: 'Intake status that does not match'};
+  const grouped = Object.entries(kinds).map(([code, label]) => [label, reasons.filter(r => r.code === code)]).filter(([, rows]) => rows.length);
+  return '<div class="preview"><p><strong>' + safe(brief.field_count) + ' fields</strong> would be read' +
+    (result.previous_version ? ' (the saved brief was read by ' + safe(result.previous_version) + ', this reader is ' + safe(brief.version) + ')' : '') + '.</p>' +
+    (changes.length ? '<h4>Identifiers that differ from the saved brief</h4><div class="table-wrap"><table><thead><tr><th>Identifier</th><th>Saved brief</th><th>Re-read</th></tr></thead><tbody>' +
+      changes.map(c => '<tr><td>' + safe(c.label) + '</td><td dir="auto">' + safe(c.before.join(', ') || '—') + '</td><td dir="auto">' +
+        safe(c.after.join(', ') || '—') + '</td></tr>').join('') + '</tbody></table></div>' :
+      '<p class="subtle">No identifier differs from the saved brief.</p>') +
+    grouped.map(([label, rows]) => '<h4>' + safe(label) + ' (' + rows.length + ')</h4><ul class="review-list">' + rows.map(r =>
+      '<li><strong>' + safe(r.label) + '</strong><p>' + safe(r.detail || '') + '</p>' + reasonSources(r, id) + '</li>').join('') + '</ul>').join('') +
+    (moved.length ? '<h4>Lines that go back to the models (' + moved.length + ')</h4><p class="hint">The reader now sees words on these form lines that no field accounts for.</p><ul>' +
+      moved.map(m => '<li>' + sourceLink(id, m.id, 'Line ' + m.id) + ' <span dir="auto" lang="gu">' + safe(m.excerpt) + '</span></li>').join('') + '</ul>' : '') +
+    (held.length ? '<h4>Lines that would be read into fields (' + held.length + ')</h4><ul>' +
+      held.map(m => '<li>' + sourceLink(id, m.id, 'Line ' + m.id) + ' ' + safe(m.reason) + '</li>').join('') + '</ul>' : '') +
+    (changed ? '<form data-form="brief-rebuild" data-url="' + safe(base) + '/rebuild">' + hiddenInput('previous_id', result.previous_id) +
+      '<p class="form-error" role="alert" hidden></p><div class="actions"><button class="button secondary" type="submit">Apply updated brief</button>' +
+      '<button class="button secondary" type="button" data-brief-preview-close>Close without saving</button></div></form>' :
+      '<p class="subtle">Nothing would change.</p><button class="button secondary" type="button" data-brief-preview-close>Close</button>') + '</div>';
 }
 
 document.addEventListener('click', async event => {
+  const close = event.target.closest('[data-brief-preview-close]');
+  if (close) {
+    close.closest('[data-brief-preview-result]').innerHTML = '';
+    current.draft = false;
+    return;
+  }
   const button = event.target.closest('[data-brief-preview]');
   if (!button) return;
-  const base = '/api/cases/' + button.dataset.briefPreview + '/brief';
+  const id = button.dataset.briefPreview;
+  const base = '/api/cases/' + id + '/brief';
   const output = button.parentElement.querySelector('[data-brief-preview-result]');
+  button.disabled = true;
+  output.textContent = 'Reading the document again…';
   try {
-    const result = await request(base + '/preview');
-    output.innerHTML = '<p>' + safe(result.brief.field_count) + ' fields in the preview. ' +
-      safe(result.reopen.length ? 'Send back for checking: ' + result.reopen.join(', ') + '.' :
-        'No previously skipped passages need to be reopened.') + '</p>' +
-      '<form data-form="brief-rebuild" data-url="' + safe(base) + '/rebuild">' +
-      hiddenInput('previous_id', result.previous_id) + '<p class="form-error" role="alert" hidden></p>' +
-      '<button class="button secondary" type="submit">Apply updated brief</button></form>';
+    output.innerHTML = previewView(await request(base + '/preview'), base, id);
+    current.draft = true;  // keep the page from redrawing over the preview while it is read
   } catch (error) {
     output.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });

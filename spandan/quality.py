@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from .chargesheet import context
+from .chargesheet import context, report_evidence_blockers
 from .component3 import tokens
 from .component3_api import Input, actor, get_record, snapshot
 from .investigation import current_plan, history
@@ -90,6 +90,29 @@ def ask_evidence(graph, question, limit=8):
             for n, c in enumerate(chosen, 1)]
 
 
+def closest_quote(question, evidence):
+    """The one checked statement that shares the most question words, or None when none shares any.
+
+    Shown when a generated answer is rejected, so the officer reads the source rather than a model's wording."""
+    terms = set(tokens(question)) - QUESTION_WORDS
+    scored = [(len(terms & set(tokens(item['quote']))), -n, item) for n, item in enumerate(evidence)]
+    best = max(scored, default=None, key=lambda row: row[:2])
+    return best[2] if best and best[0] else None
+
+
+def timeline_routes(graph, case_id):
+    """Where each open timeline blocker (passage, claim or conflict) is resolved, as an exact link."""
+    routes = []
+    for item in report_evidence_blockers(graph)[:25]:
+        target = item['target']
+        if item['view'] == 'graph':
+            target = item['code'].split('_')[0] + '-' + target
+        routes.append({'code': item['code'], 'message': item['message'], 'role': item['role'], 'view': item['view'],
+                       'href': '#' + item['view'] + '/' + (item.get('document_id') or case_id) +
+                               ('/' + target if target else '')})
+    return routes
+
+
 def answer_question(models, question, evidence, review):
     """Model A drafts an answer from the evidence; the NLI model keeps only sentences the cited quotes support."""
     if not question.strip():
@@ -117,8 +140,14 @@ def answer_question(models, question, evidence, review):
     kept = [s for s, score in zip(sentences, scores) if score['entailment'] >= ASK_ENTAILMENT]
     dropped = len(draft.sentences) - len(kept)
     if not draft.answerable or not kept:
-        return 'unavailable', ['The checked evidence does not answer this question. The closest statements are '
-                               'listed.'], evidence
+        lines = ['The checked evidence does not answer this question. The closest statements are listed.']
+        if dropped:
+            lines.append('The drafted answer was not shown because the cited evidence did not support it.')
+        closest = closest_quote(question, evidence)
+        if closest:
+            lines.append(f'Most relevant checked statement [{closest["id"]}]: “{closest["quote"]}” ({closest["reporter"]})')
+            evidence = [closest, *[e for e in evidence if e is not closest]]
+        return 'unavailable', lines, evidence
     cited = {i for _, ids in kept for i in ids}
     lines = [text + ' [' + ', '.join(ids) + ']' for text, ids in kept]
     if dropped:
@@ -235,7 +264,10 @@ def answer(graph, checks, analysis, steps, report, question):
     elif topic == 'investigation':
         if checks['investigation']['status'] == 'waiting':
             return 'unavailable', ['An investigation plan is needed to answer this question.'], []
-        lines = [step['rule']['step'] for step in steps[:10]] or ['The plan contains no open steps.']
+        label = {'lead': ' (discretionary lead)', 'element_gap': ' (evidence gap)'}
+        lines = [step['rule']['step'] + label.get(step.get('origin'), '') +
+                 (' (conditional on arrest evidence)' if (step.get('trigger') or {}).get('conditional_on') else '')
+                 for step in steps[:10]] or ['The plan contains no open steps.']
         if len(steps) > 10:
             lines.append(f'Showing ten of {len(steps)} open steps. See Investigation for the full checklist.')
         citations = [{'record': step['id'], **source} for step in steps[:10] for source in step['rule']['sources']]
@@ -304,7 +336,7 @@ def quality(request: Request, case_id: str):
         reviews = review_summary(conn, case_id)
         signals = correction_signals(conn, case_id)
     return {'version': graph['version'], 'checks': checks, 'topics': TOPICS, 'feedback': reviews, 'signals': signals,
-            'feedback_enabled': bool(request.app.state.pilot)}
+            'routes': timeline_routes(graph, case_id), 'feedback_enabled': bool(request.app.state.pilot)}
 
 
 def _corrections(conn, case_id, fingerprint):
@@ -348,7 +380,7 @@ def current_answer(conn, case_id, question, models=None):
         if corrections:
             status = 'needs_review'
         return {'status': status, 'lines': lines, 'sources': sources, 'fingerprint': fingerprint,
-                'corrections': corrections}
+                'corrections': corrections, 'routes': timeline_routes(graph, case_id)}
     status, lines, sources = answer(graph, checks, analysis, steps, report, question)
     fingerprint = digest([graph['version'], question.topic, question.detail, checks, lines, sources,
                           analysis['id'] if analysis else None, report['id'] if report else None])
@@ -360,7 +392,7 @@ def current_answer(conn, case_id, question, models=None):
     if corrections:
         status = 'needs_review'
     return {'status': status, 'lines': lines, 'sources': sources,
-            'fingerprint': fingerprint, 'corrections': corrections}
+            'fingerprint': fingerprint, 'corrections': corrections, 'routes': timeline_routes(graph, case_id)}
 
 
 @router.post('/question')

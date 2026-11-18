@@ -88,7 +88,9 @@ function overviewView(data, id) {
   };
   const [title, detail, action] = options[data.next_work] || ['Open the complaint', '', caseAction('case', id, 'Read complaint')];
   const b = data.brief && data.brief.fields;
-  const heading = b && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
+  // A placeholder crime number (zeros, blanks) is never shown as the case title.
+  const blankNumber = (data.brief?.placeholders || []).some(item => item.field === 'crime_number');
+  const heading = b && !blankNumber && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
     (b.chargesheet_number || b.crime_number).value + (data.brief.sections.length ? ' · ' +
       data.brief.sections.slice(0, 4).map(s => s.label).join(', ') : '') : data.title;
   return '<div class="heading"><div><h1>' + safe(heading) + '</h1><p>' +

@@ -95,6 +95,28 @@ function evidenceCard(item, base) {
     '</details>';
 }
 
+const taskOrigins = {kb_task: 'KB procedure task', element_gap: 'Evidence gap from the section checklist',
+  lead: 'Discretionary lead'};
+const taskDraftStatus = {approved: 'Approved rule', draft: 'Draft rule, not legally approved',
+  ready_for_review: 'Rule awaiting legal review', discretionary: 'Discretionary, no legal source'};
+
+// Why a task is on the plan: where it came from, what triggered it, who stands behind it and whether that source is
+// approved. Plans saved before these fields existed are filled in from the step's rule by the server.
+function taskProvenance(step) {
+  const trigger = step.trigger || {}, authority = step.source_authority || {}, from = step.provenance || {};
+  const origin = from.fact ? '<a href="' + passageUrl(from.document_id, from.passage_id) + '">' +
+    safe(from.fact.source) + '</a>' : from.section ? safe(from.section + ' · element ' + from.element) :
+    from.rule_id ? safe('KB rule ' + from.rule_id) : '';
+  return guidanceList([
+    safe('Origin · ' + (taskOrigins[step.origin] || step.origin || 'unknown')) + (origin ? ' · ' + origin : ''),
+    safe('Trigger · ' + (trigger.description || trigger.type || 'not recorded') +
+      (trigger.conditional_on ? ' · conditional: applies only if an arrest or arrest ground is recorded' : '')),
+    safe('Authority · ' + (authority.sources?.length ? authority.sources.join(' / ') : 'no legal source') +
+      (authority.tier ? ' (tier ' + authority.tier + ')' : '')),
+    safe('Status · ' + (taskDraftStatus[step.draft_status] || step.draft_status || 'unknown')),
+  ]);
+}
+
 function investigationStep(step, data, base) {
   const rule = step.rule;
   const spec = rule.investigation;
@@ -136,9 +158,11 @@ function investigationStep(step, data, base) {
   return '<details class="fold investigation-step" data-step="' + safe(step.id) + '"' +
     (current.openInvestigationStep === step.id ? ' open' : '') + '><summary><strong>' + safe(rule.step) + '</strong> ' +
     '<span class="status">' + safe(status + (overdue ? ' · Overdue' : '')) + '</span><small>' +
-    safe(step.category + (step.due ? ' · Due ' + timestamp(step.due) : '')) + '</small></summary>' +
+    safe((taskOrigins[step.origin] || step.category) + (step.draft_status === 'draft' ? ' · draft rule' : '') +
+      (step.due ? ' · Due ' + timestamp(step.due) : '')) + '</small></summary>' +
     '<div class="card-body graph-stack"><div><p>' + safe(spec.instructions) + '</p><p>' + safe(step.reason) +
-    '</p><p>' + citations(rule) + (rule.responsible_rank ? ' · ' + safe(rule.responsible_rank) : '') + '</p>' +
+    '</p><h4>Why this task</h4>' + taskProvenance(step) +
+    '<p>' + citations(rule) + (rule.responsible_rank ? ' · ' + safe(rule.responsible_rank) : '') + '</p>' +
     (rule.deadline ? '<p>Deadline guidance · ' + safe(rule.deadline) + '</p>' : '') +
     (latest?.assignee ? '<p>Assigned to ' + safe(latest.assignee) + '</p>' : '') +
     (waiting.length ? '<p>Waiting on ' + safe(waiting.map(id =>
@@ -166,13 +190,26 @@ function investigationView(data, id) {
   const finished = step => data.history[step.id]?.at(-1)?.status === 'complete' ||
     step.applicability === 'does_not_apply';
   const overdue = step => step.applicability === 'applies' && step.due && Date.parse(step.due) < Date.now();
-  const open = (data.plan?.steps || []).filter(step => !finished(step)).sort((a, b) => Number(Boolean(overdue(b))) - Number(Boolean(overdue(a))));
+  const notLead = step => step.origin !== 'lead' && !step.discretionary;
+  const unfinished = (data.plan?.steps || []).filter(step => !finished(step)).sort((a, b) => Number(Boolean(overdue(b))) - Number(Boolean(overdue(a))));
+  const open = unfinished.filter(notLead);
+  const leads = unfinished.filter(step => !notLead(step));
   const closed = (data.plan?.steps || []).filter(finished);
   const required = open.some(step => step.rule.mandatory);
   const list = steps => '<ol class="investigation-timeline">' +
     steps.map(step => '<li>' + investigationStep(step, data, base) + '</li>').join('') + '</ol>';
-  const timeline = data.plan ? '<section aria-label="Open investigation tasks"><h2>Open tasks (' + open.length + ')</h2>' +
+  const planNotes = (data.legacy_plan ? '<p class="notice">This plan was saved by an earlier version. Its tasks are shown ' +
+    'with the origin, trigger and authority read from their rules, and arrest tasks nobody has worked on now wait for ' +
+    'confirmation that they apply.</p>' : '') +
+    (data.registration_source === 'imported_registered_fir' ? '<p class="notice">The FIR was imported already registered and ' +
+      'confirmed against the section review; it was not registered again here.' +
+      (data.registration_discrepancies?.length ? ' Differences from the form: ' + safe(data.registration_discrepancies.map(item =>
+        (item.section || item.detail || item.kind).toString().replaceAll('_', ' ')).join('; ')) : '') + '</p>' : '');
+  const timeline = data.plan ? planNotes + '<section aria-label="Open investigation tasks"><h2>Open tasks (' + open.length + ')</h2>' +
     (open.length ? list(open) : '<p>No open tasks in this plan.</p>') + '</section>' +
+    (leads.length ? '<details class="fold"><summary>Discretionary leads (' + leads.length + ')</summary>' +
+      '<p class="hint">Suggested from accepted evidence. The law does not require them; confirm the ones you will pursue.</p>' +
+      list(leads) + '</details>' : '') +
     (closed.length ? '<details class="fold"><summary>Completed or not applicable (' + closed.length + ')</summary>' +
       list(closed) + '</details>' : '') :
     data.registration ? investigationForm(base + '/plan', 'plan', 'Create investigation plan',

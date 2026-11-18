@@ -67,8 +67,9 @@ def suggestions(conn, case_id, graph, incident=None, *, pilot=False):
     people = [_person(p) for p in (accused.get('people') or [])] if isinstance(accused, dict) else []
     if people:
         put('FIR:FIELD:8', '; '.join(p for p in people if p), 'case brief · accused')
-    elif isinstance(accused, dict) and accused.get('unknown'):
-        put('FIR:FIELD:8', 'Unknown accused', 'case brief · accused')
+    elif isinstance(accused, dict) and accused.get('unknown') and accused.get('unknown_label'):
+        # Only the wording printed on the form is suggested. A bare "Unknown accused" would be unsourced filler.
+        put('FIR:FIELD:8', accused['unknown_label'], 'case brief · accused (wording on the form)')
     # The person described must be the claim's actor (not just a man mentioned in the sentence), and the claim must
     # come from the complaint itself, so a helpful passer-by is not listed as an accused.
     described = [c for c in root if ACCUSED_WORDS.search(c.get('actor') or '')

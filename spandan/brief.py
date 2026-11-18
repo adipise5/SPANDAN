@@ -10,12 +10,14 @@ Nothing here decides anything. Every field carries the source quote it came from
 against the original, and the narrative still goes through the full translation and claim checks.
 """
 
+import hashlib
 import re
 from collections import Counter
 
 import regex
 
-BRIEF_VERSION = 'brief-v3.1'
+BRIEF_VERSION = 'brief-v4.0'
+INTAKE_STATUSES = ('complaint', 'draft_fir', 'registered_fir', 'uncertain')
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
 
@@ -84,6 +86,8 @@ P = {
     'investigated_by': regex.compile(r'(?:ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|તપાસ\s*કરનાર(?:\s*અધિકારી)?)'
                                      r'\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ટુ|$)', regex.S),
     'brief_facts': regex.compile(r'ટુ[ંક]*[ીિ]?\s*વિગત\s*[:\-–]*\s*(.+?(?:બાબત|વિગેરે)\.?)', regex.S),
+    # v4: a brief-facts line with no closing "બાબત"/"વિગેરે": its paragraph is read, and the brief says it is unterminated.
+    'brief_facts_open': regex.compile(r'ટુ[ંક]*[ીિ]?\s*વિગત\s*[:\-–]*\s*(.+?)(?=\n\s*\n|\Z)', regex.S),
 }
 DATE = regex.compile(r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})')
 TIME = regex.compile(r'કલાક\.?\s*[\-:]?\s*(\d{1,2})\s*[/:.]\s*(\d{2})')
@@ -94,7 +98,8 @@ AMOUNT = regex.compile(r'રૂ\.?\s*(?:પિયા)?\s*([\d,]{2,})\s*/?')
 PLACE = regex.compile(r'મોજે\s*(.+?)(?=(?:પ|પુ|ઉ|દ|પૂ)\.?\s*ક[િી]\.?\s*મ[ીિ]|[\s,]\S+\s*બીટ|\n|$)')
 DISTANCE = regex.compile(r'(?:પ|પુ|ઉ|દ|પૂ)\.?\s*ક[િી]\.?\s*મ[ીિ]\.?\s*[\-–]*\s*(\d+)')
 VEHICLE_LATIN = regex.compile(r'\b(GJ)[\s.\-]*(\d{1,2})[\s.\-]*([A-Z]{1,3})[\s.\-]*(\d{3,4})\b', regex.I)
-VEHICLE_GU = regex.compile(r'જીજે\s*[\-.]?\s*(\d{1,2})\s*[\-.]?\s*((?:(?:' + _LETTER_ALT + r')\s*){1,3})[\-.]?\s*(\d{3,4})')
+VEHICLE_GU = regex.compile(r'જી[\s.\-]*જે[\s.\-]*(\d{1,2})[\s.\-]*((?:(?:' + _LETTER_ALT +
+                           r')[\s.\-]*){1,3})(\d{3,4})(?!\d)')
 CHASSIS = regex.compile(r'ચેસ[ીિ]સ\s*(?:નંબર|નં)\.?\s*(?:જોતા)?\s*[:\-]?\s*([A-Z0-9]{8,20})')
 ENGINE = regex.compile(r'એન્જ[ીિ]ન\s*(?:નંબર|નં)\.?\s*(?:જોતા)?\s*[:\-]?\s*([A-Z0-9]{6,20})')
 UNKNOWN_ACCUSED = regex.compile(r'અજાણ્ય[ોાી]')
@@ -156,6 +161,10 @@ def _vehicles(norm, text):
         letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
         found.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', (text[m.start():m.end()], m.start(), m.end()))
     return [{'value': k, 'quote': q, 'start': a, 'end': b} for k, (q, a, b) in found.items()]
+
+
+def registration_numbers(text):
+    return {entry['value'] for entry in _vehicles(ascii_digits(text), text)}
 
 
 def _field(value, match, group, text, **extra):
@@ -277,7 +286,7 @@ def doc_kind(text, filename=''):
 
 def header_end(text):
     """Where the officer-filled header stops and the complainant's own statement begins."""
-    facts = P['brief_facts'].search(text)
+    facts = P['brief_facts'].search(text) or P['brief_facts_open'].search(text)
     after = facts.end() if facts else 0
     if not facts:
         return 0
@@ -339,6 +348,8 @@ def extract_fields(text, filename=''):
             fields[key] = _field(_person(m[1]), m, 1, text)
     if m := P['brief_facts'].search(norm):
         fields['brief_facts'] = _field(_clean(text[m.start(1):m.end(1)]), m, 1, text)
+    elif m := P['brief_facts_open'].search(norm):
+        fields['brief_facts'] = _field(_clean(text[m.start(1):m.end(1)]), m, 1, text, unterminated=True)
     # Identifiers anywhere in the document: the things an investigator searches and links.
     fields['vehicles'] = _vehicles(norm, text)
     fields['chassis'] = sorted({m[1] for m in CHASSIS.finditer(norm)})
@@ -472,18 +483,69 @@ def residual(body, fields, start=None, end=None):
             known.update(s.get('quote', '') for s in field if local(s))
         elif key == 'vehicles':
             known.update(v['quote'] for v in field if local(v))
-    for s in sorted((k for k in known if k and len(k.strip()) >= 2), key=len, reverse=True):
+    # v4: a "value" of many words is a field regex that swallowed narration (a place or address that ran on into the
+    # complainant's story). It cannot account for those words, so they stay residual and the passage goes to the models.
+    for s in sorted((k for k in known if k and len(k.strip()) >= 2 and len(k.split()) <= 20), key=len, reverse=True):
         text = text.replace(ascii_digits(s), ' ')
     text = FORM_WORDS.sub(' ', text)
     return regex.sub(r'\s+', ' ', regex.sub(r'[^\p{L}\p{M}\p{N}\s]', ' ', text)).strip()
 
 
-def triage(passages, fields):
+FIELD_LABELS = {
+    'crime_number': 'Crime number', 'chargesheet_number': 'Chargesheet number', 'police_station': 'Police station',
+    'sections': 'Sections of law', 'complainant': 'Complainant', 'accused': 'Accused',
+    'occurred': 'Offence date, time and place', 'reported': 'Report date and time',
+    'registered_by': 'Registering officer', 'investigated_by': 'Investigating officer', 'brief_facts': 'Brief facts',
+    'vehicles': 'Vehicle number', 'witnesses': 'Witnesses', 'panch': 'Panch witnesses',
+}
+
+
+def _where(passages, offset):
+    """The id of the passage that holds a character offset of the source text."""
+    if offset is None:
+        return None
+    return next((p['id'] for p in passages if p['start'] <= offset < p['end']), None)
+
+
+def destinations(fields, passages):
+    """Exactly which brief fields each passage was read into: {passage id: [{field, label, quotes, start, end}]}.
+
+    v4: the reader names these instead of a generic "in case brief" label, so an officer sees that line 3 became the
+    crime number and sections, and can check each against the line."""
+    spans = []
+    for key, field in fields.items():
+        if key not in FIELD_LABELS:
+            continue
+        items = field if isinstance(field, list) else [field]
+        for item in items:
+            if not isinstance(item, dict) or item.get('start') is None:
+                continue
+            quote = item.get('quote') or ''
+            spans.append((key, item['start'], item.get('end', item['start'] + max(len(quote), 1)), quote))
+    out = {}
+    for p in passages:
+        merged = {}
+        for key, start, end, quote in sorted(spans, key=lambda s: s[1]):
+            if start < p['end'] and end > p['start']:
+                lo, hi = max(start, p['start']), min(end, p['end'])
+                hit = merged.setdefault(key, {'field': key, 'label': FIELD_LABELS[key], 'quotes': [], 'start': lo, 'end': hi})
+                hit['start'], hit['end'] = min(hit['start'], lo), max(hit['end'], hi)
+                text = _clean(quote)[:120]
+                if text and text not in hit['quotes'] and len(hit['quotes']) < 4:
+                    hit['quotes'].append(text)
+        if merged:
+            out[p['id']] = list(merged.values())
+    return out
+
+
+def triage(passages, fields, dest=None):
     """Passages inside the officer-filled header (except the brief facts) and the closing formula are captured by the
     brief and need no model, but only when the brief accounts for their words. v3: a header line that still holds
-    narration or a run of words no field explains goes to the models. Returns {passage id: reason}."""
+    narration or a run of words no field explains goes to the models. v4: the reason names the exact fields.
+    Returns {passage id: reason}."""
     end = fields.get('header_end') or 0
     facts = fields.get('brief_facts')
+    dest = destinations(fields, passages) if dest is None else dest
     skip = {}
     for p in passages:
         body = p['source'] if 'source' in p else p['effective_source']
@@ -491,10 +553,199 @@ def triage(passages, fields):
         if end and p['end'] <= end and not overlaps_facts and fields.get('kind') == 'fir':
             if residual(body, fields, p['start'], p['end']):
                 continue  # meaningful text the brief does not hold: translate and check it like the narrative
-            skip[p['id']] = 'Form header: its fields are in the case brief'
+            names = [d['label'] for d in dest.get(p['id'], [])]
+            skip[p['id']] = ('Form header: read into ' + ', '.join(names)) if names else \
+                'Form heading or label: it holds no values to read'
         elif CLOSING.fullmatch(body):
             skip[p['id']] = 'Closing formula or signature block'
     return skip
+
+
+def mixed_passages(passages, fields, dest, skip):
+    """Passages that gave the brief a form field but are not skipped: a header line that also carries narration, or a
+    passage that runs from the header into the story. Their fields are read, and the passage is still checked."""
+    out = {}
+    for p in passages:
+        form = [d['label'] for d in dest.get(p['id'], []) if d['field'] != 'brief_facts']
+        if not form or p['id'] in skip:
+            continue
+        body = p['source'] if 'source' in p else p['effective_source']
+        left = residual(body, fields, p['start'], p['end'])
+        out[p['id']] = {'fields': form, 'residual': left[:200],
+                        'reason': 'Fields were read from this passage and the rest of it is still translated and checked.'}
+    return out
+
+
+# ---------------------------------------------------------------- placeholders, coverage and conflicts (v4)
+
+PLACEHOLDER_ONLY = regex.compile(r'[\s_.\-–—*#?×xX…/\\]*|0+(?:\s*/\s*0*)?|N\s*/?\s*A|NIL|TBD|નથી|ખાલી', regex.I)
+PLACEHOLDER_IN = regex.compile(r'[xX×]{3,}|_{3,}|\.{4,}|…{2,}|\?{2,}|\*{3,}')
+LABEL_PATTERNS = {
+    'complainant': r'ફર[ીિ]યાદી', 'accused': r'આરોપી(?:ઓ)?',
+    'occurred': r'ગુ\.?\s*બ\.?\s*તા\.?\s*ટા\.?(?:\s*જ(?:ગ્યા)?\.?)?', 'reported': r'ગુ\.?\s*જા\.?\s*તા\.?\s*ટા\.?',
+    'registered_by': r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?', 'investigated_by': r'ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?',
+    'brief_facts': r'ટુ[ંક]*[ીિ]?\s*વિગત',
+}
+LABEL_SCAN = {key: regex.compile(r'(?<![' + GU + r'])' + pattern + r'\s*[:\-–]+\s*([^\n]*)') for key, pattern in LABEL_PATTERNS.items()}
+CRIME_LABEL = regex.compile(r'(?<![' + GU + r'])ગુ\.?\s*ર\.?\s*નં?\.?' + SEP + r'(\S*)')
+
+
+def _numeric_placeholder(value):
+    """A register number made of zeros: 00000000000000/2025, or a serial of eight zeros or more."""
+    digits = ascii_digits(value).split('/')[0].strip()
+    return bool(digits) and (not digits.strip('0') or '0' * 8 in digits)
+
+
+def find_placeholders(norm, text, passages, fields):
+    """Header values that are blanks, dashes, X-runs or zero numbers rather than facts. Offsets index the source text."""
+    head = norm[:max(fields.get('header_end') or 0, 2500)]
+    found, seen = [], set()
+
+    def add(key, start, end, why):
+        if (key, start) in seen:
+            return
+        seen.add((key, start))
+        quote = text[start:end].strip()
+        found.append({'field': key, 'label': FIELD_LABELS.get(key, key), 'quote': quote[:120], 'start': start, 'end': end,
+                      'passage': _where(passages, start), 'why': why})
+
+    for m in CRIME_LABEL.finditer(head):
+        token = m[1]
+        if not token or PLACEHOLDER_IN.search(token) or _numeric_placeholder(token) and regex.search(r'\d', token):
+            add('crime_number', m.start(1), max(m.end(1), m.start(1) + 1), 'The crime register number is blank or made of filler characters.')
+    for key, pattern in LABEL_SCAN.items():
+        for m in pattern.finditer(head):
+            value = m[1].strip()
+            if PLACEHOLDER_ONLY.fullmatch(value) or (key != 'brief_facts' and PLACEHOLDER_IN.search(value)):
+                add(key, m.start(1), max(m.end(1), m.start(1) + 1), f'{FIELD_LABELS[key]} holds filler characters, not a value.')
+    for number in fields.get('mobiles', []):
+        if regex.fullmatch(r'(\d)\1{9}', number):
+            at = norm.find(number)
+            add('mobiles', at, at + len(number), 'A mobile number made of one repeated digit.')
+    for vehicle in fields.get('vehicles', []):
+        if vehicle['value'].endswith('0000') or vehicle['value'][2:4] == '00':
+            add('vehicles', vehicle['start'], vehicle['end'], 'A vehicle number with a zero district or serial.')
+    return sorted(found, key=lambda item: item['start'])
+
+
+def facts_coverage(fields, passages, text):
+    """Which passages hold the brief facts, and whether they cover the facts completely and without a gap.
+
+    The brief facts often run across several passages. Every passage that overlaps them must be sent for checking,
+    and the English for the facts is shown as one text only when the covering passages are contiguous and cover the
+    whole span."""
+    facts = fields.get('brief_facts')
+    if not facts:
+        return None
+    covering = sorted((p for p in passages if p['start'] < facts['end'] and p['end'] > facts['start']),
+                      key=lambda p: p['start'])
+    contiguous = all(not text[a['end']:b['start']].strip() for a, b in zip(covering, covering[1:]))
+    gap_before = bool(covering) and covering[0]['start'] > facts['start'] and \
+        bool(text[facts['start']:covering[0]['start']].strip())
+    gap_after = bool(covering) and covering[-1]['end'] < facts['end'] and \
+        bool(text[covering[-1]['end']:facts['end']].strip())
+    complete = bool(covering) and not gap_before and not gap_after
+
+    def exact(p):  # the passage holds nothing but brief facts, so its English can stand for them
+        before = text[p['start']:facts['start']] if p['start'] < facts['start'] else ''
+        after = text[facts['end']:p['end']] if p['end'] > facts['end'] else ''
+        return not before.strip() and not after.strip()
+
+    parts = [{'passage': p['id'], 'start': max(p['start'], facts['start']), 'end': min(p['end'], facts['end']),
+              'text': text[max(p['start'], facts['start']):min(p['end'], facts['end'])].strip(),
+              'exact': exact(p)} for p in covering]
+    return {'passages': [p['id'] for p in covering], 'parts': parts, 'contiguous': contiguous, 'complete': complete,
+            'unterminated': bool(facts.get('unterminated')), 'start': facts['start'], 'end': facts['end']}
+
+
+def _key(*parts):
+    return 'r' + hashlib.sha1('|'.join(str(p) for p in parts).encode('utf-8')).hexdigest()[:14]
+
+
+def document_conflicts(norm, text, passages):
+    """Different crime numbers printed in one document: header against narrative, or two forms joined together."""
+    found = {}
+    for m in P['crime_number'].finditer(norm):
+        value = regex.sub(r'\s+', '', m[1])
+        found.setdefault(value, []).append({'passage': _where(passages, m.start(1)), 'quote': text[m.start(1):m.end(1)].strip()})
+    if len(found) < 2:
+        return []
+    return [{'field': 'crime_number', 'label': 'Crime number', 'values': [{'value': v, 'sources': s} for v, s in found.items()]}]
+
+
+def intake_check(declared, kind, fields, placeholders):
+    """The status the officer chose at intake against what the document reads as."""
+    declared = declared if declared in INTAKE_STATUSES else None
+    notes = []
+    number = (fields.get('crime_number') or {}).get('value')
+    blank_number = not number or any(item['field'] == 'crime_number' for item in placeholders)
+    if declared == 'registered_fir' and (kind != 'fir' or blank_number):
+        notes.append('Marked as a registered FIR, but the document does not show a real crime register number. '
+                     'Check the file or change the intake status.')
+    if declared == 'complaint' and kind == 'fir' and not blank_number:
+        notes.append('Marked as a complaint, but the form carries a crime register number. If the FIR is registered, '
+                     'change the intake status.')
+    if declared == 'draft_fir' and kind == 'fir' and not blank_number:
+        notes.append('Marked as a draft FIR, but the form carries a crime register number. Confirm whether it is registered.')
+    return {'declared': declared, 'detected': kind, 'notes': notes}
+
+
+def intake_reasons(intake):
+    """Review items for an intake status that disagrees with the document (recomputed whenever the status changes)."""
+    return [{'key': _key('intake', intake['declared'], intake['detected'], index), 'code': 'intake_status',
+             'scope': 'intake', 'field': 'document_status', 'label': 'Intake status does not match the document',
+             'detail': note} for index, note in enumerate(intake['notes'])]
+
+
+def source_brief(fields, passages, text, sections, coverage, norm):
+    """The brief an officer reads first: the allegation, the window in which it occurred, where, and the sections cited.
+
+    Each part keeps its own source passages and quotes. A part says only that rules READ it (or that it is missing,
+    incomplete or needs review); nothing here claims a check."""
+    facts = fields.get('brief_facts')
+    allegation = {'status': 'missing', 'text': None, 'quote': None, 'passages': [], 'contiguous': True, 'complete': False}
+    if facts:
+        ok = coverage and coverage['contiguous'] and coverage['complete'] and not coverage['unterminated']
+        allegation = {'status': 'read' if ok else 'incomplete', 'text': facts['value'], 'quote': facts['quote'],
+                      'passages': coverage['passages'], 'parts': coverage['parts'], 'contiguous': coverage['contiguous'],
+                      'complete': coverage['complete'], 'unterminated': coverage['unterminated'],
+                      'start': facts['start'], 'end': facts['end']}
+    occurred_field = fields.get('occurred') or {}
+    occurred = occurred_field.get('value') or {}
+    dates, times, origin = list(occurred.get('dates') or []), list(occurred.get('times') or []), 'occurred'
+    if not dates and facts:
+        dates, times, origin = _dates(ascii_digits(facts['value'])), _times(ascii_digits(facts['value'])), 'brief_facts'
+    issues = []
+    if len(dates) > 2:
+        issues.append('More than two dates are written; confirm which bound the window.')
+    if len(dates) >= 2 and dates[-1] < dates[0]:
+        issues.append('The window ends before it starts. Check the dates.')
+    reported = ((fields.get('reported') or {}).get('value') or {})
+    if dates and reported.get('dates') and min(reported['dates']) < dates[0]:
+        issues.append('The report date is before the start of the window.')
+    source = occurred_field if origin == 'occurred' else facts or {}
+    window = {'status': 'missing' if not dates and not times else 'needs_review' if origin != 'occurred' or issues else 'read',
+              'start_date': dates[0] if dates else None, 'end_date': dates[-1] if len(dates) > 1 else None,
+              'start_time': times[0] if times else None, 'end_time': times[-1] if len(times) > 1 else None,
+              'source': origin if dates or times else None, 'quote': source.get('quote') if dates or times else None,
+              'passage': _where(passages, source.get('start')) if dates or times else None,
+              'start': source.get('start'), 'end': source.get('end'), 'issues': issues,
+              'reported': {'dates': reported.get('dates') or [], 'times': reported.get('times') or [],
+                           'quote': (fields.get('reported') or {}).get('quote'),
+                           'passage': _where(passages, (fields.get('reported') or {}).get('start'))}}
+    station = fields.get('police_station')
+    location = {'status': 'read' if occurred.get('place') or station else 'missing', 'place': occurred.get('place'),
+                'place_latin': occurred.get('place_latin'), 'distance_km': occurred.get('distance_km'),
+                'beat': occurred.get('beat'), 'police_station': station['value'] if station else None,
+                'police_station_latin': station.get('latin') if station else None,
+                'quote': occurred_field.get('quote'), 'passage': _where(passages, occurred_field.get('start')),
+                'station_passage': _where(passages, station.get('start')) if station else None}
+    by_label = {s['label']: s for s in sections}
+    citations = [{'label': s['label'], 'act': s['act'], 'section': s['section'], 'quote': s['quote'],
+                  'passage': _where(passages, s.get('start')), 'from_filename': bool(s.get('from_filename')),
+                  'offence': (by_label.get(s['label']) or {}).get('offence'),
+                  'warning': (by_label.get(s['label']) or {}).get('warning')} for s in fields.get('sections', [])]
+    return {'allegation': allegation, 'occurrence_window': window, 'location': location, 'citations': citations}
 
 
 # ---------------------------------------------------------------- KB lookups and the checklist
@@ -608,8 +859,93 @@ def consistency(fields):
     return notes
 
 
-def build_brief(text, filename, passages, tables):
-    kind = doc_kind(ascii_digits(text), filename)
+SCALAR_IDENTIFIERS = (('crime_number', 'Crime number'), ('chargesheet_number', 'Chargesheet number'),
+                      ('police_station', 'Police station'))
+SET_IDENTIFIERS = (('vehicles', 'Vehicle number'), ('chassis', 'Chassis number'), ('engine', 'Engine number'),
+                   ('mobiles', 'Mobile number'))
+
+
+def _identifier_entries(brief, kind):
+    """{value: {value, quote, passage}} for one identifier kind of a stored brief (older briefs carry fewer sources)."""
+    fields = brief.get('fields') or {}
+    found = brief.get('identifier_sources') or {}
+    if kind in dict(SCALAR_IDENTIFIERS):
+        field = fields.get(kind)
+        if not field or field.get('value') in (None, ''):
+            return {}
+        value = field['value']
+        return {value: {'value': value, 'quote': field.get('quote'), 'passage': (brief.get('passages') or {}).get(kind)}}
+    out = {}
+    for item in fields.get(kind) or []:
+        if isinstance(item, dict):
+            out[item['value']] = {'value': item['value'], 'quote': item.get('quote'), 'passage': item.get('passage')}
+        else:
+            source = found.get(f'{kind}:{item}') or {}
+            out[item] = {'value': item, 'quote': source.get('quote') or item, 'passage': source.get('passage')}
+    return out
+
+
+def compare_briefs(previous, current):
+    """What changed between two readings of the same case: every identifier that differs, and the ones that conflict.
+
+    A conflict is an identifier the earlier reading held that the new reading replaces or no longer finds. Both sides
+    keep their source passage and quote, so the officer can open each line and decide which one the document supports."""
+    changes, conflicts = [], []
+    for kind, label in SCALAR_IDENTIFIERS + SET_IDENTIFIERS:
+        before, after = _identifier_entries(previous, kind), _identifier_entries(current, kind)
+        gone, new = [before[v] for v in before if v not in after], [after[v] for v in after if v not in before]
+        if not gone and not new:
+            continue
+        changes.append({'field': kind, 'label': label, 'before': [e['value'] for e in before.values()],
+                        'after': [e['value'] for e in after.values()]})
+        if gone:
+            conflicts.append({
+                'key': _key('history', kind, *sorted(e['value'] for e in gone), '>', *sorted(e['value'] for e in new)),
+                'code': 'historical_conflict', 'scope': 'history', 'field': kind, 'label': label,
+                'change': 'changed' if new else 'dropped',
+                'before': [{**e, 'brief_id': previous.get('id')} for e in gone], 'after': new,
+                'detail': f'{label} read earlier is ' + ('replaced by a different value.' if new else 'no longer found.')})
+    return {'changes': changes, 'conflicts': conflicts}
+
+
+def apply_history(brief, previous):
+    """Record a new reading's differences from the one it replaces, and carry forward earlier conflicts that still hold."""
+    if not previous:
+        return
+    diff = compare_briefs(previous, brief)
+    reasons = brief['review']['reasons']
+    have = {r['key'] for r in reasons}
+    for conflict in diff['conflicts']:
+        reasons.append(conflict)
+        have.add(conflict['key'])
+    for old in (previous.get('review') or {}).get('reasons', []):
+        if old.get('scope') != 'history' or old['key'] in have:
+            continue
+        values = set(_identifier_entries(brief, old['field']))
+        after = {e['value'] for e in old.get('after') or []}
+        # Still unresolved while the replacement value stands (or, for a dropped identifier, while it stays absent).
+        if (after and after <= values) or (not after and not {e['value'] for e in old['before']} & values):
+            reasons.append(old)
+            have.add(old['key'])
+    brief['review']['required'] = bool(reasons)
+    brief['changes'] = diff['changes']
+
+
+def _locate_identifiers(norm, text, passages, fields):
+    """Source passage and quote for identifiers that are kept as bare strings (chassis, engine, mobile numbers)."""
+    found = {}
+    for kind in ('chassis', 'engine', 'mobiles'):
+        for value in fields.get(kind) or []:
+            at = norm.find(value)
+            if at >= 0:
+                found[f'{kind}:{value}'] = {'passage': _where(passages, at), 'quote': text[at:at + len(value)],
+                                            'start': at}
+    return found
+
+
+def build_brief(text, filename, passages, tables, declared_status=None):
+    norm = ascii_digits(text)
+    kind = doc_kind(norm, filename)
     fields = chargesheet_fields(text) if kind == 'chargesheet' else extract_fields(text, filename)
     occurred = (fields.get('occurred') or {}).get('value') or {}
     offence_date = (occurred.get('dates') or [None])[0]
@@ -621,19 +957,56 @@ def build_brief(text, filename, passages, tables):
             located[key] = next((p['id'] for p in passages if p['start'] <= value['start'] < p['end']), None)
     for vehicle in fields.get('vehicles', []):  # v3: every identifier can open its exact passage
         vehicle['passage'] = next((p['id'] for p in passages if p['start'] <= vehicle['start'] < p['end']), None)
+    dest = destinations(fields, passages)
+    skip = triage(passages, fields, dest)
+    coverage = facts_coverage(fields, passages, text)
+    placeholders = find_placeholders(norm, text, passages, fields) if kind != 'chargesheet' else []
+    intake = intake_check(declared_status, kind, fields, placeholders)
+    reasons = []
+    for item in placeholders:
+        reasons.append({'key': _key('placeholder', item['field'], item['start']), 'code': 'placeholder', 'scope': 'document',
+                        'field': item['field'], 'label': item['label'] + ' is a placeholder', 'detail': item['why'],
+                        'quote': item['quote'], 'passage': item['passage']})
+    if coverage and not (coverage['contiguous'] and coverage['complete'] and not coverage['unterminated']):
+        why = 'The brief facts have no closing words, so only their first paragraph was read.' if coverage['unterminated'] \
+            else 'The passages do not cover the brief facts without a gap.'
+        reasons.append({'key': _key('coverage', coverage['start']), 'code': 'facts_coverage', 'scope': 'document',
+                        'field': 'brief_facts', 'label': 'Brief facts may be incomplete', 'detail': why,
+                        'passage': coverage['passages'][0] if coverage['passages'] else None})
+    for conflict in document_conflicts(norm, text, passages) if kind == 'fir' else []:
+        reasons.append({'key': _key('document', conflict['field'], *(v['value'] for v in conflict['values'])),
+                        'code': 'document_conflict', 'scope': 'document', 'field': conflict['field'], 'label': conflict['label'] +
+                        ' differs inside this document', 'detail': 'The document prints more than one ' + conflict['label'].lower() + '.',
+                        'values': conflict['values'], 'passage': conflict['values'][0]['sources'][0]['passage']})
+    reasons += intake_reasons(intake)
     return {
         'version': BRIEF_VERSION, 'kind': fields['kind'], 'fields': fields, 'sections': sections,
         'checklist': checklist(fields, sections) if kind != 'chargesheet' else [],
         'missing': chargesheet_gaps(fields) if kind == 'chargesheet' else missing(fields) if kind == 'fir' else [],
         'passages': located,
-        'skip': triage(passages, fields), 'consistency': checks,
+        'skip': skip, 'consistency': checks,
+        # v4
+        'destinations': dest, 'mixed': mixed_passages(passages, fields, dest, skip), 'facts_coverage': coverage,
+        'source_brief': source_brief(fields, passages, text, sections, coverage, norm), 'placeholders': placeholders,
+        'identifier_sources': _locate_identifiers(norm, text, passages, fields), 'intake': intake,
+        'review': {'required': bool(reasons), 'reasons': reasons},
     }
 
 
+def _placeholder_identifier(kind, value):
+    if kind == 'mobile':
+        return bool(regex.fullmatch(r'(\d)\1{9}', value))
+    if kind == 'vehicle':
+        return value.endswith('0000') or value[2:4] == '00'
+    return False
+
+
 def link_keys(brief):
-    """Identifiers that link cases: vehicles, chassis and engine numbers, mobiles, and people's names."""
+    """Identifiers that link cases: vehicles, chassis and engine numbers, mobiles, and people's names.
+
+    v4: a placeholder identifier (a mobile of one repeated digit, a vehicle with a zero district) never links cases."""
     fields = brief['fields']
-    keys = [('vehicle', v['value']) for v in fields.get('vehicles', [])]
+    keys = [('vehicle', v['value']) for v in fields.get('vehicles', []) if not _placeholder_identifier('vehicle', v['value'])]
     keys += [('chassis', v) for v in fields.get('chassis', [])] + [('engine', v) for v in fields.get('engine', [])]
     # An officer's own number (complainant in a police-raid FIR, registering or investigating officer) repeats across
     # every case they file; it is not an investigative link.
@@ -643,7 +1016,7 @@ def link_keys(brief):
         for person in (values if isinstance(values, list) else [values] if values else []):
             if person.get('mobile') and (person.get('rank') or person.get('badge') or key != 'complainant'):
                 officers.add(person['mobile'])
-    keys += [('mobile', v) for v in fields.get('mobiles', []) if v not in officers]
+    keys += [('mobile', v) for v in fields.get('mobiles', []) if v not in officers and not _placeholder_identifier('mobile', v)]
     people = []
     if c := fields.get('complainant'):
         for person in (c['value'] if isinstance(c['value'], list) else [c['value']]):

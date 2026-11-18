@@ -124,7 +124,7 @@ function guidanceView(data, id) {
       (notes.length ? guidanceList(notes.map(safe)) : '') +
       guidanceList(run.routes.map(route => safe(route.type.replaceAll('_', ' ')) +
         (route.rules.length ? ' · ' + route.rules.map(citations).join(' / ') : ' · approved guidance unavailable')))) + '</details>';
-    const findings = run.findings.map(f => {
+    const renderFinding = f => {
       const schedule = f.schedule;
       const details = schedule ? [
         schedule.punishment, schedule.cognizable ? 'Cognizable' : 'Non-cognizable',
@@ -149,8 +149,27 @@ function guidanceView(data, id) {
           ' · ' + citations(row))) +
         guidanceList(f.exceptions.map(item => safe(item.rule.exception + ' · ' + item.assessment.status) +
           ' · ' + citations(item.rule))) + '</details>';
-    }).join('');
-    output += card('Section findings', findings || '<p>No candidate findings.</p>');
+    };
+    // Cited provisions and candidates the checked evidence supports are shown apart from a weak retrieval trace, so a
+    // search hit is not read as legal relevance. Analyses saved before the grouping existed are grouped by outcome.
+    const relevance = f => f.relevance || (citedOnForm(data.brief, f) ? 'cited' :
+      ['possible', 'possible_with_inference'].includes(f.outcome) ? 'supported' : 'weak_trace');
+    const grouped = {cited: [], supported: [], weak_trace: []};
+    run.findings.forEach(f => grouped[relevance(f)].push(f));
+    const traceNote = f => {
+      const row = (run.section_relevance?.weak_trace || []).find(item => item.provision === f.provision.id);
+      return row ? '<p class="hint">Retrieval score ' + safe(row.retrieval_score) + (row.retrieval_rank ? ' · rank ' + safe(row.retrieval_rank) : '') +
+        '. Surfaced by search only: no element is supported by a checked statement.</p>' : '';
+    };
+    output += card('Cited provisions', grouped.cited.length ?
+      '<p class="hint">Cited on the form, by the officer or in a checked statement. Whether the evidence supports each is shown beside it.</p>' +
+      grouped.cited.map(renderFinding).join('') : '<p>No provision was cited.</p>');
+    output += card('Supported candidates', grouped.supported.length ?
+      grouped.supported.map(renderFinding).join('') : '<p>No other section is supported by the checked statements.</p>');
+    if (grouped.weak_trace.length) {
+      output += '<details class="fold"><summary>Weak retrieval trace (' + grouped.weak_trace.length +
+        ') · not suggestions</summary>' + grouped.weak_trace.map(f => traceNote(f) + renderFinding(f)).join('') + '</details>';
+    }
     const legalNotes = data.legal_reviews || [];
     if (!officer || legalNotes.length) {
       output += card('Legal review notes', legalNotes.map(row => '<p>' +
@@ -190,12 +209,20 @@ function guidanceView(data, id) {
           '</div><input name="why:' + key + '" maxlength="1500" value="' + safe(reason) + '" placeholder="' +
           (allowed ? 'Reason (needed if you reject)' : 'Reason (needed to use or reject)') + '"></div>';
       }).join('') + '</div>';
-      const officerFields = (run.fir_fields || []).filter(row =>
-        !['approved_sections', 'offence_date', 'received_at', 'narrative'].includes(row.filled_from));
+      const imported = Boolean(data.imported_fir);
+      // The information-received time comes from the form's police receipt field only. When the form has none, the
+      // officer enters it from the station record and it is recorded as officer-entered.
+      const receiptOnForm = Boolean(data.brief?.fields?.reported?.value?.dates?.length);
+      const officerFields = imported ? [] : (run.fir_fields || []).filter(row =>
+        !['approved_sections', 'offence_date', 'narrative'].includes(row.filled_from) &&
+        (row.filled_from !== 'received_at' || !receiptOnForm));
       const templateNote = run.template_approved === false
         ? '<p class="subtle"><strong>Draft template.</strong> The FIR fields and drafting rules in this knowledge base ' +
           'have not been legally approved. Use the draft for review and practice only.</p>' : '';
-      output += card('Officer review and FIR fields', templateNote + guidanceForm(base, 'draft', 'Save review and prepare draft',
+      output += card(imported ? 'Officer section review' : 'Officer review and FIR fields', (imported ?
+        '<p class="notice">This form already carries a registered FIR. Save your section review, then confirm the ' +
+        'registration for the investigation below. A new FIR is not drafted.</p>' : '') + templateNote +
+        guidanceForm(base, 'draft', imported ? 'Save section review' : 'Save review and prepare draft',
         '<input type="hidden" name="run_id" value="' + safe(run.id) + '">' + decisions +
         (pilot ? '' : (() => {
           // v3: a saved addition outside the findings comes back pre-filled, so saving the FIR fields keeps it.
@@ -213,13 +240,49 @@ function guidanceView(data, id) {
             (!saved && hint ? '<small class="prefill">Suggested from ' + safe(hint.source) + '. Check and edit before saving.</small>' : '') +
             '</label>';
         }).join('')));
+      const form = data.imported_fir;
+      if (form && data.review?.run_id === run.id) {
+        const sections = (form.sections || []).map(s => s.label).join(', ');
+        output += card('Confirm the registered FIR on this form',
+          '<p>The form shows an existing registration: <strong>' + safe(form.crime_number) + '</strong>' +
+          (form.police_station ? ' · ' + safe(form.police_station) : '') + (sections ? ' · ' + safe(sections) : '') +
+          '. Confirming links it to your saved section review so the investigation can start. It does not register a new FIR.</p>' +
+          (form.police_receipt ? '<p>Information received · ' + safe(form.police_receipt.value) + ' (' + safe(form.police_receipt.source) + ')</p>' :
+            '<p class="notice">The form does not state the date and time of the report. Enter the registration time from the station record.</p>') +
+          guidanceForm(base, 'confirm-registration', 'Confirm registration',
+            '<input type="hidden" name="review_id" value="' + safe(data.review.id) + '">' +
+            '<label class="field">FIR number as printed on the form<input name="fir_number" maxlength="100" required value="' +
+            safe(form.crime_number) + '"></label>' +
+            '<label class="field">Registration time (local)' + (form.police_receipt?.date ? ', only if different from the form' : '') +
+            '<input name="registered_at" type="datetime-local"' + (form.police_receipt?.date ? '' : ' required') + '></label>'));
+      } else if (form) {
+        output += '<p class="notice">Save your section review to confirm the registration printed on this form.</p>';
+      }
     }
+  }
+  if (data.draft_legacy && !data.registration) {
+    output += '<p class="notice">The saved draft was prepared by an earlier version and cannot be approved. Save the section ' +
+      'review again to prepare a new draft.</p>';
   }
   if (draft && (currentDraft || data.registration)) {
     const narrative = guidanceList(draft.narrative.map(row => safe(row.text) +
       ' <small>' + safe(row.claim_ids.join(', ') + (row.order_known ? '' : ' · sequence unconfirmed')) + '</small>'));
-    const values = guidanceList(draft.fields.filter(row => row.basis !== 'narrative').map(row =>
-      safe(row.rule.field) + ' · ' + (row.value ? guidanceText(row.value) : 'Officer input needed')));
+    const sourceOf = s => s.source || ({checked_timeline: 'Checked timeline', case_brief: 'Case brief',
+      officer_confirmed: 'Officer-confirmed date'}[s.basis] || s.basis);
+    const untrusted = data.registration_untrusted || {};
+    const values = guidanceList((draft.fields || []).filter(row => row.basis !== 'narrative').map(row =>
+      safe(row.rule.field) + ' · ' + (row.value ? guidanceText(row.value) : 'Officer input needed') +
+      (row.value && row.source ? ' <small>' + safe(sourceOf(row.source)) + '</small>' :
+        row.value && row.basis === 'officer' ? ' <small>entered by the officer</small>' : '') +
+      (untrusted[row.rule.id] ? ' <small class="notice">Not carried forward · ' + safe(untrusted[row.rule.id]) + '</small>' : '')));
+    const occurrence = draft.occurrence ? '<p>Occurrence · ' + safe((draft.occurrence.start === draft.occurrence.end ?
+      draft.occurrence.start : draft.occurrence.start + ' to ' + draft.occurrence.end) + ' (' + sourceOf(draft.occurrence) + ')') + '</p>' : '';
+    const registrationNotes = data.registration ? (data.registration.source === 'imported_registered_fir' ?
+      '<p class="notice">Imported registered FIR, confirmed by ' + safe(data.registration.officer) + ' against the saved section review. ' +
+      'The registration was not made again in SPANDAN' + (data.registration.registered_time_basis === 'form_receipt_field' ?
+        '; its time is the form’s date and time of report.' : '.') + '</p>' : '') +
+      ((data.registration.discrepancies || []).length ? '<p class="notice">Differences from the form: ' + safe(
+        data.registration.discrepancies.map(item => (item.section || item.detail || item.kind).replaceAll('_', ' ')).join('; ')) + '</p>' : '') : '';
     const version = '<input type="hidden" name="draft_id" value="' + safe(draft.id) + '">';
     let actions = '';
     if (officer && (data.registration || approved)) {
@@ -239,9 +302,28 @@ function guidanceView(data, id) {
       : currentDraft && !draft.missing.length ? '<p class="notice">Ready for approval. An approver checks the draft before registration.</p>'
       : '<p class="notice">Complete the items listed at the end of the draft, then save the review again.</p>';
     output += card(data.registration ? 'Registered FIR · ' + safe(data.registration.fir_number) : 'FIR working draft',
-      standing + (gaps.length ? '<p class="notice">The saved analysis has no report checklist for ' +
+      standing + registrationNotes + occurrence + (gaps.length ? '<p class="notice">The saved analysis has no report checklist for ' +
         safe(gaps.join(', ')) + '. Review the section analysis before approval and registration.</p>' : '') +
       values + narrative + guidanceList(draft.missing.map(safe)) + actions);
+  }
+  if (data.registration) {
+    // The registered FIR is frozen. Later discrepancies and sourced supplements are recorded beside it, never over it.
+    const supplements = data.registration_supplements || [];
+    const fieldChoices = [...new Map([...(draft?.fields || []).map(f => f.rule), ...(run?.fir_fields || [])]
+      .map(rule => [rule.id, rule])).values()];
+    output += card('Discrepancies and supplements', (supplements.length ? guidanceList(supplements.map(item =>
+      safe(timestamp(item.created_at) + ' · ' + item.officer + ' · ' + item.kind + ' · ' + item.detail) +
+      guidanceList(Object.entries(item.corrections || {}).map(([key, change]) =>
+        safe(key + ' → ' + change.value + ' (source: ' + change.source + ')'))))) :
+      '<p>None recorded. The registered FIR stays as it was filed.</p>') + (officer ? guidanceForm(base,
+      'registration-supplement', 'Record', '<label class="field">Type<select name="kind">' +
+      '<option value="discrepancy">Discrepancy (note only)</option><option value="supplement">Sourced supplement</option></select></label>' +
+      '<label class="field">What differs, and why<textarea name="detail" maxlength="2000" required></textarea></label>' +
+      (fieldChoices.length ? '<details class="fold"><summary>Supplement: field and value</summary>' +
+        '<label class="field">Field<select name="field"><option value="">Choose a field</option>' + fieldChoices.map(rule =>
+          '<option value="' + safe(rule.id) + '">' + safe(rule.field) + '</option>').join('') + '</select></label>' +
+        '<label class="field">Corrected value<textarea name="value" maxlength="2000"></textarea></label>' +
+        '<label class="field">Source of the correction<input name="source" maxlength="500"></label></details>' : '')) : ''));
   }
   if (data.registration && officer) {
     output += card('Registration feedback', guidanceForm(base, 'registration-feedback', 'Save note',
@@ -294,6 +376,17 @@ async function submitGuidance(form, data) {
   } else if (action === 'registration-feedback') {
     body.kind = data.get('kind');
     body.detail = data.get('detail');
+  } else if (action === 'registration-supplement') {
+    body.kind = data.get('kind');
+    body.detail = data.get('detail');
+    body.corrections = {};
+    if (body.kind === 'supplement') {
+      body.corrections[data.get('field')] = {value: data.get('value'), source: data.get('source')};
+    }
+  } else if (action === 'confirm-registration') {
+    body.review_id = data.get('review_id');
+    body.fir_number = data.get('fir_number');
+    body.registered_at = data.get('registered_at') ? new Date(data.get('registered_at')).toISOString() : null;
   } else {
     body.draft_id = data.get('draft_id');
     if (action === 'register') {

@@ -15,6 +15,8 @@ import regex
 import httpx
 from pypdf import PdfReader
 
+from .inference import serialized_inference
+
 MAX_UPLOAD = 10 * 1024 * 1024
 MAX_TEXT = 60_000
 MAX_PASSAGE = 750
@@ -145,6 +147,7 @@ def _readable_ocr(text, language):
         for script in {entry[2] for entry in OCR_LANGUAGES.values()})
 
 
+@serialized_inference
 def _vision_ocr(path, language):
     model = os.environ.get('SPANDAN_OCR_MODEL', '')
     if not model or model.endswith('-cloud') or ':cloud' in model or path.stat().st_size > MAX_UPLOAD:

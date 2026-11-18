@@ -4,7 +4,7 @@ import json
 import hashlib
 import re
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -226,6 +226,7 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
     result = {'graph_version': graph['version'], 'kb_version': version, 'kb_digest': fingerprint, 'incident': incident,
               'pipeline_version': VERSION, 'nli_version': NLI_REVISION, 'law_gate': gate,
               'findings': [], 'questions': [], 'retrieval': [], 'model_calls': [],
+              'section_relevance': {'cited': [], 'supported': [], 'weak_trace': []},
               'special_laws': [], 'similar_cases': [], 'routes': [], 'jurisdiction': jurisdiction}
     if gate['status'] != 'in_scope':
         if gate.get('question'):
@@ -248,9 +249,14 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
     units = build_units(provisions, schedules, elements, rows('corpus/chunks.jsonl'), section_targets)
     queries = [(e['claim_id'], claims[e['claim_id']]['quote']) for e in events]
     supplied = set(exact)
+    in_statements = set()
     for claim in claims.values():
-        supplied.update(re.findall(r'\bBNS\s*[: ]\s*(\d+[A-Za-z]?)', claim['quote'], re.I))
+        in_statements.update(re.findall(r'\bBNS\s*[: ]\s*(\d+[A-Za-z]?)', claim['quote'], re.I))
+    supplied.update(in_statements)
     exact_targets = {key for key in schedules if key in supplied or provisions[key]['section'] in supplied}
+    # A provision somebody cited (the officer, or a checked statement) is separate from one only retrieval surfaced.
+    cited_by = {key: 'officer' if {key, provisions[key]['section']} & set(exact) else 'statement'
+                for key in exact_targets}
     # Hybrid retrieval (BM25 + dense, fused over the incident's claims), then element-coverage re-ranking.
     ordered, fused, result['retrieval'], result['semantic_search'] = rank(
         queries or [(None, '')], units, exact_targets, models)
@@ -329,6 +335,7 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
     result['similar_cases'] = [row for _, row in sorted(similar, key=lambda pair: (
         not pair[1]['sections_confirmed_by_expert'], pair[1]['outcome'] == 'unknown', -pair[0], pair[1]['case_id']))[:5]]
     result['questions'] = list(dict.fromkeys(result['questions']))
+    result['section_relevance'] = section_relevance(result['findings'], cited_by, fused, ordered)
     result['routes'] = routing(result['findings'], rows('procedure/procedure_rules.jsonl'), jurisdiction)
     # Pilot releases contain approved rows only (see load_release). A demo may use a draft template, which the
     # workspace labels as not legally approved.
@@ -337,6 +344,30 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
                                 if r['status'] in ('approved', 'draft', 'ready_for_review')]
     result['template_approved'] = all(r['status'] == 'approved' for r in result['fir_fields'] + result['drafting_rules'])
     return result
+
+
+def section_relevance(findings, cited_by, fused, ordered=()):
+    """Sort the findings into provisions somebody cited, candidates the checked evidence supports, and a weak
+    retrieval trace (surfaced by search or a neighbouring section, with no supported element set).
+
+    Each finding is also tagged with its group in finding['relevance']. Only the first two groups are suggestions;
+    the weak trace is shown as a trace so that a search hit is not read as legal relevance."""
+    peak = max((fused or {}).values(), default=0) or 1
+    rank = {key: n for n, key in enumerate(ordered, 1)}
+    groups = {'cited': [], 'supported': [], 'weak_trace': []}
+    for finding in findings:
+        key = finding['provision']['id']
+        supported = finding['outcome'] in POSSIBLE
+        group = 'cited' if key in cited_by else 'supported' if supported else 'weak_trace'
+        finding['relevance'] = group
+        row = {'provision': key, 'outcome': finding['outcome'], 'supported': supported}
+        if group == 'cited':
+            row['cited_by'] = cited_by[key]
+        if group == 'weak_trace':
+            row.update(retrieval_score=round((fused or {}).get(key, 0) / peak, 4), retrieval_rank=rank.get(key),
+                       reason=finding['reason'])
+        groups[group].append(row)
+    return groups
 
 
 def routing(findings, rules, jurisdiction):
@@ -360,12 +391,167 @@ def routing(findings, rules, jurisdiction):
     return route
 
 
-def draft(graph, analysis, sections, officer_fields):
+DRAFT_SCHEMA = 3
+"""Drafts prepared before schema 3 took the information-received time from the upload time and reduced the
+occurrence interval to one date. They are never carried into a new approval; see untrusted_fields."""
+
+FACT_KEYS = ('kind', 'value', 'source', 'document_id', 'passage_id', 'status')
+NARRATIVE_FACT_KINDS = frozenset({'event', 'statement', 'claim'})
+
+
+def accepted_facts(facts):
+    """Evidence facts the evidence module accepted. Contract: kind, value, source, document_id, passage_id, status.
+
+    A fact that is not accepted, or lacks any contract key, is ignored rather than guessed at."""
+    out, seen = [], set()
+    for fact in facts or ():
+        if not isinstance(fact, dict) or fact.get('status') != 'accepted':
+            continue
+        row = {key: '' if fact.get(key) is None else str(fact[key]).strip() for key in FACT_KEYS}
+        identity = (row['kind'], row['value'], row['document_id'], row['passage_id'])
+        if all(row.values()) and identity not in seen:
+            seen.add(identity)
+            out.append(row)
+    return out
+
+
+def police_receipt(brief=None, facts=None):
+    """When the police received the information, read from the police receipt field only.
+
+    The sources are an accepted evidence fact of kind police_receipt, or the form's date-and-time-of-report field
+    (ગુ.જા.તા.ટા.) in the case brief. The time a file was uploaded or imported, and the registration time, are
+    different events and are never used here. Returns None when neither source states it."""
+    for fact in accepted_facts(facts):
+        if fact['kind'] == 'police_receipt':
+            return {'value': fact['value'], 'basis': 'evidence_fact', 'source': fact['source'],
+                    'document_id': fact['document_id'], 'passage_id': fact['passage_id']}
+    reported = ((brief or {}).get('fields') or {}).get('reported') or {}
+    stated = reported.get('value') or {}
+    dates, times = stated.get('dates') or [], stated.get('times') or []
+    if not dates:
+        return None
+    return {'value': dates[0] + (' ' + times[0] if times else ''), 'basis': 'police_receipt_field',
+            'source': 'Case brief · date and time of report', 'quote': reported.get('quote'),
+            'date': dates[0], 'time': times[0] if times else None}
+
+
+def _instant(text):
+    value = datetime.fromisoformat(text)
+    return value if value.tzinfo else value.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+
+
+def interval_text(interval):
+    start, end = (interval[key].replace('T', ' ') for key in ('start', 'end'))
+    return start if start == end else f'{start} to {end}'
+
+
+def occurrence_interval(graph, claims, gate, brief=None, scoped=False):
+    """The offence's start and end, kept as an interval rather than collapsed to one date.
+
+    Checked timeline events of the selected claims come first. Without them, the form's offence field is used,
+    unless the analysis is scoped to one incident (the form cannot be assigned to that incident). The last resort is
+    the single date the law gate settled on."""
+    spans = [(event['time']['start'], event['time']['end'], event['claim_id']) for event in graph['events']
+             if event['claim_id'] in claims and event['polarity'] == 'affirmed'
+             and (event.get('time') or {}).get('start') and event['time'].get('end')]
+    if spans:
+        start = min(spans, key=lambda span: _instant(span[0]))[0]
+        end = max(spans, key=lambda span: _instant(span[1]))[1]
+        return {'start': start, 'end': end, 'basis': 'checked_timeline',
+                'claim_ids': list(dict.fromkeys(span[2] for span in spans))}
+    occurred = ((brief or {}).get('fields') or {}).get('occurred') or {}
+    stated = occurred.get('value') or {}
+    dates, times = stated.get('dates') or [], stated.get('times') or []
+    if dates and not scoped:
+        first, last = min(dates), max(dates)
+        start = first + (' ' + times[0] if times else '')
+        if first != last:
+            end = last + (' ' + times[-1] if len(times) > 1 else '')
+        elif len(times) > 1:
+            end = first + ' ' + times[-1]
+        else:
+            end = start
+        return {'start': start, 'end': end, 'basis': 'case_brief', 'claim_ids': [], 'quote': occurred.get('quote')}
+    day = gate['offence_date']
+    return {'start': day, 'end': day, 'basis': gate.get('date_basis', 'law_gate'), 'claim_ids': []}
+
+
+def _same_words(a, b):
+    return ' '.join(a.split()).casefold() == ' '.join(b.split()).casefold()
+
+
+def fact_narrative(facts, claims, ordered, graph, incident):
+    """Narrative rows from accepted evidence facts only. A row that matches a cleared claim keeps that claim id.
+
+    Within a selected incident a fact that matches none of its claims is left out, because it cannot be linked."""
+    unordered = {e['claim_id'] for e in graph['events'] if e['unordered']}
+    rows = []
+    for fact in facts:
+        if fact['kind'] not in NARRATIVE_FACT_KINDS:
+            continue
+        match = next((i for i, c in claims.items()
+                      if str(c.get('document_id')) == fact['document_id'] and str(c.get('passage_id')) == fact['passage_id']
+                      and (_same_words(c['quote'], fact['value']) or fact['value'] in c['quote'])), None)
+        if match is None and incident:
+            continue
+        who = claims[match]['reporter'] if match else None
+        rows.append({'text': f"{who} states: “{fact['value']}”" if who else f"“{fact['value']}” ({fact['source']})",
+                     'claim_ids': [match] if match else [], 'quote': fact['value'],
+                     'order_known': bool(match) and match not in unordered, 'source': fact['source'],
+                     'document_id': fact['document_id'], 'passage_id': fact['passage_id'], 'fact_kind': fact['kind']})
+    position = {claim_id: n for n, claim_id in enumerate(ordered)}
+    rows.sort(key=lambda row: position.get(row['claim_ids'][0], len(position)) if row['claim_ids'] else len(position))
+    return rows
+
+
+def untrusted_fields(frozen):
+    """FIR field ids in an older frozen draft whose values cannot be trusted, with the reason.
+
+    A frozen registration is never rewritten. These values are simply not copied into anything new."""
+    if not frozen or frozen.get('draft_schema', 0) >= DRAFT_SCHEMA:
+        return {}
+    out = {}
+    for field in frozen.get('fields', []):
+        rule = field.get('rule') or {}
+        if rule.get('filled_from') == 'received_at' and field.get('basis') == 'received_at':
+            out[rule['id']] = 'The receipt time was the upload time, not the police receipt field.'
+        elif rule.get('filled_from') == 'offence_date':
+            out[rule['id']] = 'The occurrence interval was reduced to a single date.'
+    return out
+
+
+def effective_fields(frozen, supplements=()):
+    """Frozen FIR field values with later supplements laid over them, each value labelled with where it came from.
+
+    Untrusted legacy values are dropped. A supplement (oldest first) replaces a field's value only in this view;
+    the frozen draft itself is unchanged."""
+    blocked = untrusted_fields(frozen)
+    values = {}
+    for field in (frozen or {}).get('fields', []):
+        rule_id = field['rule']['id']
+        if field.get('value') and rule_id not in blocked:
+            values[rule_id] = {'value': field['value'], 'basis': 'registered', 'untrusted': None}
+    for supplement in supplements:
+        for rule_id, change in (supplement.get('corrections') or {}).items():
+            values[rule_id] = {'value': change['value'], 'basis': 'supplement', 'supplement_id': supplement.get('id'),
+                               'source': change.get('source'), 'untrusted': None}
+    return values
+
+
+def draft(graph, analysis, sections, officer_fields, brief=None, facts=None):
+    """The FIR working draft.
+
+    brief: the case brief record. Only its police-receipt field supplies the information-received time.
+    facts: evidence facts (see accepted_facts). When given, the narrative is built from accepted facts only; when
+    None (the evidence module is not available) it is built from the cleared claims as before."""
     claims = cleared(graph)
-    if analysis.get('incident'):
-        claims = {key: claims[key] for key in analysis['incident']['claim_ids']}
-    if not claims:
-        raise ValueError('The case has no cleared claims.')
+    incident = analysis.get('incident')
+    if incident:
+        claims = {key: claims[key] for key in incident['claim_ids']}
+    accepted = accepted_facts(facts) if facts is not None else None
+    if not claims and not accepted:
+        raise ValueError('The case has no accepted evidence facts.' if accepted is not None
+                         else 'The case has no cleared claims.')
     events = {event['id']: event['claim_id'] for event in graph['events'] if event['claim_id'] in claims}
     incoming = Counter()
     outgoing = defaultdict(list)
@@ -382,27 +568,42 @@ def draft(graph, analysis, sections, officer_fields):
             incoming[successor] -= 1
             if not incoming[successor]:
                 queue.append(successor)
-    narratives = [{'text': f"{claims[i]['reporter']} states: “{claims[i]['quote']}”",
-                   'claim_ids': [i], 'quote': claims[i]['quote'],
-                   'order_known': any(e['claim_id'] == i and not e['unordered'] for e in graph['events'])}
-                  for i in dict.fromkeys([*ordered, *claims])]
+    if accepted is None:
+        narratives = [{'text': f"{claims[i]['reporter']} states: “{claims[i]['quote']}”",
+                       'claim_ids': [i], 'quote': claims[i]['quote'],
+                       'order_known': any(e['claim_id'] == i and not e['unordered'] for e in graph['events'])}
+                      for i in dict.fromkeys([*ordered, *claims])]
+        narrative_ids = list(claims)
+    else:
+        narratives = fact_narrative(accepted, claims, list(dict.fromkeys(ordered)), graph, incident)
+        if not narratives:
+            raise ValueError('No accepted evidence fact is available for the FIR narrative.')
+        narrative_ids = list(dict.fromkeys(i for row in narratives for i in row['claim_ids']))
+    receipt = police_receipt(brief, facts)
+    interval = occurrence_interval(graph, claims, analysis['law_gate'], brief, scoped=bool(incident))
     values = {
         'approved_sections': (sections, []),
-        'offence_date': (analysis['law_gate']['offence_date'], []),
-        'received_at': (graph['case']['received_at'], []),
-        'narrative': ([row['text'] for row in narratives], list(claims)),
+        'offence_date': (interval_text(interval), interval['claim_ids']),
+        'narrative': ([row['text'] for row in narratives], narrative_ids),
     }
+    if receipt:
+        values['received_at'] = (receipt['value'], [])
     locations = [(event['place'], event['claim_id']) for event in graph['events']
                  if event['claim_id'] in claims and event.get('place') and event['polarity'] == 'affirmed'
-                 and (not analysis.get('incident') or event['id'] == analysis['incident']['anchor_event'])]
+                 and (not incident or event['id'] == incident['anchor_event'])]
     if locations and len({place for place, _ in locations}) == 1:
         values['occurrence_place'] = (locations[0][0], list(dict.fromkeys(i for _, i in locations)))
+    provenance = {'received_at': receipt, 'offence_date': interval}
     fields = []
     for row in sorted(analysis['fir_fields'], key=lambda item: item['order']):
         value, ids = values.get(row['filled_from'], (None, []))
         officer_value = officer_fields.get(row['id'])
         fields.append({'rule': row, 'value': value if value is not None else officer_value,
-                       'claim_ids': ids, 'basis': row['filled_from'] if value is not None else 'officer'})
+                       'claim_ids': ids, 'basis': row['filled_from'] if value is not None else 'officer',
+                       'source': provenance.get(row['filled_from']) if value is not None else None})
     return {'output_language': 'en', 'fields': fields, 'sections': sections, 'narrative': narratives,
             'missing': [f['rule']['if_missing'] for f in fields if f['rule']['required'] and not f['value']],
-            'check': 'exact_claim_quotes', 'drafting_rules': analysis['drafting_rules']}
+            'check': 'exact_claim_quotes' if accepted is None else 'accepted_evidence_facts',
+            'narrative_basis': 'cleared_claims' if accepted is None else 'accepted_facts',
+            'draft_schema': DRAFT_SCHEMA, 'occurrence': interval, 'police_receipt': receipt,
+            'drafting_rules': analysis['drafting_rules']}

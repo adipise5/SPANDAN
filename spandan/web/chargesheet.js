@@ -10,6 +10,22 @@ function reportChecks(draft, stale) {
       (items.length ? guidanceList(items.map(safe)) : '') + '</details>').join('');
 }
 
+// What the report depends on that changed after registration: section findings, touched tasks, task prerequisites
+// that no longer hold, and supplements to the registered FIR. Shared with the supervision view.
+function changedDependencyList(changes) {
+  if (!changes?.length) return '<p>No changed dependencies recorded.</p>';
+  return guidanceList(changes.map(change => {
+    if (change.kind === 'section') {
+      return safe('After ' + change.update + ' · ' + change.section + ' · ' + (change.before || 'not assessed') +
+        ' → ' + (change.after || 'not assessed')) +
+        guidanceList([...change.elements, ...change.schedule, ...change.exceptions].map(safe));
+    }
+    if (change.kind === 'tasks') return safe('After ' + change.update + ' · tasks touched') + guidanceList(change.steps.map(safe));
+    if (change.kind === 'step_dependency') return safe(change.step + ' · ' + change.detail);
+    return safe('Supplement to the registered FIR · ' + change.detail) + guidanceList(change.fields.map(safe));
+  }));
+}
+
 function reportBlockerList(blockers, id) {
   if (!blockers.length) return '';
   return '<div id="report-evidence"><h3>Actions for this report</h3><ul>' + blockers.map(blocker => {
@@ -141,6 +157,8 @@ function chargesheetView(data, id) {
       investigationForm(base + '/approve', 'approve', 'Approve this exact report',
         '<input type="hidden" name="draft_id" value="' + safe(draft.id) + '">').replace('data-form="investigation"', 'data-form="chargesheet"') : '') +
     '</div></section>';
+  page += '<section class="card"><div class="card-title"><h2>Changed since registration</h2></div><div class="card-body">' +
+    changedDependencyList(data.changed_dependencies) + '</div></section>';
   if (approved && !stale) return page;
   page += '<section class="card"><div class="card-title"><h2>' + (data.approval ? 'Supplementary report' : 'Working report') +
     '</h2></div><div class="card-body"><form data-form="chargesheet" data-action="draft" data-url="' + base + '/draft">' +

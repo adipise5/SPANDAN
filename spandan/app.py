@@ -261,12 +261,14 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
 
     @app.get('/api/status')
     def status(request: Request):
+        from .build_info import application_revision
         models = request.app.state.models
         available = models.inventory()
         required = list(dict.fromkeys((models.a, models.b)))
         nli = all((NLI_DIR / file).is_file() for file in NLI_FILES)
         configured = models_available(models, available)
         return {'ready': nli and configured and all(model in available for model in required),
+                'application_revision': application_revision(),
                 'models': [{'name': model, 'ready': model in available} for model in required],
                 'nli': nli, 'single_model': single_model(models), 'validator_version': VALIDATOR_VERSION,
                 'capabilities': {'typed_intake': True, 'ocr': bool(shutil.which('tesseract')),

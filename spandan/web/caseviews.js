@@ -6,21 +6,44 @@ const trustLabels = {
   checked: ['pass', 'Checked English'],
   draft: ['running', 'Draft English · not verified yet'],
   waiting: ['queued', 'Waiting for translation'],
-  form: ['form', 'Form line · read into the brief'],
+  form: ['form', 'Form line · not translated'],
 };
+
+// v4: the exact brief fields a line was read into, with the words each came from, in place of a generic label.
+function destinationList(p) {
+  const items = p.destinations || [];
+  if (!items.length) return '';
+  return '<ul class="dest-list" aria-label="Brief fields read from this line">' + items.map(d => '<li><span class="dest">' + safe(d.label) +
+    '</span>' + (d.quotes && d.quotes.length ? ' <q dir="auto" lang="gu">' + safe(excerpt(d.quotes[0], 80)) + '</q>' : '') + '</li>').join('') + '</ul>';
+}
 
 function englishCell(p, docId) {
   const [cls, label] = p.english_status === 'waiting' && p.status === 'unresolved' ?
     ['queued', 'No checked English'] : trustLabels[p.english_status] || trustLabels.waiting;
   const review = ['clarify', 'unresolved'].includes(p.status);
-  const body = p.english_status === 'form' ? '<p class="subtle">The brief above holds this line. Send it for translation from Complaint text if it says more.</p>' :
+  const where = (p.destinations || []).map(d => d.label).join(', ');
+  const body = p.english_status === 'form' ?
+    '<p class="subtle">' + safe(where ? 'Read into: ' + where + '. It is not translated.' :
+      (p.reason || 'Read into the brief by rules.') + ' It is not translated.') +
+      ' <a href="' + passageUrl(docId, p.id) + '">Open the line to send it for translation</a> if it says more.</p>' :
     p.english ? '<p dir="auto">' + safe(p.english) + '</p>' :
       '<p class="subtle">' + (review ? 'Open the passage for the review record.' :
         'The models have not reached this line yet.') + '</p>';
   return '<div class="tx-english ' + safe(p.english_status) + '"><span class="status ' + cls + '">' + safe(label) + '</span>' +
+    (p.mixed ? ' <span class="status clarify" title="' + safe(p.mixed.reason) + '">Fields read · rest still checked</span>' : '') +
     (review ? ' <a class="status clarify" href="' + passageUrl(docId, p.id) + '">' +
       (p.status === 'unresolved' ? 'Left open by an officer →' : 'Needs your review →') + '</a>' : '') + body +
     (review && p.reason ? '<p class="warn">' + safe(p.reason) + '</p>' : '') + '</div>';
+}
+
+// One continuous text per document: the original and the English run side by side in reading order, each line keeps
+// its number and the brief fields it fed, and the brief facts are marked where they begin and end.
+function readerBlock(doc, p) {
+  return '<div class="reader-block' + (p.brief_facts ? ' facts' : '') + (p.status === 'form' ? ' form' : '') + '" id="line-' + safe(doc.id) + '-' + safe(p.id) + '">' +
+    '<div class="reader-original"><a class="tx-id" href="' + passageUrl(doc.id, p.id) + '" aria-label="Open line ' + safe(p.id) + '">' + safe(p.id) + '</a>' +
+    (p.brief_facts ? '<span class="status form">Brief facts</span>' : '') +
+    '<p dir="auto"' + (p.language === 'gu' ? ' lang="gu"' : '') + '>' + safe(p.effective_source || p.source) + '</p>' + destinationList(p) + '</div>' +
+    '<div class="reader-english">' + englishCell(p, doc.id) + '</div></div>';
 }
 
 function caseEnglishView(data, id) {
@@ -34,22 +57,20 @@ function caseEnglishView(data, id) {
     .find(p => p.status === (review ? 'clarify' : 'unresolved'));
   const summary = '<p class="tx-summary">' + [
     counts.checked + ' lines in checked English', counts.draft ? counts.draft + ' in draft English' : '',
-    counts.waiting ? counts.waiting + ' waiting' : '', counts.form ? counts.form + ' form lines in the brief' : '',
+    counts.waiting ? counts.waiting + ' waiting' : '', counts.form ? counts.form + ' form lines read into brief fields' : '',
     review ? review + ' need your review' : '', unresolved ? unresolved + ' left open by an officer' : ''
   ].filter(Boolean).join(' · ') + '</p>';
   const sections = docs.map(doc => '<section class="card tx-doc"><div class="card-title"><h2>' +
     safe(doc.id === id ? 'Complaint' : 'Statement of ' + (doc.reporter || 'a witness')) + '</h2><p>' + safe(doc.filename) +
     ' · received ' + safe(timestamp(doc.received_at)) + ' · <a href="#documents/' + safe(id) + '">see the file</a></p></div>' +
-    '<div class="card-body"><div class="tx-grid" role="table" aria-label="Original and English, line by line">' +
-    '<div class="tx-row tx-head" role="row"><span role="columnheader">Line</span><span role="columnheader">Original</span><span role="columnheader">English</span></div>' +
-    doc.passages.map(p => '<div class="tx-row" role="row"><a class="tx-id" role="cell" href="' + passageUrl(doc.id, p.id) + '">' + safe(p.id) +
-      '</a><div class="tx-original" role="cell"><p dir="auto">' + safe(p.effective_source || p.source) + '</p></div><div role="cell">' +
-      englishCell(p, doc.id) + '</div></div>').join('') + '</div></div></section>').join('');
+    '<div class="card-body"><div class="reader" role="group" aria-label="Original and English, in reading order">' +
+    '<div class="reader-head"><span>Original</span><span>English</span></div>' +
+    doc.passages.map(p => readerBlock(doc, p)).join('') + '</div></div></section>').join('');
   return '<div class="heading"><div><h1>Brief and English</h1><p>Everything the case says, read from the form and translated line by line. ' +
     'Only lines marked <strong>Checked English</strong> have passed every check.</p></div></div>' + summary +
     '<div class="actions">' + caseAction('brief', id + '/english', 'Read original and English') +
     (first ? caseAction('case', first.docId + '/' + first.id, review ? 'Open first issue' : 'Open first passage left open') : '') +
-    '</div>' + briefView(data.brief, id) + '<h2 class="section-heading" id="english">The case in English</h2>' + sections;
+    '</div>' + briefView(data.brief, id, false, data.evidence) + '<h2 class="section-heading" id="english">The case in English</h2>' + sections;
 }
 
 const kb = size => size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB';

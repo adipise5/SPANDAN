@@ -12,8 +12,9 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from .component3_api import Input, save
+from .component3_api import Input, get_record, save
 from .investigation import user
+from .validation import VALIDATOR_VERSION
 
 router = APIRouter(prefix='/api/cases/{case_id}')
 
@@ -41,7 +42,8 @@ def english_for(status, result):
     if not result:
         return None, 'waiting'
     if status == 'pass':
-        return result.get('checked_english'), 'checked'
+        trust = 'checked' if result.get('validator_version') == VALIDATOR_VERSION else 'draft'
+        return result.get('checked_english'), trust
     attempt = (result.get('attempts') or [{}])[-1]
     drafts = [text for text in (attempt.get('translations') or {}).values() if text]
     if status == 'form':
@@ -55,9 +57,15 @@ def translation(request: Request, case_id: str):
     with request.app.state.store.connection() as conn:
         conn.execute('BEGIN')
         documents = case_documents(conn, case_id)
+        # v4: the continuous reader names the exact brief fields each line was read into (the brief only describes
+        # the complaint itself, so statements carry none).
+        brief = get_record(conn, case_id, 'case_brief') or {}
+        destinations, mixed = brief.get('destinations') or {}, brief.get('mixed') or {}
+        facts = set((brief.get('facts_coverage') or {}).get('passages') or [])
         out = []
         for doc in documents:
             passages = []
+            own = doc['id'] == case_id
             for row in conn.execute('SELECT id, page, source, effective_source, status, result FROM passages '
                                     'WHERE document_id=? ORDER BY ordinal', (doc['id'],)):
                 result = json.loads(row['result']) if row['result'] else None
@@ -66,7 +74,10 @@ def translation(request: Request, case_id: str):
                                  'effective_source': row['effective_source'], 'status': row['status'],
                                  'english': english, 'english_status': trust,
                                  'language': ((result or {}).get('language') or {}).get('language'),
-                                 'reason': (result or {}).get('reason') if row['status'] in ('clarify', 'unresolved', 'form') else None})
+                                 'reason': (result or {}).get('reason') if row['status'] in ('clarify', 'unresolved', 'form') else None,
+                                 'destinations': destinations.get(row['id'], []) if own else [],
+                                 'mixed': mixed.get(row['id']) if own else None,
+                                 'brief_facts': own and row['id'] in facts})
             out.append({**{k: doc[k] for k in ('id', 'filename', 'reporter', 'received_at')}, 'passages': passages})
     return {'documents': out}
 

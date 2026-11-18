@@ -26,6 +26,7 @@ function supervisionPreview(draft, caseId) {
       '<p>' + safe(item.note) + '</p><p>Supporting material</p>' + guidanceList(item.supporting.map(claim)) +
       '<p>Contrary material</p>' + guidanceList(item.contrary.map(claim)) +
       '<p>' + safe('Exhibits · ' + item.exhibits.join(', ')) + '</p></details>').join('') +
+    '<h3>Changed dependencies since registration</h3>' + changedDependencyList(draft.changed_dependencies) +
     '<h3>Annexures</h3>' + guidanceList(draft.annexures.map(item => '<a href="/api/cases/' +
       safe(caseId) + '/investigation/evidence/' + safe(item.id) + '">' + safe(item.filename) + '</a> · ' +
       safe(item.sha256))) + '</details>';

@@ -4,12 +4,16 @@ import unicodedata
 
 import regex
 
+from .brief import registration_numbers
+
 from .intake import MAX_PASSAGE, script_spans
 from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, Review, Translation, models_available,
                      single_model)
-from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, value_anchors
+from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, value_anchors
 
-VALIDATOR_VERSION = 'typed-validator-v2'
+# v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
+# neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
+VALIDATOR_VERSION = 'typed-validator-v3'
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
 LANGUAGE_MINIMUM = 0.85
 LANGUAGES = {'en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or',
@@ -111,7 +115,9 @@ REVIEW_PROMPT = (
     'You independently check a translation of one passage from an Indian police document into English. '
     'Compare meaning, not style or word order. Report an issue only for a material difference: a person, action, '
     'object, number, amount, date, time or place that is changed, missing or added; a lost or added negation; '
-    'changed certainty; a change in who said, saw or heard what; or source text left untranslated. '
+    'changed certainty; a change in who said, saw or heard what; swapped roles, meaning the actor and the person '
+    'acted on exchanged places, or the complainant, accused, victim or witness confused with one another; '
+    'a protected value attached to a different person than in the source; or source text left untranslated. '
     'Tokens like ⟦TAG1⟧ are placeholders for protected values; the glossary gives their meaning. '
     'For each issue give the slot and a short detail. Set faithful to true only when there are no issues. '
     + POLICE_TERMS
@@ -353,6 +359,174 @@ def _structure(source, english, candidate_id, passage_id):
     )
 
 
+# ---------------------------------------------------------------- v3.1 protective rule checks (layer L1)
+# These checks are deterministic and conservative. Each one fails only on a clear, explainable change, and names it, so
+# an officer can settle the passage. They never pass a passage on their own: L2 and L3 still run.
+
+ROLE_WORDS = {
+    'complainant': ('complainant', 'informant', 'ફરિયાદી', 'ફરીયાદી', 'ફરિયાદ કરનાર', 'शिकायतकर्ता', 'शिकायतकर्त्ता',
+                    'फरियादी', 'परिवादी'),
+    'accused': ('accused', 'suspect', 'culprit', 'offender', 'defendant', 'આરોપી', 'આરોપિ', 'અરોપી', 'શંકાસ્પદ',
+                'તહોમતદાર', 'आरोपी', 'आरोपित', 'अभियुक्त', 'संदिग्ध', 'मुलजिम', 'मुल्ज़िम'),
+    'victim': ('victim', 'injured', 'ભોગ બનનાર', 'ભોગબનનાર', 'પીડિત', 'पीड़ित', 'पीडित'),
+    'witness': ('witness', 'સાહેદ', 'સાક્ષી', 'गवाह', 'साक्षी'),
+}
+
+
+def _role_pattern(words):
+    # Latin words end at a letter boundary; Indic words take case endings (આરોપીએ, आरोपी का), so only their start is bounded.
+    parts = [regex.escape(word) + (r'(?!\p{L})' if word.isascii() else '') for word in words]
+    return regex.compile(r'(?<![\p{L}\p{M}])(?:' + '|'.join(parts) + ')', regex.I)
+
+
+ROLE_PATTERNS = {role: _role_pattern(words) for role, words in ROLE_WORDS.items()}
+ACCUSED_SOURCE = regex.compile(r'(?<![\p{L}\p{M}])(?:accus|suspect|culprit|offender|defendant|thief|robber|આરોપ|અરોપ|શંકા|'
+                               r'તહોમત|ગુનેગાર|ચોર|आरोप|अभियुक्त|संदिग्ध|शंका|मुलजिम|मुल्ज़िम|चोर)', regex.I)
+ACCUSED_ENGLISH = regex.compile(r'\b(?:the|an?|this|that|said|alleged|unknown|named|both|other)\s+(?:accused|suspects?)(?!\p{L})',
+                                regex.I)
+SENTENCE_BREAK = regex.compile(r'[।!?\n]|\.\s+(?=[\p{Lu}])')
+TOKEN_LIKE = regex.compile(r'\[\[?(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+\]?\]|<(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+>|'
+                           r'\{(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+\}|'
+                           r'(?<![\p{L}\p{N}])(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+(?![\p{L}\p{N}])')
+CODE = regex.compile(r'(?<![\p{L}\p{N}])[A-Za-z0-9][A-Za-z0-9\-/]{4,}[A-Za-z0-9](?![\p{L}\p{N}])')
+
+
+def role_hits(text):
+    """Every role word in the text as (start, end, role), in reading order."""
+    hits = [(match.start(), match.end(), role) for role, pattern in ROLE_PATTERNS.items()
+            for match in pattern.finditer(text)]
+    return sorted(hits)
+
+
+def placeholder_problems(source, english):
+    """Damage to the ⟦TAG⟧ placeholders that a plain count would not show: stray half-brackets, or a placeholder
+    rewritten as [[PHONE1]], <PHONE1>, {PHONE1} or a bare PHONE1 that the source did not contain."""
+    problems = []
+    rest = TOKEN.sub('', english)
+    if '⟦' in rest or '⟧' in rest:
+        problems.append('a damaged placeholder bracket (⟦ or ⟧) is left in the English')
+    unexpected = collections.Counter(TOKEN_LIKE.findall(rest)) - collections.Counter(TOKEN_LIKE.findall(TOKEN.sub('', source)))
+    if unexpected:
+        problems.append('a placeholder was rewritten as ' + ', '.join(f'"{text}"' for text in sorted(unexpected)))
+    # A templated insertion such as [Complainant’s Name] is absent from the source.
+    # Preserve redactions and bracketed annotations the writer actually supplied.
+    brackets = regex.compile(r'\[[^\[\]\n]{1,90}\]')
+    insertions = {part for part in brackets.findall(rest) if regex.search(
+        r'\b(name|insert|placeholder|redacted|address|number|unknown)\b', part, regex.I)
+    } - set(brackets.findall(source))
+    if insertions:
+        problems.append('the translation added bracketed wording absent from the source: ' + ', '.join(sorted(insertions)))
+    return problems
+
+
+def historical_translation_issue(source, result):
+    """Check unmasked legacy English against the effective source before reuse."""
+    english = result.get('checked_english')
+    if not english or result.get('validator_version') == VALIDATOR_VERSION:
+        return False
+    return bool(placeholder_problems(source, english)) or registration_numbers(source) != registration_numbers(english)
+
+
+def placeholder_roles(text):
+    """For each placeholder occurrence, the role word it is attached to: the nearest one before it in the same
+    clause (up to 60 characters, not crossing the previous placeholder), else the nearest one just after it.
+
+    Returns {token: [role or None, ...]} in reading order. 'The accused's mobile ⟦PHONE1⟧' binds PHONE1 to accused."""
+    hits = role_hits(text)
+    occurrences = list(TOKEN.finditer(text))
+    bound = {}
+    for index, match in enumerate(occurrences):
+        floor = occurrences[index - 1].end() if index else 0
+        breaks = [m.end() for m in SENTENCE_BREAK.finditer(text, floor, match.start())]
+        floor = max([floor, match.start() - 60, *breaks])
+        before = [role for start, end, role in hits if start >= floor and end <= match.start()]
+        ceiling = occurrences[index + 1].start() if index + 1 < len(occurrences) else len(text)
+        stop = SENTENCE_BREAK.search(text, match.end(), min(ceiling, match.end() + 30))
+        ceiling = min(ceiling, match.end() + 30, stop.start() if stop else len(text))
+        after = [role for start, end, role in hits if start >= match.end() and end <= ceiling]
+        role = before[-1] if before else after[0] if after else None
+        bound.setdefault(match[0], []).append(role)
+    return bound
+
+
+def _identifier_codes(text):
+    """Latin letter-and-digit codes such as PAN, IFSC or voter-ID numbers. Ordinals and plain words are not codes."""
+    codes = []
+    for match in CODE.finditer(TOKEN.sub(' ', text)):
+        code = match[0]
+        letters, digits = sum(c.isalpha() for c in code), sum(c.isdigit() for c in code)
+        if letters >= 2 and digits >= 3 and not regex.fullmatch(r'\d+(?:st|nd|rd|th)(?:[/\-]\d+(?:st|nd|rd|th))*', code, regex.I):
+            codes.append(regex.sub(r'[^A-Za-z0-9]', '', code).casefold())
+    return collections.Counter(codes)
+
+
+def protective_checks(source, english, context=None):
+    """Checks that protect identifiers, placeholders, relationships and passage boundaries. Returns check records
+    for layer L1; a check with ok=False names exactly what changed."""
+    context = context or []
+    checks = []
+
+    original_plates = registration_numbers(source)
+    translated_plates = registration_numbers(english)
+    if original_plates or translated_plates:
+        checks.append(_check('Vehicle registrations', original_plates == translated_plates,
+                             'Compare normalized registrations with the source.', 'quantity',
+                             source=sorted(original_plates), english=sorted(translated_plates)))
+
+    problems = placeholder_problems(source, english)
+    checks.append(_check('Placeholder integrity', not problems,
+                         'Protected values keep their exact placeholder form.' if not problems else
+                         'The English damaged a protected value: ' + '; '.join(problems) + '.', 'quantity',
+                         problems=problems))
+
+    expected, observed = placeholder_roles(source), placeholder_roles(english)
+    swapped = []
+    for token, source_roles in expected.items():
+        wanted, found = {r for r in source_roles if r}, {r for r in observed.get(token, []) if r}
+        if wanted and found and not wanted & found:
+            swapped.append({'placeholder': token, 'source_role': sorted(wanted), 'english_role': sorted(found)})
+    checks.append(_check('Placeholder relationships', not swapped,
+                         'Each protected value stays attached to the same party.' if not swapped else
+                         'A protected value moved to a different party: ' + '; '.join(
+                             f'{s["placeholder"]} belongs to the {"/".join(s["source_role"])} in the source but the '
+                             f'{"/".join(s["english_role"])} in the English' for s in swapped) + '.',
+                         'actor', swapped=swapped))
+
+    lost = _identifier_codes(source) - _identifier_codes(english)
+    english_flat = regex.sub(r'[^A-Za-z0-9]', '', TOKEN.sub(' ', english)).casefold()
+    lost = [code for code in lost if code not in english_flat]
+    checks.append(_check('Identifier codes kept', not lost,
+                         'Every letter-and-digit code in the source appears unchanged in the English.' if not lost else
+                         'A code in the source was changed or dropped: ' + ', '.join(sorted(lost)) + '.',
+                         'quantity', missing=sorted(lost)))
+
+    # An accusation is never inferred: the English may name "the accused" or "a suspect" only where the source speaks of
+    # an accused, a suspect, an allegation or a thief. The source side uses word stems (आरोप covers आरोपी and आरोप लगाया),
+    # and the English side needs a determiner, so "I suspect" and "he accused me" are not mistaken for a named party.
+    invented = (ACCUSED_ENGLISH.search(TOKEN.sub(' ', english))
+                and not ACCUSED_SOURCE.search(TOKEN.sub(' ', source)))
+    checks.append(_check('Roles not invented', not invented,
+                         'The English names no accused party that the source does not.' if not invented else
+                         'The English calls someone accused or a suspect, but the source does not.', 'actor'))
+
+    # Facts of a neighbouring passage must not leak into this one (the prompt allows neighbours only for references).
+    neighbours = collections.Counter()
+    neighbour_tokens = collections.Counter()
+    for item in context:
+        neighbours += digit_numbers(item.get('source', ''))
+        neighbour_tokens += collections.Counter(TOKEN.findall(item.get('source', '')))
+    added = digit_numbers(english) - digit_numbers(source)
+    copied = sorted(number for number in added if number in neighbours and number not in digit_numbers(source))
+    copied_tokens = sorted((collections.Counter(TOKEN.findall(english)) - collections.Counter(TOKEN.findall(source)))
+                           .keys() & neighbour_tokens.keys())
+    checks.append(_check('Neighbouring passage not copied', not copied and not copied_tokens,
+                         'Nothing in the English comes only from a neighbouring passage.'
+                         if not (copied or copied_tokens) else
+                         'The English contains values found only in a neighbouring passage: '
+                         + ', '.join(copied + copied_tokens) + '.', 'statement', copied=copied + copied_tokens))
+    return checks
+
+
 class Validator:
     def __init__(self, models):
         self.models = models
@@ -437,7 +611,22 @@ class Validator:
                           question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
             if verdict == 'pass':
                 restore = {**record['vault'], **record['glossary']}
-                record['checked_english'] = TOKEN.sub(lambda m: restore.get(m[0], m[0]), item['translations']['A'])
+                restored = TOKEN.sub(lambda m: restore.get(m[0], m[0]), item['translations']['A'])
+                # Round trip: every protected value goes back in, and no placeholder text reaches the handoff.
+                leftover = TOKEN.findall(restored) + [c for c in ('⟦', '⟧') if c in restored]
+                missing = [value for token, value in record['vault'].items()
+                           if token in item['translations']['A'] and value not in restored]
+                if not _layer(item, 'L1', _check('Placeholders restored', not leftover and not missing,
+                                                 'Every protected value was restored exactly once into the checked English.'
+                                                 if not (leftover or missing) else
+                                                 'A protected value could not be restored into the checked English.',
+                                                 'quantity', leftover=leftover, missing=missing)):
+                    reason = 'Placeholders restored: a protected value could not be restored into the English.'
+                    item.update(verdict='clarify', reason=reason)
+                    record.update(verdict='clarify', slot='quantity', reason=reason,
+                                  question=QUESTIONS[officer_language]['quantity'])
+                    continue
+                record['checked_english'] = restored
         return records
 
     @staticmethod
@@ -457,6 +646,10 @@ class Validator:
                         'detail': check['detail'] + ' Held by the word rule; confirmed by the officer.'}
                        if check['name'] == 'Meaning markers' and not check['ok'] else {})}
                    for check in check_anchors(source, english)]
+        # The officer's chosen English gets the same protections as a model translation: a confirmed word-rule marker
+        # does not excuse a damaged placeholder, a moved party, a changed code or a copied neighbour value.
+        anchors += [{**check, 'name': f'Officer choice · {check["name"]}'}
+                    for check in protective_checks(source, english, record.get('context'))]
         _layer(item, 'L1', *anchors)
         return next((check for check in anchors if not check['ok']), None)
 
@@ -599,7 +792,9 @@ class Validator:
             failure = next(check for check in l0 if not check['ok'])
             return 'retry', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
 
-        l1 = [{**check, 'name': f'Path A · {check["name"]}'} for check in check_anchors(source, translation.english)]
+        l1 = [{**check, 'name': f'Path A · {check["name"]}'}
+              for check in (*check_anchors(source, translation.english),
+                            *protective_checks(source, translation.english, context))]
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
             return 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
