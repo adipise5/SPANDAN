@@ -433,8 +433,11 @@ class Validator:
         # L3: model B breaks the checked English into statements, each tied to an exact quote. The claims stage
         # uses these statements. (Comparing statements extracted separately from Gujarati and English, slot by
         # slot, failed on correct translations in the real-document test; L2 judges source fidelity instead.)
+        missing = None
         for frame_attempt in range(2):  # one retry if the statements miss part of the text
-            english_frames = self._frames(chat, 'A', english, 'en', glossary, item)
+            # v2: the retry names the words the first answer missed. In v1 the retry repeated the identical request,
+            # and at temperature 0 with a fixed seed that returns the identical answer: a second slow call for nothing.
+            english_frames = self._frames(chat, 'A', english, 'en', glossary, item, missing)
             covered, missing = _coverage(english, english_frames)
             if covered or frame_attempt:
                 break
@@ -526,9 +529,13 @@ class Validator:
             if not models_available(self.models, models):
                 raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
-            translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
-                                           {'id': passage['id'], 'source': source, 'language': label,
-                                            'language_code': language.language, 'retry_feedback': feedback},
+            data = {'id': passage['id'], 'source': source, 'language': label,
+                    'language_code': language.language, 'retry_feedback': feedback}
+            letters = len(regex.findall(r'\p{L}', source))
+            if letters > 80 and source.count(' ') / letters < 0.06:
+                # v2: some real FIRs were typed without spaces between words; say so instead of letting the model guess.
+                data['note'] = 'This source was typed without spaces between words. Split it into words before translating.'
+            translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT, data,
                                            Translation, trace, models, 900)
             item['translation_method'] = 'Model A'
 
@@ -547,11 +554,15 @@ class Validator:
         return 'review', 'statement', 'Waiting for the independent check.'
 
     @staticmethod
-    def _frames(chat, label, text, language, glossary, item):
+    def _frames(chat, label, text, language, glossary, item, missed=None):
         language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'mr': 'Marathi',
                          'en': 'English', 'mul': 'Code mixed'}.get(language, language)
-        frames = chat(None, f'Frame {label}', FRAME_PROMPT,
-                      {'passage': text, 'language': language_name,
-                       'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}, Frames, 2600)  # a 750-character form can hold 15+ short statements
+        data = {'passage': text, 'language': language_name,
+                'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}
+        if missed:
+            data['previous_attempt_missed'] = [phrase[:200] for phrase in missed[:5]]
+            data['instruction'] = ('Your previous answer left these words without a statement. Include statements '
+                                   'whose evidence quotes cover them exactly.')
+        frames = chat(None, f'Frame {label}', FRAME_PROMPT, data, Frames, 2600)  # a 750-character form can hold 15+ short statements
         item['frames'][label] = frames.model_dump()
         return frames

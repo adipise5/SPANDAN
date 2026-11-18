@@ -1,0 +1,21 @@
+{
+ "docs": 35,
+ "coverage": {
+  "crime_number": 34,
+  "police_station": 34,
+  "sections": 34,
+  "complainant": 30,
+  "accused": 31,
+  "occurred": 34,
+  "reported": 34,
+  "investigated_by": 29,
+  "brief_facts": 28
+ },
+ "ms_per_doc": 1.62,
+ "passages": 609,
+ "form_lines": 225,
+ "docs_with_consistency_notes": 5,
+ "vehicles": 15,
+ "cross_case_links": 3,
+ "cross_case_links_note": "identifiers withheld: real case data"
+}

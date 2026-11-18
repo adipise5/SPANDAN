@@ -132,7 +132,8 @@ def _links(events):
             if left['passage_id'] == right['passage_id']:
                 if left['quote_end'] <= right['quote_start']:
                     between = right['english'][left['quote_end']:right['quote_start']]
-                    following = between + ' ' + right['quote']
+                    # v2 fix: events carry quote offsets, not the quote; v1 raised KeyError here and the case stopped.
+                    following = between + ' ' + right['english'][right['quote_start']:right['quote_end']]
                     cue = CLAUSE_CUE.match(following.strip(' .,;'))
                     if cue:
                         if cue[1].casefold() in {'after', 'because'}:

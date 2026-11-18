@@ -315,3 +315,24 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
 .pipe-legend .router::before { background: #e8eef9; border-color: #5d74a8; border-radius: 6px; }
 .pipe-legend .line.solid::before { border-top-color: #9fb3a6; }
 .pipe-models { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+
+/* v2: case brief */
+.brief-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 22px; margin: 0 0 16px; }
+.brief-row { min-width: 0; }
+.brief-row dt { font-size: .7rem; font-weight: 720; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+.brief-row dd { margin: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.brief-row dd[title] { cursor: help; }
+.person { display: block; margin-bottom: 5px; }
+.person small { display: block; color: var(--muted); font-size: .78rem; }
+.brief-heading { font-size: .86rem; margin: 6px 0 8px; }
+.table-wrap { overflow-x: auto; }
+.brief-sections { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.brief-sections th { text-align: left; font-size: .7rem; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.brief-sections td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.brief-sections small { display: block; color: var(--muted); }
+.brief-sections small.warn { color: #8a3b12; font-weight: 650; }
+.checklist { margin: 8px 0 0; padding-left: 1.2rem; line-height: 1.55; font-size: .88rem; }
+.hint { color: var(--muted); font-size: .8rem; margin: 4px 0 12px; }
+.case-brief-line { display: block; color: var(--green); font-weight: 600; }
+.status.form, .status.review { background: #eef1f6; color: #4a5570; }
+@media (max-width: 720px) { .brief-grid { grid-template-columns: 1fr; } }

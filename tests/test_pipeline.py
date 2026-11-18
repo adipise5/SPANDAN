@@ -14,6 +14,10 @@ OPEN = {'text_queued': 0, 'claims_queued': 0, 'text_to_review': 0, 'claims_to_re
 
 
 class RouteTests(unittest.TestCase):
+    def test_brief_runs_before_any_model(self):
+        self.assertEqual(route({**OPEN, 'briefed': False, 'text_queued': 3}), 'brief')
+        self.assertEqual(route({**OPEN, 'briefed': True, 'text_queued': 3}), 'translate')
+
     def test_automatic_work_runs_before_officer_gates(self):
         self.assertEqual(route({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'translate')
         self.assertEqual(route({**OPEN, 'text_translated': 1}), 'check_translation')
@@ -69,7 +73,8 @@ class PipelineTests(unittest.TestCase):
             case_id = client.post('/api/cases', files={'file': ('report.txt', b'I saw a red car.')}).json()['id']
             status = self.wait(client, case_id)
             self.assertEqual(status['stage'], 'review_claims')
-            self.assertEqual([entry['node'] for entry in status['log']], ['translate', 'check_translation', 'extract_claims'])
+            self.assertEqual([entry['node'] for entry in status['log']],
+                             ['brief', 'translate', 'check_translation', 'extract_claims'])
             self.assertEqual(client.get(f'/api/cases/{case_id}/overview').json()['next_work'], 'review_accounts')
 
             # The officer confirms the escalated claim; the graph resumes and moves to the FIR gate.
@@ -98,7 +103,7 @@ class PipelineTests(unittest.TestCase):
             with TestClient(create_app(folder, WorkflowModels)) as client:
                 status = self.wait(client, case_id)
                 self.assertEqual(status['stage'], 'review_claims')
-                self.assertEqual(status['log'][0]['node'], 'translate')
+                self.assertEqual(status['log'][0]['node'], 'brief')
 
 
 if __name__ == '__main__':

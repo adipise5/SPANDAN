@@ -1,4 +1,5 @@
 import os
+import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
@@ -21,12 +22,13 @@ from .claim_store import audit_runs, case_rows, record_decision, retry_run
 from .chargesheet import router as chargesheet_router
 from .supervision import router as supervision_router
 from .workspace import router as workspace_router
+from .brief_api import router as brief_router
 from .claims import VERSION as CLAIMS_VERSION
-from .component3_api import install as install_guidance, router as guidance_router, run_analysis
+from .component3_api import install as install_guidance, kb_release, router as guidance_router, run_analysis
 from .intake import IMAGE_SIGNATURES, MAX_PASSAGE, MAX_UPLOAD, IntakeError, UploadLanguage, extract, normalize, segment
 from .investigation import install as install_investigation, router as investigation_router
 from .impact import router as impact_router, run_impact_check
-from .models import NLI_DIR, NLI_FILES, LocalModels, models_available, single_model
+from .models import NLI_DIR, NLI_FILES, LocalModels, ResponseCache, models_available, single_model
 from .pilot import Pilot
 from .pipeline import Busy, Pipeline, describe as describe_pipeline
 from .quality import install as install_quality, router as quality_router
@@ -101,6 +103,17 @@ class ClaimDecision(BaseModel):
         return self
 
 
+def _quiet(function, *args):
+    try:
+        function(*args)
+    except Exception:
+        pass  # the caller that needs the KB reports the error
+
+
+def brief_tables(state):
+    return kb_release(state)[2] if state.kb_dir else {}
+
+
 def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     @asynccontextmanager
     async def lifespan(app):
@@ -115,11 +128,15 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                 install_quality(conn)
             app.state.kb_dir = kb_dir or os.environ.get('SPANDAN_KB_DIR')
             models = models_factory()
+            if hasattr(models, 'cache') and os.environ.get('SPANDAN_MODEL_CACHE', '1') != '0':
+                models.cache = ResponseCache(store.folder / 'model_cache.sqlite3')
             app.state.store, app.state.models = store, models
             app.state.pipeline = Pipeline(store, models, {
                 'analyze': lambda case_id, request: run_analysis(app.state, case_id, request),
                 'check_impact': lambda case_id, request: run_impact_check(app.state, case_id, request),
-            })
+            }, kb=lambda: brief_tables(app.state))
+            if app.state.kb_dir:  # v2: validate the KB once in the background, so the first brief does not wait for it
+                threading.Thread(target=lambda: _quiet(brief_tables, app.state), name='spandan-kb-warm', daemon=True).start()
             app.state.pipeline.start()
             try:
                 yield
@@ -134,6 +151,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     app.include_router(chargesheet_router)
     app.include_router(supervision_router)
     app.include_router(workspace_router)
+    app.include_router(brief_router)
     app.include_router(accounts_router)
     app.include_router(quality_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
@@ -328,7 +346,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                                 'start': passage['start'], 'end': passage['end'], 'revision': passage['revision'],
                                 'source_hash': result['evidence']['source_hash'],
                                 'validator_version': result['validator_version']})
-            else:
+            elif passage['status'] != 'form':  # form lines are held in the case brief, not the translation
                 pending.append({'id': passage['id'], 'status': passage['status']})
         if finalize and pending:
             raise HTTPException(409, 'Finalization is blocked until every passage passes verification.')

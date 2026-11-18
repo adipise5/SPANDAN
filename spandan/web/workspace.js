@@ -22,7 +22,7 @@ function caseAction(view, id, label) {
 }
 
 const pipelineStages = [
-  ['translate', 'Translate', 'auto'], ['check_translation', 'Check translation', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
+  ['brief', 'Case brief', 'auto'], ['translate', 'Translate', 'auto'], ['check_translation', 'Check translation', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
   ['review_text', 'Clarify text', 'officer'], ['review_claims', 'Review accounts', 'officer'],
   ['review_fir', 'Sections & FIR', 'officer'], ['start_plan', 'Start plan', 'officer'],
   ['investigate', 'Investigate', 'officer'], ['police_report', 'Police report', 'officer'],
@@ -72,9 +72,13 @@ function overviewView(data, id) {
       caseAction('supervision', id, 'Open court follow-up')],
   };
   const [title, detail, action] = options[data.next_work] || ['Open the complaint', '', caseAction('case', id, 'Read complaint')];
-  return '<div class="heading"><div><h1>' + safe(data.title) + '</h1><p>' +
+  const b = data.brief && data.brief.fields;
+  const title = b && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
+    (b.chargesheet_number || b.crime_number).value + (data.brief.sections.length ? ' · ' +
+      data.brief.sections.slice(0, 4).map(s => s.label).join(', ') : '') : data.title;
+  return '<div class="heading"><div><h1>' + safe(title) + '</h1><p>' +
     safe(data.registered ? 'FIR ' + data.fir_number : 'Complaint received ' + timestamp(data.received_at)) +
-    '</p></div></div>' + nextAction(title, detail, action) + pipelineView(data.pipeline) +
+    '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id) + pipelineView(data.pipeline) +
     (data.registered ? '<div class="metric-grid overview-metrics">' +
       metric('Open investigation tasks', data.tasks_open) + metric('Overdue tasks', data.tasks_overdue) +
       metric('Updates to review', data.updates_to_review) + '</div>' : '');

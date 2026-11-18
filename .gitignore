@@ -6,3 +6,4 @@ data/
 models/
 .env
 .claude/
+bench/results/*.log

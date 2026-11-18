@@ -1,0 +1,143 @@
+# SPANDAN versions
+
+Each version of the pipeline and the app is kept so they can be compared. A version is a git branch plus an
+annotated tag on its last commit:
+
+| Version | Branch | Tag | One line |
+|---|---|---|---|
+| v1 | `v1-baseline` | `v1.0` | LangGraph case pipeline; every passage goes through translate → check → claims |
+| v2 | `v2` | `v2.0` | Instant case brief from the form, models only on the narrative, caches, batch upload, cross-case links |
+
+To run an old version next to the current one:
+
+```powershell
+git worktree add ..\SPANDAN_v1 v1-baseline
+Copy-Item -Recurse models ..\SPANDAN_v1\     # the NLI model is not in git
+```
+
+Every version is measured with the same script on the same real FIRs (`bench/bench_pipeline.py`, below). The real
+documents stay on the test machine; the results in `bench/results/` hold counts and timings only.
+
+---
+
+## v1 (baseline, tag `v1.0`)
+
+What it is: the state on `main` at commit `fabf075`, described in [ARCHITECTURE.md](ARCHITECTURE.md) as it was then.
+One LangGraph `StateGraph` per case. After upload, `route` sends all text to `translate` (model A, `gemma3:4b`),
+then `check_translation` (model B, `qwen3:4b`: statement split "Frame", review, second translation, NLI), then
+`extract_claims` (A extracts, B and NLI verify), then the officer gates.
+
+### What we measured on v1 (real Gujarati FIRs)
+
+See the results table under v2. In short, on an RTX 4060 laptop GPU:
+
+- about **4 minutes per FIR** before the officer sees anything useful, and on a CPU-only workstation 18–28 minutes
+  ([REAL_DOCUMENT_TEST.md](REAL_DOCUMENT_TEST.md));
+- the **statement split (Frame) alone used about 45% of model time**;
+- most passages the officer was asked to fix were **form header lines** (crime number, names, addresses), not the
+  complaint narrative;
+- the money-lending FIR (`…0057`) **crashed the case pipeline** (`KeyError: 'quote'` in the claim graph), so that case
+  never reached an officer;
+- every FIR page, section analysis and plan request **re-validated the whole legal KB: 43 s each time**.
+
+---
+
+## v2 (tag `v2.0`)
+
+Goal: the most useful investigation assistant by the end of the day, with the same constraints: everything offline,
+LangGraph at the centre, small CPU-friendly models (`gemma3:4b`, `qwen3:4b`, MiniLM NLI, `bge-m3`). No model was
+changed; the gains come from not asking the models to do what rules do better, and from not repeating work.
+
+### The changes, and why
+
+**1. A `brief` node: the case sheet in under a second, before any model runs.**
+*Why:* a Gujarat FIR opens with a fixed, officer-filled header: crime number and sections, complainant, accused,
+time and place of offence, time of report, registering and investigating officer, and brief facts (ટુંકી વિગત).
+v1 sent these lines through translation like any other text, where small models fail on them (names, abbreviations,
+no verbs). Rules read them reliably.
+*What it does* (`spandan/brief.py`): reads those fields with patterns written from the 35 real FIRs; converts
+Gujarati digits; recognises police ranks (અ.હે.કો. → Armed Head Constable); romanises names for English readers;
+reads vehicle numbers written in Gujarati letters (જીજે ૦૧ એસ આર ૬૮૧૦ → GJ01SR6810), chassis and engine numbers,
+mobiles and amounts. Every field keeps the exact source quote it came from (hover in the UI). Cited sections are
+looked up in the KB (offence, punishment, cognizable, bailable, court, elements). Chargesheets get their own reader
+(chargesheet no., FIR no., accused, witnesses, panch, muddamal, IO) and a BNSS 193 completeness check.
+*In the graph:* `route` sends an unbriefed case to `brief` first; `brief` returns to `route`.
+*Result:* on 35 real FIRs the crime number, police station, sections, offence time/place and report time are found
+in 34 of 35 (the 35th uses a different form), in about 2 ms per document.
+
+**2. Form lines skip the models.**
+*Why:* the header lines are already in the brief, and they were most of what v1 asked the officer to fix.
+*What it does:* `brief.triage()` marks header lines (except the brief facts) and the closing formula/signature block
+as `form`. They are not translated, not counted as pending, and the officer can send any of them for translation
+with one click ("Translate and check this line").
+*Result:* 225 of 609 passages (37%) in the 35 FIRs need no model.
+
+**3. Checks the officer can act on.**
+The brief lists facts that contradict each other or the law in force: report date before offence date (found in a
+real FIR: offence 30-12-2024, reported "14-01-2024"); IPC cited for an offence after 1 July 2024, with the BNS
+counterpart (three real FIRs cite IPC 188 for 2025 offences; BNS 223 applies); BNS cited for an older offence. It also
+lists header facts the form does not show, and an investigation checklist built from the sections, the accused
+(unknown → trace; named → arrest procedure; absconding → named), the property, and special-law checklists
+(MV Act 185: breath analyser, medical certificate…; Gambling Act 12: raid panchnama, cash and cards…).
+
+**4. Cross-case links.**
+*Why:* an investigator wants to know whether a vehicle, phone or person already appears in another case.
+*What it does:* each brief records its identifiers; the brief view lists other cases that share one. Officers' own
+numbers are excluded (they appear in every case they file).
+*Result:* in the 40 real documents, vehicle GJ08BL7490 appears in two different drunk-driving FIRs.
+
+**5. Batch upload with instant briefs.**
+*Why:* a station receives many FIRs; v1 took one file at a time, and with one background worker the 40th file
+would wait for the model work of the first 39.
+*What it does:* the upload form takes many files. A second, rules-only worker runs each new case's LangGraph thread
+through `brief` and stops before the first model node (`interrupt_before`), then hands the same thread to the model
+worker. *Result:* 40 real documents uploaded at once all had their brief within seconds of the KB being loaded.
+
+**6. The KB is validated once, not on every request.** (`component3.load_release`)
+*Why:* KB validation re-reads the Gazette sources: 43 s on the laptop, repeated on every FIR page and analysis in
+v1. *What:* the validated release is kept in memory while no KB file changes (the key is every file's size and
+modification time). It is also warmed in the background at start-up. *Result:* 43 s → 0.01 s per request.
+
+**7. Model calls are not repeated.**
+- *Frame retry with feedback.* v1 retried the statement split with the identical request. All calls use temperature
+  0 and a fixed seed, so the retry returned the identical answer: a second slow call for nothing. v2's retry tells
+  model B which words its first answer missed.
+- *Response cache.* An exact-request cache (`models.ResponseCache`, keyed by the full request and the model
+  digest) makes re-runs, rechecks and duplicate uploads free. The real FIR set contains a duplicate ("- Copy").
+- *keep_alive 30 min.* Both models stay loaded while an officer works, so the next step does not wait for a reload.
+
+**8. Better text for the models.**
+- *Segmentation.* Short Gujarati abbreviations (પ્રા.લી., રહે., મો.સા.) no longer end a sentence: 847 → 784
+  passages over the 40 documents, fragments under 60 characters 64 → 41.
+- *Unspaced documents.* 4 of 35 FIRs were typed with no spaces between words. Their Word files still put words in
+  separate runs, so v2 restores a space at run boundaries between Gujarati letters, and tells the translator when a
+  passage has no spaces.
+
+**9. Bug fix.** The claim graph read a `quote` field that events do not have; any passage with two claims joined
+by a clause cue stopped the case. v2 reads the quote from its offsets (`claim_graph._links`).
+
+### Results: v1 vs v2
+
+RESULTS_TABLE
+
+### What did not change, and what is next
+
+- The models, prompts for translation and claims, the checks L0–L3 and the officer gates are unchanged: v2 is
+  faster and asks less of the officer without lowering any check.
+- The weak stage is still 4B translation of narrative Gujarati. Next: give the translator the brief's fields as
+  protected values (names, numbers) so it never has to translate them, and order narrative passages by importance.
+- The brief's patterns were written from one police station's forms. A different layout yields fewer fields; the
+  brief then says what it did not find instead of guessing.
+
+---
+
+## How to measure a version
+
+```powershell
+.\.venv\Scripts\python.exe bench\bench_pipeline.py --repo <checkout> --label "vN GPU" --out bench\results\vN_gpu.json FIR1.docx FIR2.docx ...
+```
+
+Each file becomes a fresh case in a temporary folder (cold caches). The script waits until the graph stops at an
+officer gate and records: time to the gate, time to the first brief, passages by status, claims by status, model
+calls by role with time, and the reason for every passage held for the officer. Set `SPANDAN_CPU_ONLY=1` to
+reproduce the CPU-only workstation.

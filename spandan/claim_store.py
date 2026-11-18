@@ -82,6 +82,8 @@ def case_rows(conn, case_id):
     entries = []
     pending = []
     for p in passages:
+        if p['status'] == 'form':
+            continue  # a form line the case brief already holds (v2); it is not waiting for anything
         if p['status'] == 'pass' and p['intake'] and passed_all_layers(json.loads(p['intake'])):
             if p['extracted']:
                 entries.append(json.loads(p['extracted']))

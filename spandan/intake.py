@@ -40,10 +40,18 @@ DEPENDENT = re.compile(r'^(?:but|however|he|she|they|it|then|and|लेकिन
 ABBREVIATION = re.compile(r'(?:\b(?:mr|mrs|ms|dr|shri|smt|no|st|approx|rs|a\.m|p\.m|e\.g|i\.e)|\b[A-Z])\.$', re.I)
 # Dotted abbreviations common in Gujarati and Hindi police forms (date, number, police station, IPC, rupees...).
 INDIC_ABBREVIATION = regex.compile(r'(?:^|[\s(.])(?:તા|નં|પો|સ્ટે|ઇ|પી|કો|રૂ|ગુ|ર|વ|મુ|શ્રી|જી|ડી|એ|સી|એમ|એસ|આઇ|ઓ|દિ|सं|ता|पु|रु|श्री|भा|द|वि|धा)\.$')
+# v2: any short Gujarati word before a full stop is an abbreviation (પ્રા.લી., રહે., મો.સા., ઉ.વ.), unless it is one
+# of the short verbs that do end Gujarati sentences. v1 split 'કનકપુરા જવેલર્સ પ્રા.લી.' into its own passage.
+GUJARATI_SHORT = regex.compile(r'(?:^|[\s(.,\-])(?!(?:છે|છુ|છું|છો|હતો|હતી|હતા|હતુ|હતું|નથી|થયું|થયુ|ગયો|ગયા|ગઈ|ગઇ|કર્યું|આવ્યો)\.$)'
+                               r'\p{Gujarati}{1,4}\.$')
 LIST_NUMBER = re.compile(r'(?:^|\n)\s*\(?\d{1,3}\.$')
 TERMINAL = re.compile(r'[.।॥!?][”’"\']*$')
 INDIC = regex.compile(r'[\p{Gujarati}\p{Devanagari}]')
 SHORT_FRAGMENT = 60
+
+
+RUN_WORD_END = regex.compile(r'[અ-હા-ૌંઃ]$')  # a Gujarati letter or vowel sign, no digit
+RUN_WORD_START = regex.compile(r'[અ-હ]')  # a Gujarati letter that can start a word (not a vowel sign)
 
 
 class IntakeError(ValueError):
@@ -63,12 +71,21 @@ def _docx(data):
         raise IntakeError('The Word file has no document body.')
     if any(body.find(f'.//{WORD}{tag}') is not None for tag in ('ins', 'del', 'moveFrom', 'moveTo', 'altChunk', 'txbxContent')):
         raise IntakeError('Resolve tracked changes or move embedded text into the Word document body first.')
+    # v2: some real FIRs were typed (or converted from a legacy Gujarati font) with no space characters at all, but each
+    # word still sits in its own Word run. In such a document, a run boundary between two Gujarati letters is a word
+    # break, and the models translate far better with words than with one 300-letter string.
+    runs = [node.text or '' for node in body.iter(f'{WORD}t')]
+    letters = sum(len(regex.findall(r'\p{Gujarati}', run)) for run in runs)
+    unspaced = letters > 400 and sum(run.count(' ') for run in runs) / letters < 0.06
     paragraphs = []
     for paragraph in body.iter(f'{WORD}p'):
         parts = []
         for node in paragraph.iter():
             if node.tag == f'{WORD}t':
-                parts.append(node.text or '')
+                text = node.text or ''
+                if unspaced and parts and RUN_WORD_END.search(parts[-1]) and RUN_WORD_START.match(text):
+                    parts.append(' ')
+                parts.append(text)
             elif node.tag in (f'{WORD}br', f'{WORD}cr'):
                 parts.append('\n')
             elif node.tag == f'{WORD}tab':
@@ -359,7 +376,7 @@ def segment(blocks, *, scanned_pages=()):
         for match in re.finditer(r'[।॥!?]+[\u201d\u2019\"\']*|\.(?=\s|$)|\n\s*\n', block):
             end = match.end()
             if match.group() == '.' and any(rule.search(block[max(0, end - 12):end])
-                                            for rule in (ABBREVIATION, INDIC_ABBREVIATION, LIST_NUMBER)):
+                                            for rule in (ABBREVIATION, INDIC_ABBREVIATION, GUJARATI_SHORT, LIST_NUMBER)):
                 continue
             boundaries.append((start, end))
             start = end

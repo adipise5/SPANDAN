@@ -3,7 +3,8 @@
 const content = document.querySelector('#content');
 const statusIndicator = document.querySelector('#system-status');
 const toast = document.querySelector('#toast');
-const labels = {pass: 'Checked', clarify: 'Needs review', unresolved: 'Left open', running: 'Checking', queued: 'Waiting'};
+const labels = {pass: 'Checked', clarify: 'Needs review', unresolved: 'Left open', running: 'Checking', queued: 'Waiting',
+  review: 'Checking', form: 'In case brief'};
 const layers = {L0: 'Text and format', L1: 'Numbers and key details', L2: 'Agreement in meaning', L3: 'Match with the original'};
 const textCheckNames = {
   'Passage ID and output': 'Text is present', 'English and length': 'English text and length',
@@ -86,7 +87,10 @@ async function refresh(force = false) {
     const data = view === 'pipeline' ? {graph: await request('/api/pipeline'),
       status: key === 'pipeline' ? null : await request(url)} : await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
-    if (view === 'overview') data.pipeline = await request('/api/cases/' + key + '/pipeline');
+    if (view === 'overview') {
+      data.pipeline = await request('/api/cases/' + key + '/pipeline');
+      data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
+    }
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
     const signature = JSON.stringify(data);
     if (!force && signature === state.signature) return;
@@ -135,7 +139,8 @@ function uploadCard() {
   return '<section class="card"><div class="card-title"><h2>New complaint</h2>' +
     '<p>Upload a complaint document, scan or photo.</p></div><div class="card-body">' +
     '<form data-form="upload"><label class="field">Complaint document' +
-    '<input name="file" type="file" accept="' + complaintFileTypes + '" required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB</small></label>' +
+    '<input name="file" type="file" accept="' + complaintFileTypes + '" multiple required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB each · ' +
+    'select several FIRs or chargesheets to open one case each</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
     sourceLanguageControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
@@ -157,8 +162,12 @@ function dashboard(cases, isNew) {
   if (isNew) return '<a class="back" href="#">← Cases</a><div class="single-form">' + uploadCard() + '</div>';
   const ordered = [...cases].sort((a, b) => Number(Boolean(b.review)) - Number(Boolean(a.review)));
   const rows = ordered.map(item => '<a class="case-row" href="#overview/' + safe(item.id) + '"><div><strong>' +
-    safe(item.case_ref || item.filename) + '</strong><small>' + safe(item.case_ref ? item.filename + ' · ' : '') +
-    safe(timestamp(item.received_at)) + ' · ' + item.passed + ' of ' + item.total + ' sections checked</small></div>' +
+    safe(item.case_ref || item.brief?.title || item.filename) + '</strong>' +
+    (item.brief ? '<small class="case-brief-line">' + safe([item.brief.kind_label, item.brief.sections.join(', '),
+      item.brief.occurred].filter(Boolean).join(' · ')) + '</small>' : '') +
+    '<small>' + safe(item.case_ref || item.brief?.title ? item.filename + ' · ' : '') +
+    safe(timestamp(item.received_at)) + ' · ' + item.passed + ' of ' + (item.total - (item.form || 0)) + ' narrative sections checked' +
+    (item.form ? ' · ' + item.form + ' form lines in the brief' : '') + '</small></div>' +
     (item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
       '<span class="status pass">Text checked</span>') + '</a>').join('');
   return '<div class="heading"><h1>Cases</h1><a class="button" href="#new">New complaint</a></div>' +
@@ -214,6 +223,12 @@ function passageView(doc, p, base) {
   if (p.translation_reviews?.length) {
     section += '<details class="fold" open><summary>Translation review</summary>' +
       reviewHistory(p.translation_reviews) + '</details>';
+  }
+  if (p.status === 'form') {
+    section += '<div class="notice info"><strong>Read into the case brief</strong><p>' + safe(result?.reason || '') +
+      '. The models skip this line so they can spend their time on the narrative. Send it for translation if it holds ' +
+      'more than the brief shows.</p><button type="button" class="button secondary" data-include="' + base + '/passages/' +
+      safe(p.id) + '/include">Translate and check this line</button></div>';
   }
   if (p.status === 'queued' || p.status === 'running') {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
@@ -322,6 +337,13 @@ content.addEventListener('click', event => {
     queue?.scrollIntoView({block: 'start'});
     return;
   }
+  const include = event.target.closest('[data-include]');
+  if (include) {
+    include.disabled = true;
+    request(include.dataset.include, {method: 'POST'}).then(() => { notify('Sent for translation and checks.'); refresh(true); })
+      .catch(error => { include.disabled = false; notify(error.message); });
+    return;
+  }
   const button = event.target.closest('[data-passage], [data-passage-filter], [data-case-refresh]');
   if (!button) return;
   if (current.draft && !window.confirm('Discard your unsaved changes?')) return;
@@ -379,6 +401,21 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify(result.reason || 'Guidance record saved.');
+    } else if (type === 'upload' && form.querySelector('input[type=file]').files.length > 1) {
+      // v2: several FIRs or chargesheets at once, one case each. The brief of each is ready within a second.
+      const files = [...form.querySelector('input[type=file]').files];
+      let made = 0;
+      const failed = [];
+      for (const file of files) {
+        const one = new FormData(form);
+        one.set('file', file);
+        one.set('case_ref', '');
+        submit.textContent = 'Reading ' + (made + failed.length + 1) + ' of ' + files.length + '…';
+        try { await request('/api/cases', {method: 'POST', body: one}); made++; } catch (error) { failed.push(file.name + ': ' + error.message); }
+      }
+      current.draft = false;
+      location.hash = '';
+      notify(made + ' cases added.' + (failed.length ? ' Not added: ' + failed.join('; ') : ''));
     } else if (type === 'upload' || type === 'witness') {
       const created = await request('/api/cases', {method: 'POST', body: data});
       current.draft = false;

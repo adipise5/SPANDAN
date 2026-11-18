@@ -28,8 +28,26 @@ def active(row, day):
             and (not row['effective_to'] or day <= row['effective_to']))
 
 
+_RELEASES = {}
+
+
 def load_release(path, pilot=None):
+    """Load and validate the KB. v2: the validated result is kept while no KB file changes.
+
+    Validation re-reads the Gazette sources and checks every row (about 40 s on a laptop). v1 repeated it on every
+    FIR page, analysis and plan request. The cache key covers every file's size and modification time, so any edit
+    to the KB forces a full re-validation."""
     root = Path(path).resolve()
+    files = tuple(sorted((str(f.relative_to(root)), f.stat().st_size, f.stat().st_mtime_ns)
+                         for f in root.rglob('*') if f.is_file()))
+    key = (str(root), id(pilot) if pilot else None, files)
+    if key not in _RELEASES:
+        _RELEASES.clear()
+        _RELEASES[key] = _load_release(root, pilot)
+    return _RELEASES[key]
+
+
+def _load_release(root, pilot=None):
     manifest = (root / 'RELEASE.json').read_bytes()
     release = pilot.verify_release(root, manifest) if pilot else json.loads(manifest)
     if not validate_kb(root).ok:

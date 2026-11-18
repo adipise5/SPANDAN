@@ -1,0 +1,585 @@
+"""Case brief: the facts printed on a Gujarat police form, read by rules in well under a second.
+
+A Gujarat FIR opens with a fixed header (crime number and sections, complainant, accused, time and place of the
+offence, time of report, registering and investigating officer, brief facts). v1 sent every header line through the
+same translate-and-check loop as the narrative, which took most of the model time and still left the officer
+without the basic facts for many minutes. v2 reads the header with rules, quotes the exact source for every field,
+looks up the cited sections in the KB, and builds the investigation checklist before any model runs.
+
+Nothing here decides anything. Every field carries the source quote it came from, so the officer can check it
+against the original, and the narrative still goes through the full translation and claim checks.
+"""
+
+import re
+from collections import Counter
+
+import regex
+
+BRIEF_VERSION = 'brief-v1'
+GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
+
+
+def ascii_digits(text):
+    return text.translate(GU_DIGITS)
+
+
+# ---------------------------------------------------------------- transliteration (approximate, for reading only)
+
+_VOWELS = {'અ': 'a', 'આ': 'aa', 'ઇ': 'i', 'ઈ': 'ee', 'ઉ': 'u', 'ઊ': 'oo', 'ઋ': 'ru', 'એ': 'e', 'ઐ': 'ai',
+           'ઓ': 'o', 'ઔ': 'au', 'ઍ': 'e', 'ઑ': 'o'}
+_SIGNS = {'ા': 'a', 'િ': 'i', 'ી': 'i', 'ુ': 'u', 'ૂ': 'u', 'ૃ': 'ru', 'ે': 'e', 'ૈ': 'ai', 'ો': 'o', 'ૌ': 'au',
+          'ૅ': 'e', 'ૉ': 'o'}
+_CONSONANTS = {'ક': 'k', 'ખ': 'kh', 'ગ': 'g', 'ઘ': 'gh', 'ઙ': 'n', 'ચ': 'ch', 'છ': 'chh', 'જ': 'j', 'ઝ': 'jh',
+               'ઞ': 'n', 'ટ': 't', 'ઠ': 'th', 'ડ': 'd', 'ઢ': 'dh', 'ણ': 'n', 'ત': 't', 'થ': 'th', 'દ': 'd',
+               'ધ': 'dh', 'ન': 'n', 'પ': 'p', 'ફ': 'f', 'બ': 'b', 'ભ': 'bh', 'મ': 'm', 'ય': 'y', 'ર': 'r',
+               'લ': 'l', 'ળ': 'l', 'વ': 'v', 'શ': 'sh', 'ષ': 'sh', 'સ': 's', 'હ': 'h'}
+
+
+def romanize(text):
+    """Gujarati to Latin letters, with the final inherent vowel dropped (પ્રવિણસિંહ -> Pravinsinh). Approximate."""
+    out = []
+    chars = list(text)
+    for i, ch in enumerate(chars):
+        nxt = chars[i + 1] if i + 1 < len(chars) else ''
+        if ch in _CONSONANTS:
+            out.append(_CONSONANTS[ch])
+            if nxt not in _SIGNS and nxt not in ('્', '઼'):
+                end = not nxt or not ('઀' <= nxt <= '૿') or nxt in 'ંઃ'
+                if not end:  # the inherent vowel is dropped at a word end
+                    out.append('a')
+        elif ch in _SIGNS:
+            out.append(_SIGNS[ch])
+        elif ch in _VOWELS:
+            out.append(_VOWELS[ch])
+        elif ch == 'ં':
+            out.append('n')
+        elif ch in '઼્ઃ':
+            continue
+        else:
+            out.append(ascii_digits(ch))
+    words = ''.join(out).split()
+    return ' '.join(w[:1].upper() + w[1:] for w in words)
+
+
+# Gujarati letter names in vehicle numbers: જીજે ૦૧ એસ આર ૬૮૧૦ -> GJ 01 SR 6810
+LETTER_NAMES = {'એ': 'A', 'બી': 'B', 'સી': 'C', 'ડી': 'D', 'ઇ': 'E', 'ઈ': 'E', 'એફ': 'F', 'જી': 'G', 'એચ': 'H',
+                'આઇ': 'I', 'આઈ': 'I', 'જે': 'J', 'કે': 'K', 'એલ': 'L', 'એમ': 'M', 'એન': 'N', 'ઓ': 'O', 'પી': 'P',
+                'ક્યુ': 'Q', 'આર': 'R', 'એસ': 'S', 'ટી': 'T', 'યુ': 'U', 'વી': 'V', 'ડબલ્યુ': 'W', 'એક્સ': 'X',
+                'વાય': 'Y', 'ઝેડ': 'Z'}
+_LETTER_ALT = '|'.join(sorted(map(re.escape, LETTER_NAMES), key=len, reverse=True))
+
+# ---------------------------------------------------------------- patterns (on text with ASCII digits)
+
+GU = r'\p{Gujarati}'
+SEP = r'[\s.:\-–—]*'
+P = {
+    'crime_number': regex.compile(r'ગુ\.?\s*ર\.?\s*નં?\.?' + SEP + r'(\d{5,}\s*/\s*\d{4})'),
+    'station': regex.compile(r'([' + GU + r']{2,}?)\s*(?:પોલીસ\.?\s*સ્ટેશન|પો\.?\s*સ્ટે\.?)'),
+    'complainant': regex.compile(r'ફર[ીિ]યાદી\s*[:\-–]+\s*(.+?)(?=\n\s*\n|આરોપી|ગુ\.?\s*બ\.?|$)', regex.S),
+    'accused': regex.compile(r'આરોપી(?:ઓ)?\s*[:\-–]+\s*(.+?)(?=ગુ\.?\s*બ\.?\s*તા|દા\.?\s*ક|ત\.?\s*ક\.?\s*અ|$)', regex.S),
+    'occurred': regex.compile(r'ગુ\.?\s*બ\.?\s*તા\.?\s*ટા\.?\s*(?:જ(?:ગ્યા)?\.?)?' + SEP + r'(.+?)(?=ગુ\.?\s*જા\.?|\n\s*\n\s*\n|$)', regex.S),
+    'reported': regex.compile(r'ગુ\.?\s*જા\.?\s*તા\.?\s*ટા\.?' + SEP + r'(.+?)(?=\n\s*\n|દા\.?\s*ક|$)', regex.S),
+    'registered_by': regex.compile(r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ત\.?\s*ક|$)', regex.S),
+    'investigated_by': regex.compile(r'ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ટુ|$)', regex.S),
+    'brief_facts': regex.compile(r'ટુ[ંક]*[ીિ]?\s*વિગત\s*[:\-–]*\s*(.+?(?:બાબત|વિગેરે)\.?)', regex.S),
+}
+DATE = regex.compile(r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})')
+TIME = regex.compile(r'કલાક\.?\s*[\-:]?\s*(\d{1,2})\s*[/:.]\s*(\d{2})')
+AGE = regex.compile(r'ઉ\.?\s*વ\.?\s*[\-.:]*\s*(\d{1,3})')
+MOBILE = regex.compile(r'(?<!\d)([6-9]\d{9})(?!\d)')
+BADGE = regex.compile(r'બ\.?\s*નં\.?\s*[\-:]?\s*(\d{2,5})')
+AMOUNT = regex.compile(r'રૂ\.?\s*(?:પિયા)?\s*([\d,]{2,})\s*/?')
+PLACE = regex.compile(r'મોજે\s*(.+?)(?=(?:પ|પુ|ઉ|દ|પૂ)\.?\s*ક[િી]\.?\s*મ[ીિ]|[\s,]\S+\s*બીટ|\n|$)')
+DISTANCE = regex.compile(r'(?:પ|પુ|ઉ|દ|પૂ)\.?\s*ક[િી]\.?\s*મ[ીિ]\.?\s*[\-–]*\s*(\d+)')
+VEHICLE_LATIN = regex.compile(r'\b(GJ)[\s.\-]*(\d{1,2})[\s.\-]*([A-Z]{1,3})[\s.\-]*(\d{3,4})\b', regex.I)
+VEHICLE_GU = regex.compile(r'જીજે\s*[\-.]?\s*(\d{1,2})\s*[\-.]?\s*((?:(?:' + _LETTER_ALT + r')\s*){1,3})[\-.]?\s*(\d{3,4})')
+CHASSIS = regex.compile(r'ચેસ[ીિ]સ\s*(?:નંબર|નં)\.?\s*(?:જોતા)?\s*[:\-]?\s*([A-Z0-9]{8,20})')
+ENGINE = regex.compile(r'એન્જ[ીિ]ન\s*(?:નંબર|નં)\.?\s*(?:જોતા)?\s*[:\-]?\s*([A-Z0-9]{6,20})')
+UNKNOWN_ACCUSED = regex.compile(r'અજાણ્ય[ોાી]')
+ENUMERATOR = regex.compile(r'\(\s*(\d{1,2})\s*\)')
+NAME_STOP = regex.compile(r'(?:ઉ\.?\s*વ|બ\.?\s*નં|રહે|ધંધો|નોકરી|મો\.?\s*નં|જાતે|સ/ઓ|ઉર્ફે)')
+WANTED = regex.compile(r'વોન્ટેડ|નાસી|નાશી')
+
+# Acts as written in Gujarati police forms, and how the KB names them.
+ACTS = [
+    ('BNS', 'Bharatiya Nyaya Sanhita, 2023', regex.compile(r'બી\.?\s*એન\.?\s*એસ\.?|ભારતીય\s*ન્યાય\s*સંહિતા|\bB\.?\s*N\.?\s*S\.?\b', regex.I)),
+    ('IPC', 'Indian Penal Code, 1860', regex.compile(r'ઇ\.?\s*પી\.?\s*કો\.?|\bI\.?\s*P\.?\s*C\.?\b', regex.I)),
+    ('MVA', 'Motor Vehicles Act, 1988', regex.compile(r'એમ\.?\s*વી\.?\s*એ[ક્]*ટ|મોટર\s*વ્હીકલ|\bM\.?\s*V\.?\s*Act', regex.I)),
+    ('GPA', 'Gujarat Prohibition Act, 1949', regex.compile(r'પ્રોહ[ીિ](?:બ[ીિ]શન)?')),
+    ('GAMBLING', 'Gujarat Prevention of Gambling Act, 1887', regex.compile(r'જુગાર\s*[ધઘ]ારા')),
+    ('ARMS', 'Arms Act, 1959', regex.compile(r'આર્મ્સ\s*એ[ક્]*ટ|હથિયાર\s*ધારા|\barms?\s*act', regex.I)),
+    ('COPYRIGHT', 'Copyright Act, 1957', regex.compile(r'કોપી\s*રાઈટ|કોપીરાઇટ|copy\s*right', regex.I)),
+    ('MONEYLENDERS', 'Gujarat Money-Lenders Act, 2011', regex.compile(r'મની\s*લેન્ડર્સ')),
+    ('GP', 'Gujarat Police Act, 1951', regex.compile(r'જી\.?\s*પી\.?\s*એ[ક્]*ટ|ગુજરાત\s*પોલીસ\s*અધિનિયમ')),
+]
+
+# Practical checklists for special laws that the KB cites but has no element table for. Draft, pending legal review.
+SPECIAL_CHECKLISTS = {
+    'MVA:185': ['Breath analyser or blood test result, with time of test', 'Medical examination certificate',
+                'Seizure panchnama of the vehicle', 'Driving licence and registration certificate (RC) checked',
+                'Statement of the officer who stopped the vehicle'],
+    'MVA:184': ['Spot panchnama and sketch of the road', 'Seizure of the vehicle', 'Eyewitness statements',
+                'Driving licence and RC checked'],
+    'MVA:177': ['Record of the traffic rule broken', 'Driving licence and RC checked'],
+    'GPA:66': ['Medical examination for alcohol (blood or breath test)', 'Whether the person holds a liquor permit',
+               'Panch witnesses to the condition of the person'],
+    'GPA:65': ['Quantity and type of liquor seized, in the panchnama', 'Samples sealed and sent to FSL',
+               'Vehicle or premises used, and its owner'],
+    'GAMBLING:12': ['Raid panchnama with panch witnesses', 'Cash and playing cards seized, counted in the panchnama',
+                    'Names of those caught and of those who ran away', 'Arrest memos for those caught'],
+    'GAMBLING:4': ['Proof the place was a common gaming house', 'Cash and instruments seized'],
+    'ARMS:25': ['Seizure panchnama of the weapon', 'Whether a licence exists for the weapon',
+                'Weapon sent to FSL', 'Sanction for prosecution where required'],
+    'COPYRIGHT:63': ['Seizure of the infringing copies', 'Authorisation or complaint of the rights holder',
+                     'Expert opinion that the copies are infringing'],
+}
+GENERIC_STEPS = {
+    'statement': 'Record the statements of the complainant and witnesses (BNSS 180)',
+    'spot': 'Visit the scene and prepare a spot panchnama',
+    'seizure': 'Seize the property or vehicle named and prepare a seizure list (BNSS 105: record it by audio-video means)',
+    'arrest': 'Arrest procedure for named accused: grounds of arrest, arrest memo, information to a relative (BNSS 47, 48)',
+    'trace': 'Trace the unknown accused: CCTV near the scene, informers, records of similar offences',
+    'vehicle': 'Check the vehicle number in VAHAN / e-Challan and circulate it to nearby stations as stolen',
+    'medical': 'Arrange medical examination of the injured person (BNSS 51, 184)',
+    'magistrate': 'Send the FIR copy to the Magistrate (BNSS 193 report follows investigation)',
+}
+
+
+def _field(value, match, group, text, **extra):
+    start, end = match.span(group)
+    return {'value': value, 'quote': text[start:end].strip(), 'start': start, 'end': end, **extra}
+
+
+def _clean(text):
+    return regex.sub(r'\s+', ' ', text).strip(' ,.-–:')
+
+
+def _dates(text):
+    found = []
+    for m in DATE.finditer(text):
+        day, month, year = int(m[1]), int(m[2]), int(m[3])
+        if 1 <= day <= 31 and 1 <= month <= 12 and 1990 <= year <= 2100:
+            found.append(f'{year:04}-{month:02}-{day:02}')
+    return found
+
+
+def _times(text):
+    return [f'{int(h):02}:{m}' for h, m in TIME.findall(text) if int(h) < 24 and int(m) < 60]
+
+
+# Police ranks as abbreviated on Gujarat forms, longest first.
+RANKS = [(regex.compile(p), rank) for p, rank in [
+    (r'પો\.?\s*સબ\s*[ઇઈ][ન્]*સ[પે]*[ક્ટ]*[રટ]?\.?', 'PSI'), (r'પો\.?\s*સ\.?\s*ઇ\.?', 'PSI'), (r'પી\.?\s*એસ\.?\s*આઇ\.?', 'PSI'),
+    (r'પો\.?\s*ઇ[ન્]*સ[પે]*[ક્ટ]*[રટ]?\.?', 'PI'), (r'પી\.?\s*આઇ\.?', 'PI'),
+    (r'એ\.?\s*એસ\.?\s*આઇ\.?', 'ASI'), (r'અ\.?\s*હે\.?\s*કો(?:ન્સ)?\.?', 'Armed Head Constable'),
+    (r'આ\.?\s*પો\.?\s*કો(?:ન્સ)?\.?', 'Unarmed Police Constable'), (r'અ\.?\s*પો\.?\s*કો(?:ન્સ)?\.?', 'Armed Police Constable'),
+    (r'હે\.?\s*કો(?:ન્સ)?\.?', 'Head Constable'), (r'પો\.?\s*કો(?:ન્સ)?\.?', 'Police Constable'),
+    (r'વુ\.?\s*હે\.?\s*કો\.?', 'Woman Head Constable'), (r'પી\.?\s*એસ\.?\s*ઓ\.?', 'PSO'),
+    (r'લો\.?\s*ર\.?', 'Lok Rakshak'), (r'જી\.?\s*આર\.?\s*ડી\.?', 'GRD')]]
+HONORIFIC = regex.compile(r'^(?:(?:શ્રી|શ્રીમતી|શ્રીસ\.?\s*ત\.?|સ\.?\s*ત\.?|સરકાર\s*તરફે)\s*[\-:.]?\s*)+')
+
+
+def _person(chunk):
+    """Name, age, mobile, rank and the rest (address) of one person line."""
+    text = _clean(chunk)
+    text = HONORIFIC.sub('', text)
+    ranks = []
+    while True:  # 'પી.એસ.ઓ. એ.એસ.આઇ. કાંતીભાઇ': several rank words may lead the name
+        text = HONORIFIC.sub('', text).lstrip(' .,:-')
+        hit = next(((p, r) for p, r in RANKS if (m := p.match(text))), None)
+        if not hit:
+            break
+        ranks.append(hit[1])
+        text = hit[0].sub('', text, count=1)
+    stop = NAME_STOP.search(text)
+    name = _clean(text[:stop.start()] if stop else text[:60])
+    name = regex.sub(r'^(?:શ્રી|શ્રીમતી|શ્રીસ\.?\s*ત|શ્રી\s*સ\.?\s*ત\.?)\s*', '', name)
+    age = AGE.search(text)
+    mobile = MOBILE.search(text)
+    resident = regex.search(r'રહે\.?\s*[:\-]*\s*(.+?)(?=મો\.?\s*નં|$)', text)
+    person = {'name': name, 'name_latin': romanize(name) if name else None, 'rank': ' / '.join(ranks) or None,
+              'age': int(age[1]) if age else None, 'mobile': mobile[1] if mobile else None,
+              'address': _clean(resident[1]) if resident else None}
+    badge = BADGE.search(text)
+    if badge:
+        person['badge'] = badge[1]
+    return person
+
+
+SUB = r'\(\s*[\dA-Za-z' + GU + r'\-]{1,6}\s*\)'
+NUM = r'(?<!\d)\d{1,3}(?!\d)(?:\s*' + SUB + r')*(?:[A-Za-z](?![A-Za-z])|(?:' + _LETTER_ALT + r')(?![' + GU + r']))?'
+CITATION = regex.compile(r'(?:[\s\-]*એ[ક્]*ટ)?(?:[\s\-,.]*(?:18|19|20)\d{2})?\s*(?:ની|ના)?[\s.:\-–]*(?:કલમ|ક\.|ધારા|સેક્શન|sec(?:tion)?\.?)?'
+                         r'[\s.:\-–]*(' + NUM + r'(?:\s*(?:,|તથા|અને|/|&)\s*' + NUM + r')*)', regex.I)
+
+
+def _letter(part):
+    part = part.strip()
+    if part in LETTER_NAMES:
+        return LETTER_NAMES[part].lower()
+    return ''.join(LETTER_NAMES.get(x, x) for x in regex.split(r'(?<=\d)-|-(?=\d)', part)).lower()         if part.isascii() else '-'.join(LETTER_NAMES.get(x, x).lower() for x in part.split('-'))
+
+
+def _sections(text, start=0):
+    """Acts and section numbers from a citation such as 'એમ.વી એક્ટ. ૧૮૫ તથા પ્રોહી કલમ-૬૬(૧)બી મુજબ'.
+
+    The numbers must follow the act name directly (optionally 'Act', a year and 'કલમ'), so a crime number or a date
+    is never read as a section."""
+    found = []
+    for code, _, pattern in ACTS:
+        for mark in pattern.finditer(text):
+            m = CITATION.match(text, mark.end())
+            if not m:
+                continue
+            for n in regex.finditer(NUM, m[1]):
+                number = regex.match(r'\d+', n[0])[0]
+                rest = n[0][len(number):]
+                subs = [_letter(x) for x in regex.findall(r'\(([^)]+)\)', rest)]
+                tail = regex.sub(SUB, '', rest).strip()
+                if tail:
+                    subs.append(_letter(tail))
+                label = number + ''.join(f'({x})' for x in subs if x)
+                found.append({'act': code, 'section': str(int(number)), 'label': f'{code} {label}', 'quote': n[0],
+                              'start': start + m.start(1) + n.start()})
+    found.sort(key=lambda item: item['start'])
+    seen, unique = set(), []
+    for item in found:
+        if item['label'] not in seen:
+            seen.add(item['label'])
+            unique.append(item)
+    return unique
+
+
+def doc_kind(text, filename=''):
+    name = filename.lower()
+    if regex.search(r'ચાર્જ\s*શ[ીિ]ટ|આરોપનામ|તહોમતનામ|charge\s*-?\s*sh', text[:3000], regex.I) or 'charg' in name:
+        return 'chargesheet'
+    if P['crime_number'].search(text[:6000]) and regex.search(r'ફર[ીિ]યાદ', text):
+        return 'fir'
+    if regex.search(r'ફર[ીિ]યાદ|complaint|शिकायत', text[:2000], regex.I):
+        return 'complaint'
+    return 'statement'
+
+
+def header_end(text):
+    """Where the officer-filled header stops and the complainant's own statement begins."""
+    facts = P['brief_facts'].search(text)
+    after = facts.end() if facts else 0
+    if not facts:
+        return 0
+    start = regex.compile(r'(?:મારુ|મારૂ|મારું)\s*નામ|હું\s|હુ\s|હુંઆ|રૂબરૂમાં?\s*(?:આવી|મારી)').search(text, after)
+    return start.start() if start else after
+
+
+def extract_fields(text, filename=''):
+    """All header fields, each with the exact source quote. `text` is the document's extracted source text."""
+    norm = ascii_digits(text)  # same length as text, so offsets stay valid
+    head = norm[:max(header_end(norm), 2500)]
+    fields = {'kind': doc_kind(norm, filename)}
+    if m := P['crime_number'].search(head):
+        fields['crime_number'] = _field(regex.sub(r'\s+', '', m[1]), m, 1, text)
+    if m := P['station'].search(head):
+        fields['police_station'] = _field(m[1], m, 1, text, latin=romanize(m[1]))
+    first = head[:(m.start() if (m := P['complainant'].search(head)) else 700)]
+    fields['sections'] = _sections(first, 0) or _sections(head, 0)
+    if not fields['sections'] and filename:
+        fields['sections'] = [{**s, 'quote': filename, 'from_filename': True, 'start': None}
+                              for s in _sections(regex.sub(r'[\[\]]', lambda c: '(' if c[0] == '[' else ')', filename))]
+    if m := P['complainant'].search(head):
+        fields['complainant'] = _field(_person(m[1]), m, 1, text)
+    if m := P['accused'].search(head):
+        block = m[1]
+        unknown = bool(UNKNOWN_ACCUSED.search(block))
+        parts = [p for p in ENUMERATOR.split(block)]
+        people = []
+        if len(parts) > 2:
+            wanted_from = None
+            for i in range(1, len(parts) - 1, 2):
+                before = parts[i - 1]
+                if WANTED.search(before[-30:]):
+                    wanted_from = int(parts[i])
+                person = _person(parts[i + 1])
+                person['number'] = int(parts[i])
+                person['wanted'] = bool(wanted_from and person['number'] >= wanted_from)
+                if person['name']:
+                    people.append(person)
+        elif not unknown:
+            people = [_person(block)]
+        fields['accused'] = _field({'unknown': unknown, 'people': people}, m, 1, text)
+    if m := P['occurred'].search(head):
+        chunk = m[1]
+        place = PLACE.search(chunk)
+        distance = DISTANCE.search(chunk)
+        beat = regex.search(r'([' + GU + r']+)\s*બીટ', chunk)
+        fields['occurred'] = _field({'dates': _dates(chunk), 'times': _times(chunk),
+                                     'place': _clean(place[1]) if place else None,
+                                     'place_latin': romanize(_clean(place[1])) if place else None,
+                                     'distance_km': int(distance[1]) if distance else None,
+                                     'beat': beat[1] if beat else None}, m, 1, text)
+    if m := P['reported'].search(head):
+        fields['reported'] = _field({'dates': _dates(m[1]), 'times': _times(m[1])}, m, 1, text)
+    for key in ('registered_by', 'investigated_by'):
+        if m := P[key].search(head):
+            fields[key] = _field(_person(m[1]), m, 1, text)
+    if m := P['brief_facts'].search(norm):
+        fields['brief_facts'] = _field(_clean(text[m.start(1):m.end(1)]), m, 1, text)
+    # Identifiers anywhere in the document: the things an investigator searches and links.
+    vehicles = {}
+    for m in VEHICLE_LATIN.finditer(norm):
+        vehicles.setdefault(f'{m[1].upper()}{int(m[2]):02}{m[3].upper()}{m[4]}', m[0])
+    for m in VEHICLE_GU.finditer(norm):
+        letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
+        vehicles.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', text[m.start():m.end()])
+    fields['vehicles'] = [{'value': k, 'quote': v} for k, v in vehicles.items()]
+    fields['chassis'] = sorted({m[1] for m in CHASSIS.finditer(norm)})
+    fields['engine'] = sorted({m[1] for m in ENGINE.finditer(norm)})
+    fields['mobiles'] = sorted(set(MOBILE.findall(norm)))
+    amounts = Counter()
+    for m in AMOUNT.finditer(norm):
+        value = m[1].replace(',', '')
+        if value.isdigit() and int(value) > 0:
+            amounts[int(value)] += 1
+    fields['amounts'] = [{'rupees': value, 'mentions': n} for value, n in sorted(amounts.items(), reverse=True)]
+    fields['dates'] = sorted(set(_dates(norm)))
+    fields['header_end'] = header_end(norm)
+    return fields
+
+
+# ---------------------------------------------------------------- chargesheets (police report under BNSS 193)
+
+CS_HEADINGS = {
+    'accused': r'આરોપી(?:ઓ)?\s*[:\-–]+',
+    'complainant': r'ફર[ીિ]યાદી\s*[:\-–]+',
+    'witnesses': r'સાક્ષી(?:ઓ)?\s*[:\-–]+',
+    'panch': r'પંચ(?:નુ|નું|ના|ો)?\s*(?:નામ)?\s*[:\-–]+',
+    'investigated_by': r'તપાસ\s*કરનાર\s*અધિકારી\s*[:\-–]*',
+}
+CS_ITEM = regex.compile(r'(?:^|\n)\s*(\d{1,2})\s*\)\s*(.+?)(?=\n\s*\d{1,2}\s*\)|\n\s*\n|$)', regex.S)
+
+
+def chargesheet_fields(text):
+    norm = ascii_digits(text)
+    fields = {'kind': 'chargesheet'}
+    if m := regex.search(r'(\d{8,}/CH/\d+)', norm):
+        fields['chargesheet_number'] = _field(m[1], m, 1, text)
+    if m := regex.search(r'(?:First Information Report|પ્રથમ\s*બાતમી\s*નંબર)[^\d]{0,80}?(\d{8,})', norm, regex.S):
+        fields['crime_number'] = _field(m[1], m, 1, text)
+    if m := regex.search(r'પોલીસ\s*થાણું\s*[:\-]*\s*\n+\s*([' + GU + r' ]+)', norm):
+        fields['police_station'] = _field(m[1].strip(), m, 1, text, latin=romanize(m[1].strip()))
+    marks = sorted((m.start(), m.end(), key) for key, pattern in CS_HEADINGS.items()
+                   for m in regex.finditer(pattern, norm))
+    for index, (start, end, key) in enumerate(marks):
+        stop = marks[index + 1][0] if index + 1 < len(marks) else min(len(norm), end + 2500)
+        block = norm[end:stop]
+        items = [_person(m[2]) for m in CS_ITEM.finditer(block)] or ([_person(block)] if block.strip() else [])
+        items = [i for i in items if i['name']]
+        if items and key not in fields:
+            fields[key] = {'value': items if key != 'investigated_by' else items[0], 'quote': text[end:stop].strip()[:300],
+                           'start': end, 'end': stop}
+    fields['property'] = sorted(set(regex.findall(r'(\d{8,}/MP/\d+)', norm)))
+    fields['sections'] = _sections(norm)
+    vehicles = {}
+    for m in VEHICLE_LATIN.finditer(norm):
+        vehicles.setdefault(f'{m[1].upper()}{int(m[2]):02}{m[3].upper()}{m[4]}', m[0])
+    for m in VEHICLE_GU.finditer(norm):
+        letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
+        vehicles.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', text[m.start():m.end()])
+    fields['vehicles'] = [{'value': k, 'quote': v} for k, v in vehicles.items()]
+    fields['chassis'], fields['engine'] = [], []
+    fields['mobiles'] = sorted(set(MOBILE.findall(norm)))
+    fields['dates'] = sorted(set(_dates(norm)))
+    fields['amounts'] = []
+    arrested = regex.search(r'અટક\s*કરી|ધરપકડ|arrest', norm, regex.I)
+    fields['accused_arrested'] = bool(arrested)
+    fields['header_end'] = 0
+    return fields
+
+
+def chargesheet_gaps(fields):
+    """What a police report under BNSS 193(3) should state, checked against what this document shows."""
+    wants = {'crime_number': 'FIR number the report is for', 'police_station': 'Police station',
+             'complainant': 'Complainant or informant', 'accused': 'Accused persons and whether arrested',
+             'witnesses': 'Persons acquainted with the circumstances (witnesses)', 'panch': 'Panch witnesses',
+             'investigated_by': 'Investigating officer'}
+    gaps = [label for key, label in wants.items() if not fields.get(key)]
+    if not fields.get('sections'):
+        gaps.append('Sections of law charged')
+    if not fields.get('property'):
+        gaps.append('Seized property (muddamal) and whether sent to the Magistrate, or a statement that none was seized')
+    return gaps
+
+
+# ---------------------------------------------------------------- triage: which passages need the models
+
+CLOSING = regex.compile(r'લખાવ્યા\s*મુજબ|વાંચી\s*સમજી|સહી\s*કરેલ|^[\s.…_\-]+$|^\s*રૂબરૂ\s*$|^\s*(?:પો\.?\s*સ્ટે\.?|પોલીસ\s*સ્ટેશન)\s*ઓફ[ીિ]'
+                     r'|સાહેદો\s*તપાસમા', regex.M)
+
+
+def triage(passages, fields):
+    """Passages fully inside the officer-filled header (except the brief facts) and the closing formula are
+    captured by the brief and need no model. Returns {passage id: reason}."""
+    end = fields.get('header_end') or 0
+    facts = fields.get('brief_facts')
+    skip = {}
+    for p in passages:
+        body = p['source'] if 'source' in p else p['effective_source']
+        overlaps_facts = facts and p['start'] < facts['end'] and p['end'] > facts['start']
+        if end and p['end'] <= end and not overlaps_facts and fields.get('kind') == 'fir':
+            skip[p['id']] = 'Form header: its fields are in the case brief'
+        elif CLOSING.search(body) and len(regex.sub(r'\s+', '', body)) < 160:
+            skip[p['id']] = 'Closing formula or signature block'
+    return skip
+
+
+# ---------------------------------------------------------------- KB lookups and the checklist
+
+def _kb_index(tables):
+    schedule = {row['provision']: row for row in tables.get('law/schedule.jsonl', [])}
+    provisions = {row['id']: row for row in tables.get('law/provisions.jsonl', [])}
+    elements = {}
+    for row in tables.get('law/elements.jsonl', []):
+        elements.setdefault(row['provision'], []).append(row)
+    return schedule, provisions, elements
+
+
+# Common IPC sections and their BNS counterparts (the government's correspondence table). Draft, pending legal review.
+IPC_TO_BNS = {'34': '3(5)', '120B': '61(2)', '143': '189(2)', '147': '191(2)', '148': '191(3)', '149': '190',
+              '188': '223', '201': '238', '279': '281', '294': '296', '302': '103(1)', '304A': '106(1)', '307': '109',
+              '323': '115(2)', '324': '118(1)', '325': '117(2)', '337': '125(a)', '338': '125(b)', '341': '126(2)',
+              '342': '127(2)', '354': '74', '363': '137(2)', '379': '303(2)', '380': '305', '384': '308(2)',
+              '392': '309(4)', '406': '316(2)', '420': '318(4)', '427': '324(4)', '452': '333', '457': '331(4)',
+              '465': '336(2)', '467': '338', '468': '336(3)', '471': '340(2)', '498A': '85', '504': '352', '506': '351(2)'}
+
+
+def resolve_sections(sections, tables, offence_date=None):
+    schedule, provisions, elements = _kb_index(tables)
+    resolved = []
+    for item in sections:
+        key = f'{item["act"]}:{item["section"]}'
+        row = {**item, 'key': key, 'act_name': next(name for code, name, _ in ACTS if code == item['act'])}
+        if item['act'] == 'IPC' and offence_date and offence_date >= '2024-07-01':
+            match = IPC_TO_BNS.get(item['label'].split()[-1].split('(')[0].upper())
+            row['warning'] = 'IPC cited for an offence on or after 1 July 2024; BNS applies' + (
+                f' (IPC {item["section"]} corresponds to BNS {match}).' if match else '.')
+        if item['act'] == 'BNS' and offence_date and offence_date < '2024-07-01':
+            row['warning'] = 'BNS cited for an offence before 1 July 2024; IPC applies.'
+        if sched := schedule.get(key):
+            row.update(offence=sched['offence'], punishment=sched['punishment'], cognizable=sched['cognizable'],
+                       bailable=sched['bailable'], triable_by=sched['triable_by'], kb_id=sched['id'])
+        elif prov := provisions.get(key):
+            row.update(offence=_clean(prov['text'].split('\n')[0])[:160], kb_id=prov['id'])
+        row['elements'] = [{'element': e['element'], 'evidence': e.get('evidence_hint'),
+                            'ask': e.get('question_if_missing')}
+                           for e in sorted(elements.get(key, []), key=lambda e: e['order'])]
+        row['checklist'] = SPECIAL_CHECKLISTS.get(key, [])
+        resolved.append(row)
+    return resolved
+
+
+def checklist(fields, sections):
+    steps = [GENERIC_STEPS['statement']]
+    accused = (fields.get('accused') or {}).get('value') or {}
+    if accused.get('unknown'):
+        steps.append(GENERIC_STEPS['trace'])
+    if accused.get('people'):
+        steps.append(GENERIC_STEPS['arrest'])
+        wanted = [p['name_latin'] or p['name'] for p in accused['people'] if p.get('wanted')]
+        if wanted:
+            steps.append('Trace the accused who ran away: ' + ', '.join(wanted))
+    if fields.get('vehicles') or fields.get('amounts'):
+        steps.append(GENERIC_STEPS['seizure'])
+    if any(s['act'] == 'BNS' and s['section'] in ('303', '304', '305', '309', '317') for s in sections) \
+            and fields.get('vehicles'):
+        steps.append(GENERIC_STEPS['vehicle'])
+    if any(s['act'] == 'BNS' and s['section'] in ('115', '117', '118', '109', '281', '125') for s in sections):
+        steps.append(GENERIC_STEPS['medical'])
+    if any(s['act'] == 'BNS' for s in sections) and not accused.get('people'):
+        steps.append(GENERIC_STEPS['spot'])
+    for section in sections:
+        for item in section['checklist']:
+            steps.append(f'{section["label"]}: {item}')
+        for element in section['elements']:
+            if element['evidence']:
+                steps.append(f'{section["label"]}: evidence that "{element["element"]}" — {element["evidence"]}')
+    steps.append(GENERIC_STEPS['magistrate'])
+    return list(dict.fromkeys(steps))
+
+
+def missing(fields):
+    """Header facts the form should have but this document does not show."""
+    wants = {'crime_number': 'Crime register number (ગુ.ર.નં.)', 'complainant': 'Complainant details',
+             'occurred': 'Date, time and place of the offence', 'reported': 'Date and time of report',
+             'investigated_by': 'Investigating officer', 'brief_facts': 'Brief facts (ટુંકી વિગત)'}
+    gaps = [label for key, label in wants.items() if not fields.get(key)]
+    if not fields.get('sections'):
+        gaps.append('Sections of law')
+    occurred = (fields.get('occurred') or {}).get('value') or {}
+    if fields.get('occurred') and not occurred.get('dates'):
+        gaps.append('A date for the offence')
+    complainant = (fields.get('complainant') or {}).get('value') or {}
+    if fields.get('complainant') and not complainant.get('mobile') and not complainant.get('badge'):
+        gaps.append("Complainant's mobile number")
+    return gaps
+
+
+def consistency(fields):
+    """Facts on the form that contradict each other: worth a question before the FIR is relied on."""
+    notes = []
+    occurred = ((fields.get('occurred') or {}).get('value') or {}).get('dates') or []
+    reported = ((fields.get('reported') or {}).get('value') or {}).get('dates') or []
+    number = (fields.get('crime_number') or {}).get('value') or ''
+    if occurred and reported and min(reported) < min(occurred):
+        notes.append(f'The report date ({min(reported)}) is before the offence date ({min(occurred)}). Check the year.')
+    if number and '/' in number and reported and number.split('/')[-1] != min(reported)[:4]             and not (occurred and number.split('/')[-1] == min(occurred)[:4]):
+        notes.append(f'The crime number year ({number.split("/")[-1]}) differs from the report year ({min(reported)[:4]}).')
+    if occurred and max(occurred) > fields.get('today', '9999'):
+        notes.append('An offence date is in the future.')
+    for section in fields.get('sections', []):
+        pass
+    return notes
+
+
+def build_brief(text, filename, passages, tables):
+    kind = doc_kind(ascii_digits(text), filename)
+    fields = chargesheet_fields(text) if kind == 'chargesheet' else extract_fields(text, filename)
+    occurred = (fields.get('occurred') or {}).get('value') or {}
+    offence_date = (occurred.get('dates') or [None])[0]
+    sections = resolve_sections(fields.get('sections', []), tables or {}, offence_date)
+    checks = consistency(fields) + [f'{s["label"]}: {s["warning"]}' for s in sections if s.get('warning')]
+    located = {}
+    for key, value in fields.items():
+        if isinstance(value, dict) and value.get('start') is not None:
+            located[key] = next((p['id'] for p in passages if p['start'] <= value['start'] < p['end']), None)
+    return {
+        'version': BRIEF_VERSION, 'kind': fields['kind'], 'fields': fields, 'sections': sections,
+        'checklist': checklist(fields, sections) if kind != 'chargesheet' else [],
+        'missing': chargesheet_gaps(fields) if kind == 'chargesheet' else missing(fields), 'passages': located,
+        'skip': triage(passages, fields), 'consistency': checks,
+    }
+
+
+def link_keys(brief):
+    """Identifiers that link cases: vehicles, chassis and engine numbers, mobiles, and people's names."""
+    fields = brief['fields']
+    keys = [('vehicle', v['value']) for v in fields.get('vehicles', [])]
+    keys += [('chassis', v) for v in fields.get('chassis', [])] + [('engine', v) for v in fields.get('engine', [])]
+    # An officer's own number (complainant in a police-raid FIR, registering or investigating officer) repeats across
+    # every case they file; it is not an investigative link.
+    officers = set()
+    for key in ('complainant', 'registered_by', 'investigated_by', 'panch', 'witnesses'):
+        values = (fields.get(key) or {}).get('value')
+        for person in (values if isinstance(values, list) else [values] if values else []):
+            if person.get('mobile') and (person.get('rank') or person.get('badge') or key != 'complainant'):
+                officers.add(person['mobile'])
+    keys += [('mobile', v) for v in fields.get('mobiles', []) if v not in officers]
+    people = []
+    if c := fields.get('complainant'):
+        for person in (c['value'] if isinstance(c['value'], list) else [c['value']]):
+            people.append(('complainant', person))
+    accused = (fields.get('accused') or {}).get('value') or {}
+    for p in (accused if isinstance(accused, list) else accused.get('people', [])):
+        people.append(('accused', p))
+    for role, person in people:
+        name = regex.sub(r'\s+', ' ', person.get('name') or '').strip()
+        if len(name) >= 6:
+            keys.append((role + '_name', regex.sub(r'\s', '', name)))
+    return list(dict.fromkeys(keys))

@@ -7,7 +7,8 @@ returns to ``route``, which sends any new or corrected text through translation
 and its checks before anything downstream runs. The checkpointer saves the
 graph position, so a restarted app continues each case where it stopped.
 
-    START -> route --next_gate()--> translate -> check_translation -> extract_claims -> route
+    START -> route --next_gate()--> brief -> route                      (v2: rules-only case sheet, < 1 s)
+                                --> translate -> check_translation -> extract_claims -> route
                                 --> officer gate --interrupt/resume--> route | analyze_sections | assess_impact
     analyze_sections, assess_impact -> route
 """
@@ -49,6 +50,7 @@ GATES = {
     'court_follow_up': 'Approved report is filed; court follow-up is recorded',
 }
 AUTOMATIC = {
+    'brief': 'Rules read the form header, cite the KB for each section, build the checklist and skip form lines',
     'route': 'next_gate() reads the case from SQLite: queued text first, then claims, then the earliest open gate',
     'translate': 'Model A identifies the language and translates each queued passage; rules check L0 and L1',
     'check_translation': 'Model B and the NLI model check every translated passage (L2, L3, second translation)',
@@ -57,7 +59,8 @@ AUTOMATIC = {
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
-GRAPH_REVISION = 2  # bump when node names change, so old checkpoints are not resumed into missing nodes
+MODEL_NODES = ['translate', 'check_translation', 'extract_claims']  # the brief worker stops before these
+GRAPH_REVISION = 3  # bump when node names change, so old checkpoints are not resumed into missing nodes
 # Which officer gates may start which automatic action.
 ALLOWED = {'review_fir': ('analyze', 'check_impact'), 'start_plan': ('check_impact',), 'investigate': ('check_impact',),
            'police_report': ('check_impact',)}
@@ -82,6 +85,7 @@ class Context:
     extractor: ClaimExtractor
     stopping: threading.Event
     actions: dict  # action name -> callable(case_id, request) returning a saved record
+    kb: Any = None  # callable returning the KB tables, or None when no KB is loaded
 
 
 # ---------------------------------------------------------------- routing
@@ -93,6 +97,8 @@ def case_summary(conn, case_id):
     from .investigation import applicability, current_plan, history
 
     graph = snapshot(conn, case_id)
+    briefed = conn.execute("SELECT 1 FROM guidance_records WHERE case_id=? AND kind='case_brief' LIMIT 1",
+                           (case_id,)).fetchone() is not None
     registered = get_record(conn, case_id, 'registration')
     plan = current_plan(conn, case_id)
     draft = get_record(conn, case_id, 'police_report')
@@ -131,7 +137,7 @@ def case_summary(conn, case_id):
     """, (case_id, graph['version'])).fetchone()[0]
     return {
         'title': graph['case']['case_ref'] or graph['case']['filename'],
-        'received_at': graph['case']['received_at'],
+        'received_at': graph['case']['received_at'], 'briefed': briefed,
         'registered': bool(registered), 'fir_number': registered['fir_number'] if registered else None,
         'has_plan': bool(plan), 'has_report': bool(draft),
         'report_approved': approved, 'report_stale': stale,
@@ -149,6 +155,8 @@ def case_summary(conn, case_id):
 
 def route(summary):
     """Pick the next node: automatic work first, then the earliest open officer gate."""
+    if not summary.get('briefed', True):
+        return 'brief'  # v2: the case sheet comes first, before any model runs
     if summary['text_queued']:
         return 'translate'
     if summary.get('text_translated'):
@@ -183,7 +191,7 @@ def next_work(summary):
         if summary['report_review'] == 'returned' and not summary['report_stale']:
             return 'correct_report'
         return 'check_report'
-    return {'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
+    return {'brief': 'wait_for_checks', 'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
             'extract_claims': 'wait_for_checks', 'review_claims': 'review_accounts',
             'investigate': 'work_investigation'}.get(stage, stage)
 
@@ -208,6 +216,16 @@ def _validate(validator, passage, peers):
         return {'verdict': 'clarify', 'slot': 'service', 'validator_version': VALIDATOR_VERSION,
                 'reason': 'An internal error prevented verification. Recheck this passage.',
                 'question': QUESTIONS[passage['officer_language']]['service'], 'attempts': []}
+
+
+def brief(state: CaseState, runtime: Runtime[Context]):
+    """Rules only, no model: read the form header, look up the cited sections in the KB, build the checklist, and
+    mark the header and closing lines the brief already captures so the models spend their time on the narrative."""
+    from .brief_api import make_brief
+    ctx = runtime.context
+    record = make_brief(ctx.store, state['case_id'], ctx.kb)
+    return {'stage': 'brief', 'log': _log('brief', fields=record['field_count'], sections=len(record['sections']),
+                                         skipped=len(record['skip']))}
 
 
 def translate(state: CaseState, runtime: Runtime[Context]):
@@ -313,6 +331,7 @@ def _gate(name):
 def build():
     graph = StateGraph(CaseState, context_schema=Context)
     graph.add_node('route', route_node)
+    graph.add_node('brief', brief)
     graph.add_node('translate', translate)
     graph.add_node('check_translation', check_translation)
     graph.add_node('extract_claims', extract_claims)
@@ -323,7 +342,8 @@ def build():
         actions = tuple(ACTIONS[action] for action in ALLOWED.get(name, ()))
         graph.add_node(name, _gate(name), destinations=('route', *actions))
     graph.add_edge(START, 'route')
-    graph.add_conditional_edges('route', next_gate, ['translate', 'check_translation', 'extract_claims', *GATES, END])
+    graph.add_conditional_edges('route', next_gate, ['brief', 'translate', 'check_translation', 'extract_claims', *GATES, END])
+    graph.add_edge('brief', 'route')
     graph.add_edge('translate', 'check_translation')
     graph.add_edge('check_translation', 'extract_claims')
     graph.add_edge('extract_claims', 'route')
@@ -339,10 +359,10 @@ class Busy(RuntimeError):
 class Pipeline:
     """Runs case graphs: in the background after uploads and officer actions, or inline for AI actions."""
 
-    def __init__(self, store, models, actions, path=None):
+    def __init__(self, store, models, actions, path=None, kb=None):
         self.store = store
         self.stopping = threading.Event()
-        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions)
+        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb)
         connection = sqlite3.connect(path or store.folder / 'pipeline.sqlite3', check_same_thread=False)
         self.saver = SqliteSaver(connection)
         self.graph = build().compile(checkpointer=self.saver)
@@ -350,6 +370,11 @@ class Pipeline:
         self.queue, self.queued = queue.Queue(), set()
         self.guard = threading.Lock()
         self.thread = threading.Thread(target=self._loop, name='spandan-pipeline', daemon=True)
+        # v2: a second worker for rules-only work. It runs a new case's graph through the brief node and stops before
+        # the first model node, so every upload in a batch gets its brief at once instead of waiting behind the model
+        # work of the cases before it. The model worker then continues the same LangGraph thread.
+        self.fast = queue.Queue()
+        self.fast_thread = threading.Thread(target=self._fast_loop, name='spandan-brief', daemon=True)
 
     def start(self):
         with self.store.connection() as conn:
@@ -359,11 +384,15 @@ class Pipeline:
         for case_id in cases:
             self.notify(case_id)
         self.thread.start()
+        self.fast_thread.start()
 
     def stop(self):
         self.stopping.set()
         self.queue.put(None)
+        self.fast.put(None)
         self.thread.join()
+        if self.fast_thread.is_alive():
+            self.fast_thread.join()
         self.saver.conn.close()
 
     def root(self, document_id):
@@ -374,6 +403,9 @@ class Pipeline:
     def notify(self, document_id):
         """Ask the background runner to move this case forward."""
         case_id = self.root(document_id)
+        if not self._briefed(case_id):
+            self.fast.put(case_id)  # the brief worker queues it for the model worker when it is done
+            return
         with self.guard:
             if case_id in self.queued:
                 return
@@ -420,6 +452,31 @@ class Pipeline:
             payload = {'case_id': case_id}  # new case, or a run that ended at shutdown
         self.graph.invoke(payload, config, context=self.context)
 
+    def _briefed(self, case_id):
+        with self.store.connection() as conn:
+            return conn.execute("SELECT 1 FROM guidance_records WHERE case_id=? AND kind='case_brief' LIMIT 1",
+                                (case_id,)).fetchone() is not None
+
+    def _fast_loop(self):
+        while not self.stopping.is_set():
+            case_id = self.fast.get()
+            if case_id is None:
+                break
+            try:
+                with self.locks[case_id]:
+                    if not self._briefed(case_id):
+                        config = self._config(case_id)
+                        snapshot = self.graph.get_state(config)
+                        payload = None if snapshot.next else {'case_id': case_id}
+                        self.graph.invoke(payload, config, context=self.context, interrupt_before=MODEL_NODES)
+            except Exception:
+                LOGGER.exception('Case brief failed for one case.')
+            with self.guard:
+                if case_id in self.queued:
+                    continue
+                self.queued.add(case_id)
+            self.queue.put(case_id)
+
     def _loop(self):
         while not self.stopping.is_set():
             case_id = self.queue.get()
@@ -447,6 +504,19 @@ def _step(title, kinds, code, does, holds=None):
 
 
 STEPS = {
+    'brief': [
+        _step('Read the form header', ['rules'], 'brief:extract_fields',
+              'Crime number, police station, sections, complainant, accused, time and place of offence and of report, '
+              'officers, brief facts, vehicles, mobiles and amounts, each with its exact source quote.'),
+        _step('Cite the KB', ['rules'], 'brief:resolve_sections',
+              'Each cited section is looked up in the KB: offence, punishment, cognizable, bailable, court, elements.',
+              'IPC cited after 1 July 2024 (or BNS before) is flagged.'),
+        _step('Checklist and gaps', ['rules'], 'brief:checklist',
+              'Investigation steps from the sections, accused and property; header facts the form does not show.'),
+        _step('Skip form lines', ['rules', 'data'], 'brief:triage',
+              'Header and closing lines the brief already holds are marked as form lines and skip the models; the '
+              'officer can send any of them for translation.'),
+    ],
     'route': [
         _step('Read the case', ['data'], 'pipeline:case_summary',
               'Counts what is open in SQLite: queued or translated text, queued claims, open reviews, FIR, plan, '
@@ -532,7 +602,7 @@ MODEL_KINDS = ('model_a', 'model_b', 'nli', 'search')
 def node_models(key):
     used = {kind for step in STEPS.get(key, []) for kind in step['kinds']}
     return [kind for kind in MODEL_KINDS if kind in used]
-TITLES = {'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
+TITLES = {'brief': 'Case brief', 'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
           'extract_claims': 'Extract claims',
           'analyze_sections': 'Analyse sections', 'assess_impact': 'Assess impact',
           'review_text': 'Clarify text', 'review_claims': 'Review accounts', 'review_fir': 'Sections and FIR',
@@ -562,5 +632,5 @@ def describe(models=None):
              'search': os.environ.get('SPANDAN_EMBED_MODEL', 'bge-m3') + ' + BM25'}
     return {'nodes': nodes, 'edges': edges, 'gates': list(GATES), 'models': names,
             'router': {'function': 'next_gate() → route()',
-                       'rule': 'Queued text first, then translated text, then queued claims; otherwise the earliest '
+                       'rule': 'Case brief first, then queued text, then translated text, then queued claims; otherwise the earliest '
                                'officer gate that still has open work.'}}

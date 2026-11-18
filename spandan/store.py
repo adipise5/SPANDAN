@@ -200,7 +200,7 @@ class Store:
                 SELECT d.id, d.case_ref, d.filename, d.format, d.received_at, d.mode,
                     COUNT(*) AS total, SUM(p.status='pass') AS passed,
                     SUM(p.status IN ('queued','running','review')) AS pending,
-                    SUM(p.status IN ('clarify','unresolved')) AS review
+                    SUM(p.status IN ('clarify','unresolved')) AS review, SUM(p.status='form') AS form
                 FROM documents d
                 LEFT JOIN witness_statements own ON own.document_id=d.id
                 JOIN passages p ON p.document_id=d.id OR p.document_id IN (
@@ -212,7 +212,23 @@ class Store:
                 AND (NOT ? OR (SELECT station FROM case_stations WHERE case_id=d.id) IS ?)
                 GROUP BY d.id ORDER BY d.rowid DESC
             ''', (principal, principal, station_scoped, station)).fetchall()
-            return [dict(row) for row in rows]
+            cases = [dict(row) for row in rows]
+            try:  # v2: a one-line brief for each case (crime number, sections, offence date)
+                briefs = {row['case_id']: json.loads(row['body']) for row in conn.execute('''
+                    SELECT case_id, body FROM guidance_records WHERE kind='case_brief' AND rowid IN (
+                        SELECT MAX(rowid) FROM guidance_records WHERE kind='case_brief' GROUP BY case_id)''')}
+            except sqlite3.OperationalError:
+                briefs = {}
+            kinds = {'fir': 'FIR', 'chargesheet': 'Chargesheet', 'complaint': 'Complaint', 'statement': 'Statement'}
+            for case in cases:
+                if brief := briefs.get(case['id']):
+                    fields = brief['fields']
+                    occurred = ((fields.get('occurred') or {}).get('value') or {}).get('dates') or []
+                    case['brief'] = {'title': (fields.get('crime_number') or {}).get('value'),
+                                     'kind_label': kinds.get(brief['kind'], brief['kind']),
+                                     'sections': [s['label'] for s in brief['sections']][:6],
+                                     'occurred': 'Offence ' + occurred[0] if occurred else None}
+            return cases
 
     def document(self, doc_id):
         with self.connection() as conn:
