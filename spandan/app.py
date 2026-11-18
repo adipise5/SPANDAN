@@ -60,8 +60,10 @@ class Review(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
     revision: int = Field(ge=1)
     officer: str = Field(min_length=1, max_length=100)
-    action: Literal['clarify', 'unresolved', 'retry']
+    action: Literal['clarify', 'unresolved', 'retry', 'choose']
     answer: str = Field(default='', max_length=MAX_PASSAGE)
+    # v3: 'choose' picks one of the two model translations; the checker then verifies it against the original.
+    version: Literal['A', 'B'] | None = None
     corrected_source: str = Field(default='', max_length=MAX_PASSAGE)
     language: str = Field(default='', max_length=3)
 
@@ -71,6 +73,8 @@ class Review(BaseModel):
             raise ValueError('Choose a supported language code.')
         if self.action == 'clarify' and (not self.answer or not (self.corrected_source or self.language)):
             raise ValueError('Record the answer and a corrected passage or confirmed language.')
+        if self.action == 'choose' and (not self.version or not self.answer):
+            raise ValueError('Choose an English version and say why it matches the original.')
         if self.action == 'unresolved' and not self.answer:
             raise ValueError('Record why the complainant is uncertain.')
         if self.action != 'clarify' and (self.corrected_source or self.language):
@@ -223,8 +227,10 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
+        # v3: the Documents tab previews an authorised case file in a same-origin frame; nothing else may be framed.
+        framed = "'self'" if '/documents/' in path and path.endswith('/file') else "'none'"
         response.headers['Content-Security-Policy'] = (
-            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {framed}; form-action 'self'"
         )
         return response
 

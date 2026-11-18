@@ -24,15 +24,14 @@ scooter, recover the phone and arrest both men.
 
 ## Before you start
 
-Follow **Run it** in the main [README](../README.md) once: create the venv, install the requirements and run
-`python -m spandan.setup_models`. Setup pulls `gemma3:4b` (writer), `qwen3:4b` (checker), `bge-m3`
-(retrieval) and the NLI model. Then start the app:
+Follow **Run it** in the main [README](../README.md) once: `docker compose --profile setup run --rm setup` pulls
+`gemma3:4b` (writer), `qwen3:4b` (checker), `bge-m3` (retrieval) and the NLI model. Then start the app:
 
-```powershell
-.\.venv\Scripts\python.exe -m spandan
+```bash
+docker compose up -d --build
 ```
 
-The console prints the address (<http://127.0.0.1:8765/>) and the legal KB it loaded (`kb`). Ollama may
+Open <http://127.0.0.1:8765/>; `docker compose logs spandan` shows the legal KB it loaded (`kb`). Ollama may
 also show its own pages on other ports. Those are not SPANDAN.
 
 **How long it takes.** Measured on a laptop with an RTX 4060 and the default 4B models: about 15 minutes for the
@@ -40,7 +39,7 @@ four documents to be translated, checked and turned into claims, and about 6 min
 analysis. Most of that analysis time is embedding the whole KB once; the result is cached in
 `models/retrieval-cache` and later analyses take about 3 minutes. A CPU-only machine takes several times longer.
 Leave the page open: the pipeline keeps working and the page refreshes itself. The top-left status says
-**Ready to check** when the models are available. Every officer form asks for an **Officer name or ID**; use `PSI A. R. Chauhan`.
+**Ready to check** when the models are available. Every officer form asks for an **Officer name or ID** the first time; use `PSI A. R. Chauhan` (v3 remembers it).
 
 ## Walk-through
 

@@ -33,43 +33,33 @@ the checks and the data fit together.
 
 ## Run it
 
-You need Python 3.11+, [Ollama](https://ollama.com/download) and 16 GB of RAM; no GPU is needed. Setup
-downloads two 4B models and an embedding model (about 7 GB) and a small NLI model once.
-
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m spandan.setup_models
-.\.venv\Scripts\python.exe -m spandan
-```
-
-The app prints its address on start. Open <http://127.0.0.1:8765/> (other ports, such as
-11434, belong to Ollama), choose **New complaint** and upload
-`output/pdf/spandan-demo-complaint.pdf`. The case overview shows the pipeline
-stage. It should stop at the first officer gate in about a minute on a laptop CPU.
-For a full case with witnesses, a Gujarati statement, a scan, evidence and reference FIR and police report,
-follow [demo/README.md](demo/README.md).
-**How it works** in the side bar draws the LangGraph pipeline from the compiled graph;
-a case's **Pipeline** tab shows where that case is and replays the nodes it ran.
-
-### Or run it in Docker
-
-[Docker](https://docs.docker.com/get-docker/) runs the app and Ollama as two containers. You don't need to install Python or Ollama.
-The first command needs the internet once to download the models (about 7 GB). After that the app works fully offline.
+v3 runs in Docker only. [Docker](https://docs.docker.com/get-docker/) runs the app and Ollama as two containers;
+you don't need to install Python or Ollama. You need 16 GB of RAM (give Docker at least 10 GB); no GPU is needed.
+The first command needs the internet once to download two 4B models, an embedding model and a small NLI model
+(about 7 GB). After that the app works fully offline.
 
 ```bash
 docker compose --profile setup run --rm setup
 ```
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-Open <http://127.0.0.1:8765/>. The port is published on the host's loopback only, so other machines on the network cannot reach the app.
-Case data, the models and the response cache are kept in Docker volumes (`spandan-data`, `spandan-models`, `ollama`) and survive restarts.
-Give Docker at least 10 GB of memory: the two 4B models and the embedder need about 7 GB together. Right after a container starts, the legal KB loads once, which takes up to about 2 minutes on CPU. After that, a brief is ready within a second of upload.
-For an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml` to both commands. On Windows this needs Docker Desktop with WSL2.
-`docker compose build --build-arg WITH_OFFICE=0` builds a smaller image without LibreOffice. That image cannot import `.doc` files.
+Open <http://127.0.0.1:8765/>, choose **New complaint** and upload `output/pdf/spandan-demo-complaint.pdf`.
+The brief and its English are on the case overview within seconds; the case stops at the first officer gate in
+about a minute on a laptop CPU. For a full case with witnesses, a Gujarati statement, a scan, evidence and a
+reference FIR and police report, follow [demo/README.md](demo/README.md).
+**How it works** in the side bar draws the LangGraph pipeline from the compiled graph;
+a case's **Pipeline** tab shows where that case is and replays the nodes it ran.
+
+The port is published on the host's loopback only, so other machines on the network cannot reach the app.
+Case data, the models and the response cache are kept in Docker volumes (`spandan-v3-data`, `spandan-models`,
+`ollama`) and survive restarts. v3 cases live in their own volume, apart from v2's `spandan-data`.
+Right after the container starts, the legal KB loads once, which takes up to about 2 minutes on CPU.
+For an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml` to both commands. On Windows this needs
+Docker Desktop with WSL2. `docker compose build --build-arg WITH_OFFICE=0` builds a smaller image without
+LibreOffice. That image cannot import `.doc` files. `docker compose logs -f spandan` shows the app's log.
 
 Section analysis, the FIR and later stages use the included draft KB in `kb/` (BNS, BNSS, BSA, the Gujarat
 Prohibition Act and the Motor Vehicles Act). Demo mode loads it automatically; `SPANDAN_KB_DIR` points
@@ -81,9 +71,14 @@ For scans and photos, select the document language. Set `SPANDAN_OCR_MODEL` to t
 
 ## Test it
 
+The tests are for development and run outside Docker, with scripted models (no Ollama needed):
+
 ```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
+
 
 The tests use scripted models, so they run without Ollama in about 15 seconds.
 To measure the real models, run `python -m spandan.evaluate held-out.json`

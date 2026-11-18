@@ -195,9 +195,13 @@ function guidanceView(data, id) {
           'have not been legally approved. Use the draft for review and practice only.</p>' : '';
       output += card('Officer review and FIR fields', templateNote + guidanceForm(base, 'draft', 'Save review and prepare draft',
         '<input type="hidden" name="run_id" value="' + safe(run.id) + '">' + decisions +
-        (pilot ? '' : '<details class="fold"><summary>Add a section the app did not suggest</summary><div class="field-grid">' +
-        '<label class="field">KB section, for example BNS:115(2)<input name="added_section"></label>' +
-        '<label class="field">Reason for addition<input name="added_reason" maxlength="1500"></label></div></details>') +
+        (pilot ? '' : (() => {
+          // v3: a saved addition outside the findings comes back pre-filled, so saving the FIR fields keeps it.
+          const extra = Object.entries(data.review?.added || {}).find(([key]) => !run.findings.some(f => f.provision.id === key));
+          return '<details class="fold"' + (extra ? ' open' : '') + '><summary>Add a section the app did not suggest</summary><div class="field-grid">' +
+            '<label class="field">KB section, for example BNS:115(2)<input name="added_section" value="' + safe(extra?.[0] || '') + '"></label>' +
+            '<label class="field">Reason for addition<input name="added_reason" maxlength="1500" value="' + safe(extra?.[1] || '') + '"></label></div></details>';
+        })()) +
         officerFields.map(row => {
           const saved = draft?.fields.find(f => f.rule.id === row.id)?.value;
           const hint = (data.fir_suggestions || {})[row.id];

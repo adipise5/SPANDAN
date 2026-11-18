@@ -357,7 +357,7 @@ function reviewForm(doc, p, base) {
     (retry ? '<option value="retry">Try again</option>' : '') + '<option value="clarify">' +
     (transcription ? 'Check transcription' : 'Clarify the text') + '</option>' +
     '<option value="unresolved">Leave open and continue the case</option></select></label></div>' +
-    '<label class="field" data-actions="clarify unresolved">What did you find out, or why are you leaving this open?' +
+    '<label class="field" data-actions="clarify unresolved choose">What did you find out, or why are you leaving this open?' +
     '<textarea name="answer" maxlength="750" rows="2" required></textarea></label>' +
     '<label class="field" data-actions="clarify">What should the section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
     (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
@@ -418,11 +418,21 @@ content.addEventListener('click', event => {
     const form = content.querySelector('form[data-form="review"]');
     const text = use.closest('.text-panel').querySelector('p').textContent;
     if (form) {
-      form.elements.action.value = 'clarify';
+      // v3: choosing a version keeps the original as the source; the checker verifies the chosen English against it.
+      const select = form.elements.action;
+      if (![...select.options].some(option => option.value === 'choose')) {
+        select.add(new Option('Use the English version I chose (it is checked against the original)', 'choose'));
+      }
+      let version = form.querySelector('input[name="version"]');
+      if (!version) {
+        version = Object.assign(document.createElement('input'), {type: 'hidden', name: 'version'});
+        form.append(version);
+      }
+      version.value = Number(use.dataset.useVersion) ? 'B' : 'A';
+      select.value = 'choose';
       syncReviewForm(form);
-      form.elements.corrected_source.value = text;
-      form.elements.answer.value = 'English version ' + (Number(use.dataset.useVersion) + 1) +
-        ' matches the original. Confirmed by reading the original text.';
+      form.elements.answer.value = 'English version ' + (Number(use.dataset.useVersion) + 1) + ' (' + text.slice(0, 80) +
+        ') matches the original. Confirmed by reading the original text.';
       current.draft = true;
       form.scrollIntoView({block: 'center'});
       form.elements.answer.focus();
@@ -542,6 +552,7 @@ content.addEventListener('submit', async event => {
         body.corrected_source = '';
         body.language = '';
       }
+      if (type === 'review' && body.action !== 'choose') delete body.version;
       if (type === 'decision') {
         delete body.revision;
         body.version = form.dataset.version;

@@ -135,10 +135,59 @@ class OfficerAddedClaimTests(unittest.TestCase):
         self.assertTrue(added[0]['handoff'])
         self.assertFalse(any(i['id'] == self.issue['id'] for i in revised['issues']))
 
+    def test_withdrawn_addition_brings_the_issue_back(self):
+        from spandan.claim_graph import _id, build, validate_decision
+        add = self.decision(value=self.gold['act'], also={'actor': self.gold['actor'] or '', 'polarity': self.gold['polarity']},
+                            recorded_at='2026-01-01T00:00:00')
+        graph = build({**self.graph, 'decisions': [add]})
+        added = next(c for c in graph['claims'] if c.get('added_for'))
+        with self.assertRaisesRegex(ValueError, 'withdraw'):
+            validate_decision(graph, added['id'], {'action': 'correct', 'field': 'act', 'value': 'x'})
+        withdraw = {'id': 'w', 'target': _id('officer_added', self.issue['id']), 'action': 'unresolved', 'officer': 'T',
+                    'reason': 'Added by mistake.', 'recorded_at': '2026-01-02T00:00:00'}
+        validate_decision(graph, added['id'], dict(withdraw))
+        again = build({**self.graph, 'decisions': [add, withdraw]})
+        self.assertFalse(any(c.get('added_for') for c in again['claims']))
+        self.assertTrue(any(i['id'] == self.issue['id'] for i in again['issues']))
+
+    def test_act_must_use_the_quote_words(self):
+        from spandan.claim_graph import validate_decision
+        with self.assertRaisesRegex(ValueError, 'words from the quote'):
+            validate_decision(self.graph, self.issue['id'], self.decision(value='murdered'))
+
     def test_detail_not_in_the_words_is_refused(self):
         from spandan.claim_graph import validate_decision
         with self.assertRaisesRegex(ValueError, 'Not in the quote'):
             validate_decision(self.graph, self.issue['id'], self.decision(value='took', also={'actor': 'Somebody Else'}))
+
+
+class ChosenTranslationTests(unittest.TestCase):
+    """v3: picking one of the two model translations keeps the original as the source and sends the chosen English
+    to the checker; it no longer replaces the source with English (which skipped the check against the original)."""
+
+    def test_choice_is_rechecked_against_the_unchanged_original(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / 'data')
+            text = 'હું તેને ફરી જોઉં તો ઓળખી શકું છું.'
+            blocks = [(None, text)]
+            case = store.create('w.txt', text.encode(), '', 'live', 'en', blocks, segment(blocks))
+            result = {'verdict': 'clarify', 'slot': 'statement', 'question': 'q', 'reason': 'held',
+                      'attempts': [{'number': 1, 'checks': [], 'calls': [], 'frames': [],
+                                    'translations': {'A': "I won't recognize him.", 'B': 'I can recognize him again.'}}]}
+            with store.connection() as conn:
+                conn.execute("UPDATE passages SET status='clarify', result=? WHERE document_id=?", (json.dumps(result), case))
+                passage = conn.execute('SELECT id, revision FROM passages WHERE document_id=?', (case,)).fetchone()
+            update = store.review(case, passage['id'], {'revision': passage['revision'], 'officer': 'T', 'action': 'choose',
+                                                         'version': 'B', 'answer': 'Version 2 matches.',
+                                                         'corrected_source': '', 'language': ''})
+            self.assertEqual(update['status'], 'review')
+            with store.connection() as conn:
+                row = conn.execute('SELECT effective_source, result FROM passages WHERE document_id=?', (case,)).fetchone()
+            self.assertEqual(row['effective_source'], text)
+            attempt = json.loads(row['result'])['attempts'][-1]
+            self.assertEqual(attempt['translations'], {'A': 'I can recognize him again.'})
+            self.assertEqual(attempt['translation_method'], 'officer_choice')
 
 
 if __name__ == '__main__':

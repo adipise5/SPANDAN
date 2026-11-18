@@ -1,4 +1,4 @@
-# SPANDAN v2 in Docker: the app and a local Ollama, nothing else.
+# SPANDAN v3 runs in Docker only: the app and a local Ollama, nothing else.
 #
 #   docker compose --profile setup run --rm setup   # once, online: pulls ~7 GB of models
 #   docker compose up -d                            # then offline: http://127.0.0.1:8765/
@@ -22,7 +22,7 @@ services:
 
   spandan:
     build: .
-    image: spandan:v2
+    image: spandan:v3
     restart: unless-stopped
     depends_on:
       ollama:
@@ -33,14 +33,18 @@ services:
       SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
       SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
       SPANDAN_CPU_ONLY: ${SPANDAN_CPU_ONLY:-}
+      # v3 scheduling: passages per model pass, and how long an officer action waits for the worker.
+      SPANDAN_TRANSLATE_BATCH: ${SPANDAN_TRANSLATE_BATCH:-4}
+      SPANDAN_ACTION_WAIT: ${SPANDAN_ACTION_WAIT:-180}
+      SPANDAN_IMPACT_LIMIT: ${SPANDAN_IMPACT_LIMIT:-24}
     volumes:
-      - spandan-data:/data
+      - spandan-v3-data:/data   # v3 keeps its own cases, apart from v2's spandan-data
       - spandan-models:/models
 
   # One-off: downloads the Ollama models and the NLI model. The only step that needs the internet.
   setup:
     build: .
-    image: spandan:v2
+    image: spandan:v3
     profiles: ["setup"]
     depends_on:
       ollama:
@@ -54,5 +58,5 @@ services:
 
 volumes:
   ollama:
-  spandan-data:
+  spandan-v3-data:
   spandan-models:

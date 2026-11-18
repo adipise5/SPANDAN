@@ -205,7 +205,8 @@ def readiness(state, rules, body):
                 'the statement of ' + item['reporter'] if item.get('reporter') else 'update ' + item['id'][:8]) +
                 (' (last check incomplete)' if impact and impact['status'] == 'verification_pending' else '') +
                 ' in Investigation.')
-        elif impact['action'] in ('section_alteration_review', 'review_narrative', 'review_incident_link') and not (
+        elif impact['action'] in ('section_alteration_review', 'review_narrative', 'review_incident_link',
+                                  'review_scope') and not (
                 body.impact_dispositions.get(item['id'], '').strip()):
             investigation.append('Record how the report accounts for update ' + item['id'])
     package = ['Fill ' + f['label'] for f in rules['template']['report_template']['fields']

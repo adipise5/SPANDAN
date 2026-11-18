@@ -65,7 +65,9 @@ def suggestions(conn, case_id, graph):
         put('FIR:FIELD:8', '; '.join(p for p in people if p), 'case brief · accused')
     elif isinstance(accused, dict) and accused.get('unknown'):
         put('FIR:FIELD:8', 'Unknown accused', 'case brief · accused')
-    described = [c for c in claims if ACCUSED_WORDS.search(f"{c.get('actor') or ''} {c['quote']}")
+    # The person described must be the claim's actor (not just a man mentioned in the sentence), and the claim must
+    # come from the complaint itself, so a helpful passer-by is not listed as an accused.
+    described = [c for c in root if ACCUSED_WORDS.search(c.get('actor') or '')
                  and c['polarity'] == 'affirmed' and c['kind'] in ('event', 'state', 'identity')][:4]
     if described:
         put('FIR:FIELD:8', 'Unknown accused, as described: ' + ' '.join(f'"{c["quote"]}" ({c["reporter"]})' for c in described),
@@ -84,6 +86,5 @@ def suggestions(conn, case_id, graph):
     if owned:
         put('FIR:FIELD:9', ' '.join(f'"{c["quote"]}"' for c in owned), 'claims ' + ', '.join(c['passage_id'] for c in owned))
 
-    put('FIR:FIELD:11', 'Complaint received and checked; FIR registered under the sections above; investigation taken up.',
-        'standard wording · edit as needed')
+    # Action taken is recorded by the officer after registration; it is not suggested before anything was done.
     return out

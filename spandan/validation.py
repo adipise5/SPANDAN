@@ -409,7 +409,15 @@ class Validator:
             item = record['attempts'][-1]
             started = time.monotonic()
             try:
-                verdict, slot, reason = self._check(record, item, inventory)
+                # v3: an officer-chosen English first passes the same rule checks (L1) as model A's own translation.
+                anchors = ([{**check, 'name': f'Officer choice · {check["name"]}'}
+                            for check in check_anchors(record['masked_source'], item['translations']['A'])]
+                           if item.get('translation_method') == 'officer_choice' else [])
+                if anchors and not _layer(item, 'L1', *anchors):
+                    failure = next(check for check in anchors if not check['ok'])
+                    verdict, slot, reason = 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
+                else:
+                    verdict, slot, reason = self._check(record, item, inventory)
             except ModelError as error:
                 _layer(item, 'Runtime', _check('Local inference', False, str(error), 'service'))
                 verdict, slot, reason = 'clarify', 'service', str(error)

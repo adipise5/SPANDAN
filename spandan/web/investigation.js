@@ -64,7 +64,8 @@ function updateCard(update, base, caseId, evidence = []) {
       (stale ? ' · Evidence changed since this review' : '') + '</p>' +
       (impact.scope ? '<p class="notice">Checked ' + impact.scope.checked + ' of ' + impact.scope.total +
         ' details: every detail of this statement and the most direct earlier events. ' + impact.scope.left_out.length +
-        ' less direct earlier details were not rechecked.</p>' : '') +
+        ' less direct earlier details were not rechecked. This result is advice only: it does not change the FIR ' +
+        'findings or the plan. Record how you handled it in the police report.</p>' : '') +
       guidanceList(impact.section_changes.map(change => safe(change.section + ' · ' + (change.before || 'not assessed') +
         ' → ' + (change.after || 'not assessed')) + guidanceList([
         ...change.elements.map(element => safe(element.id + ' · ' + (element.before || 'not assessed') +

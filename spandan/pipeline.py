@@ -87,16 +87,18 @@ class Context:
     stopping: threading.Event
     actions: dict  # action name -> callable(case_id, request) returning a saved record
     kb: Any = None  # callable returning the KB tables, or None when no KB is loaded
-    # v3: callable(case_id) -> True when another case or an officer action is waiting for the model worker.
+    # v3: callable(case_id) -> True when this run has done a model batch and another case or an officer action is
+    # waiting for the model worker. callable(case_id) `worked` records that a model batch ran.
     should_yield: Any = None
+    worked: Any = None
 
 
 # v3: how much model work one pass through translate -> check_translation -> extract_claims may do before the case
 # returns to Route. Route then hands the worker to a waiting case or officer action. Small batches cost a little more
 # total time (one more Route pass per batch) and cut how long anyone waits behind a long case.
-TRANSLATE_BATCH = int(os.environ.get('SPANDAN_TRANSLATE_BATCH', '4'))
-REVIEW_BATCHES = int(os.environ.get('SPANDAN_REVIEW_BATCHES', '1'))
-CLAIM_BATCHES = int(os.environ.get('SPANDAN_CLAIM_BATCHES', '1'))
+TRANSLATE_BATCH = max(1, int(os.environ.get('SPANDAN_TRANSLATE_BATCH', '4')))
+REVIEW_BATCHES = max(1, int(os.environ.get('SPANDAN_REVIEW_BATCHES', '1')))
+CLAIM_BATCHES = max(1, int(os.environ.get('SPANDAN_CLAIM_BATCHES', '1')))
 
 
 # ---------------------------------------------------------------- routing
@@ -244,6 +246,8 @@ def translate(state: CaseState, runtime: Runtime[Context]):
 
     A passage that clears them is saved with status 'review' for check_translation; one that fails is held."""
     ctx, counts = runtime.context, {'translated': 0, 'held': 0}
+    if ctx.worked:
+        ctx.worked(state['case_id'])
     while (not ctx.stopping.is_set() and sum(counts.values()) < TRANSLATE_BATCH
            and (job := ctx.store.claim(state['case_id']))):
         passage, peers = job
@@ -260,6 +264,8 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
     """Model B (the checker) and the NLI model review every translated passage in one pass (L3, L2, second
     translation). Running all of model A's work first, then all of model B's, keeps model swaps to a minimum."""
     ctx, checked, rounds = runtime.context, {'passed': 0, 'held': 0}, 0
+    if ctx.worked:
+        ctx.worked(state['case_id'])
     while not ctx.stopping.is_set() and rounds < REVIEW_BATCHES and (batch := ctx.store.claim_review(state['case_id'])):
         rounds += 1
         try:
@@ -280,6 +286,8 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
 
 def extract_claims(state: CaseState, runtime: Runtime[Context]):
     ctx, passages, rounds = runtime.context, 0, 0
+    if ctx.worked:
+        ctx.worked(state['case_id'])
     while not ctx.stopping.is_set() and rounds < CLAIM_BATCHES and (batch := next_batch(ctx.store, state['case_id'])):
         rounds += 1
         try:
@@ -383,8 +391,10 @@ class Pipeline:
         self.store = store
         self.stopping = threading.Event()
         self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb,
-                               should_yield=self._should_yield)
-        self.wanted = set()  # cases with an officer action waiting for the lock
+                               should_yield=self._should_yield, worked=self._worked)
+        self.wanted = defaultdict(int)  # officer actions waiting for each case's lock
+        self.batched = set()  # cases that ran a model batch in their current run (the run may then yield)
+        self.no_yield = set()  # cases run inline for an officer action: they go on to the gate
         connection = sqlite3.connect(path or store.folder / 'pipeline.sqlite3', check_same_thread=False)
         self.saver = SqliteSaver(connection)
         self.graph = build().compile(checkpointer=self.saver)
@@ -443,18 +453,24 @@ class Pipeline:
         request = {'id': uuid4().hex, 'action': action, **detail}
         lock = self.locks[case_id]
         with self.guard:
-            self.wanted.add(case_id)
+            self.wanted[case_id] += 1
         try:
             acquired = lock.acquire(timeout=timeout)
         finally:
             with self.guard:
-                self.wanted.discard(case_id)
+                self.wanted[case_id] -= 1
+                if not self.wanted[case_id]:
+                    del self.wanted[case_id]
         if not acquired:
             raise Busy('Checks are still running for this case. Try again when they finish.')
         try:
+            with self.guard:
+                self.no_yield.add(case_id)  # finish any queued work and reach the gate this action resumes
             self._advance(case_id)
             values = self.graph.invoke(Command(resume=request), self._config(case_id), context=self.context)
         finally:
+            with self.guard:
+                self.no_yield.discard(case_id)
             lock.release()
         outcome = values.get('outcome') or {}
         if outcome.get('request_id') != request['id']:
@@ -471,7 +487,8 @@ class Pipeline:
     def _config(self, case_id):
         # The graph revision is part of the thread id: a case checkpointed by an older graph starts a fresh thread,
         # and the router rebuilds its position from the case records in SQLite.
-        return {'configurable': {'thread_id': f'{case_id}:{GRAPH_REVISION}'}, 'recursion_limit': 200}
+        # v3: bounded batches take more Route passes than v2's one-node loops, so a long case needs more steps.
+        return {'configurable': {'thread_id': f'{case_id}:{GRAPH_REVISION}'}, 'recursion_limit': 2000}
 
     def _advance(self, case_id):
         """Run until the case waits at an officer gate. Caller holds the case lock."""
@@ -483,11 +500,20 @@ class Pipeline:
             payload = None  # continue a run that a crash interrupted mid-node
         else:
             payload = {'case_id': case_id}  # new case, or a run that ended at shutdown
+        with self.guard:
+            self.batched.discard(case_id)  # every run does at least one batch before it may yield
         self.graph.invoke(payload, config, context=self.context)
 
-    def _should_yield(self, case_id):
+    def _worked(self, case_id):
         with self.guard:
-            return case_id in self.wanted or bool(self.queued - {case_id})
+            self.batched.add(case_id)
+
+    def _should_yield(self, case_id):
+        # Only after this run did a batch: two cases that both want the model cannot hand the worker back and forth
+        # without either doing any work.
+        with self.guard:
+            return (case_id in self.batched and case_id not in self.no_yield
+                    and (case_id in self.wanted or bool(self.queued - {case_id})))
 
     def _model_work_left(self, case_id):
         with self.store.connection() as conn:

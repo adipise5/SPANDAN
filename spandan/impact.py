@@ -16,8 +16,10 @@ from .intake import MAX_UPLOAD, IntakeError, UploadLanguage, extract, segment
 from .investigation import current_plan, plan_step, plan_steps, user
 
 router = APIRouter(prefix='/api/cases/{case_id}/investigation')
-IMPACT_LIMIT = int(os.environ.get('SPANDAN_IMPACT_LIMIT', '24'))  # claims rechecked in one impact pass
-IMPACT_VERSION = 'impact-v3'
+# Claims rechecked in one impact pass. The section verifier itself reads at most 24 claims, so a higher setting would
+# only claim more coverage than was checked.
+IMPACT_LIMIT = max(1, min(24, int(os.environ.get('SPANDAN_IMPACT_LIMIT', '24'))))
+IMPACT_VERSION = 'impact-v3.1'
 
 
 class Check(Input):
@@ -273,7 +275,11 @@ def run_impact_check(app, case_id, request):
             action = 'section_alteration_review' if registration else 'revise_fir_draft'
         elif claim_ids:
             status, action = 'evidence_changed', 'review_narrative' if registration else 'revise_fir_draft'
-        if plan and registration and status == 'material_change':
+        if scope and status != 'verification_pending':
+            # v3: a check over part of the evidence is advice for the officer. It is not published as the section
+            # analysis and does not propose plan changes; the officer records how it was handled.
+            action = 'review_scope'
+        if plan and registration and status == 'material_change' and not scope:
             # Preview new steps for possible sections; existing task records stay intact.
             candidates = [f for f in analysis['findings'] if f['outcome'] in POSSIBLE and f['schedule']]
             proposed_registration = {**registration, 'frozen_draft': {'sections': [

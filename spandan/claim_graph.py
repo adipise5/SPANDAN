@@ -65,7 +65,16 @@ def _added_claim(issue, run, review):
               **{k: (v.strip() or None) for k, v in (review.get('also') or {}).items() if k not in ('quote', 'text', 'act')}}
     candidate = Candidate.model_validate(fields)
     checked, _ = rule_checks(candidate, {'english': run['evidence']['english'], 'frames': run['frames']})
-    failed = [check['name'] for check in checked if check.get('hard') and not check['ok']]
+    # No model verified an added claim, so the negation, hearsay, uncertainty and value checks that only flag a
+    # model's claim for review must pass here, and the act must be the quote's own words (each word shares its stem).
+    quote_words = re.findall(r'[a-z]+', quote.lower())
+    loose_act = [w for w in re.findall(r'[a-z]+', fields['act'].lower())
+                 if len(w) > 2 and not any(q[:4] == w[:4] for q in quote_words)]
+    if loose_act:
+        raise ValueError('Describe what happened with words from the quote. Not in the quote: ' + ', '.join(loose_act) + '.')
+    blocking = ('Exact quote', 'Grounded fields', 'Polarity', 'Evidentiality', 'Knowledge source',
+                'Suspicion and opinion', 'Precision and values')
+    failed = [check['name'] for check in checked if check['name'] in blocking and not check['ok']]
     if failed:
         loose = [name for name in ('actor', 'object', 'place', 'time', 'quantity', 'knowledge')
                  if fields.get(name) and key(fields[name]) not in key(quote)]
@@ -77,6 +86,11 @@ def _added_claim(issue, run, review):
             'officer_checks': checked, 'frame_index': issue.get('frame_index'), 'references': {},
             'quote_start': max(start, 0), 'quote_end': max(start, 0) + len(quote), 'status': 'officer_confirmed',
             'decision': review, 'original_candidate': None, 'added_for': issue['id']}
+
+
+def _withdrawn(withdrawal, addition):
+    return bool(withdrawal and withdrawal['action'] == 'unresolved'
+                and withdrawal.get('recorded_at', '') >= addition.get('recorded_at', ''))
 
 
 def _entities(snapshot, claims):
@@ -297,7 +311,9 @@ def build(snapshot):
                            'frame_evidence': frame['evidence'] if frame else None})
         added = [_added_claim(issue, run, decisions[issue['id']]) for issue in issues[len(issues) - len(run['escalations']):]
                  if issue['name'] == 'Frame coverage' and issue['frame_evidence']
-                 and decisions.get(issue['id'], {}).get('action') == 'add']
+                 and decisions.get(issue['id'], {}).get('action') == 'add'
+                 # withdrawn: the officer left the added claim open, so the coverage issue returns
+                 and not _withdrawn(decisions.get(_id('officer_added', issue['id'])), decisions[issue['id']])]
         for candidate in [*run['claims'], *added]:
             choice = None if candidate.get('added_for') else decisions.get(candidate['id'])
             claim = _decision_claim(candidate, run, choice)
@@ -403,6 +419,10 @@ def validate_decision(graph, target, detail):
         raise ValueError('Choose a conflicting claim or record that this issue is unresolved.')
     if not claim or action not in ('confirm', 'correct', 'unresolved'):
         raise ValueError('The selected claim is no longer available for this action.')
+    if claim.get('added_for'):
+        if action != 'unresolved':
+            raise ValueError('To change a detail you added, choose "Leave open" to withdraw it, then add it again.')
+        return
     if action == 'confirm' and claim['status'] != 'escalated':
         raise ValueError('Only an escalated claim needs confirmation.')
     if action in ('confirm', 'correct'):

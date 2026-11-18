@@ -263,19 +263,37 @@ class Store:
                 raise Conflict('Enter the checked transcription before continuing.')
             if review['action'] == 'retry' and result['slot'] != 'service':
                 raise Conflict('Only a local inference failure can be retried without a clarification.')
+            chosen = None
+            if review['action'] == 'choose':
+                # v3: the officer's choice is a candidate English, not a new source. The original text stays the
+                # source and the checker verifies the chosen English against it (rule checks, independent review,
+                # a fresh second translation and the NLI contradiction check).
+                last = (result.get('attempts') or [{}])[-1]
+                chosen = (last.get('translations') or {}).get(review.get('version') or '')
+                if not chosen:
+                    raise Conflict('That English version is no longer available. Reload the passage.')
             revision = row['revision'] + 1
             reviewed = now()
             detail = {**review, 'question': result['question'], 'mode': row['mode']}
             conn.execute('INSERT INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?)',
                          (doc_id, passage_id, revision, reviewed, review['officer'], review['action'], encode(detail)))
-            status = 'unresolved' if review['action'] == 'unresolved' else 'queued'
+            status = 'unresolved' if review['action'] == 'unresolved' else 'review' if chosen else 'queued'
             effective = review['corrected_source'] or row['effective_source']
             language = review['language'] or row['language_override']
+            stored = row['result'] if status == 'unresolved' else None
+            if chosen:
+                last = result['attempts'][-1]
+                result['attempts'].append({'number': last.get('number', 0) + 1, 'checks': [], 'calls': [],
+                                           'translations': {'A': chosen}, 'frames': [],
+                                           'translation_method': 'officer_choice', 'chosen_version': review['version'],
+                                           'verdict': 'review', 'reason': 'Waiting for the independent check.'})
+                result.update(verdict='review', slot='statement', question=None,
+                              reason='The officer chose an English version; the checker is verifying it.')
+                stored = encode(result)
             conn.execute('''
                 UPDATE passages SET status=?, revision=?, effective_source=?, language_override=?, result=?
                 WHERE document_id=? AND id=?
-            ''', (status, revision, effective, language, row['result'] if status == 'unresolved' else None,
-                  doc_id, passage_id))
+            ''', (status, revision, effective, language, stored, doc_id, passage_id))
             return {'status': status, 'revision': revision}
 
     def history(self, doc_id, passage_id):

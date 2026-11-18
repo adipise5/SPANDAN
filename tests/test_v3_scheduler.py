@@ -35,6 +35,34 @@ class SchedulerTests(unittest.TestCase):
             # the long case ran in several bounded passes rather than one
             self.assertGreater(sum(e['node'] == 'translate' for e in long['log']), 1)
 
+    def test_two_long_cases_both_finish(self):
+        # Each run does a batch before it may yield, so two cases that both want the model cannot hand the worker
+        # back and forth forever without doing work.
+        with patch.object(pipeline, 'TRANSLATE_BATCH', 1), tempfile.TemporaryDirectory() as folder,                 TestClient(create_app(folder, WorkflowModels)) as client:
+            first = client.post('/api/cases', files={'file': ('a.txt', LONG)}).json()['id']
+            second = client.post('/api/cases', files={'file': ('b.txt', LONG)}).json()['id']
+            for case_id in (first, second):
+                self.assertTrue(self.wait(client, case_id)['waiting'])
+
+
+class YieldRuleTests(unittest.TestCase):
+    def runner(self, **state):
+        import threading
+        from types import SimpleNamespace
+        from collections import defaultdict
+        base = dict(guard=threading.Lock(), batched=set(), no_yield=set(), wanted=defaultdict(int), queued=set())
+        return SimpleNamespace(**{**base, **state})
+
+    def test_no_yield_before_a_batch(self):
+        self.assertFalse(pipeline.Pipeline._should_yield(self.runner(queued={'b'}), 'a'))
+
+    def test_yield_after_a_batch_when_another_case_waits(self):
+        self.assertTrue(pipeline.Pipeline._should_yield(self.runner(batched={'a'}, queued={'b'}), 'a'))
+        self.assertFalse(pipeline.Pipeline._should_yield(self.runner(batched={'a'}, queued={'a'}), 'a'))
+
+    def test_officer_action_runs_to_the_gate(self):
+        self.assertFalse(pipeline.Pipeline._should_yield(self.runner(batched={'a'}, queued={'b'}, no_yield={'a'}), 'a'))
+
 
 if __name__ == '__main__':
     unittest.main()
