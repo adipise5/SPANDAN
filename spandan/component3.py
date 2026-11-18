@@ -122,20 +122,25 @@ class Judgments(Response):
 
 
 def assess(rows, claims, models, trace, pilot=False):
+    limit = 24
+    omitted = max(0, len(claims) - limit)
+    scope_note = f' Claims left out of verification: {omitted}.' if omitted else ''
     results = {row['id']: {'id': row['id'], 'status': 'verification_unavailable' if pilot else 'missing',
                            'claim_ids': [], 'quotes': [],
-                           'reason': 'Support has not been verified.'} for row in rows}
+                           'reason': 'Support has not been verified.' + scope_note} for row in rows}
     inventory = models.inventory() if rows else {}
     if not claims or not models_available(models, inventory):
         return results
+    ranked = sorted(claims.values(), key=lambda c: (
+        c['polarity'] != 'affirmed', c['evidentiality'] != 'direct', c['kind'] != 'event'))
     evidence = [{'id': c['id'], 'quote': c['quote'], 'kind': c['kind'], 'polarity': c['polarity'],
-                 'evidentiality': c['evidentiality'], 'certainty': c['certainty']} for c in claims.values()]
-    # Bound prompt size. Cases with many claims require officer review for unmatched elements.
-    evidence = evidence[:24]
+                 'evidentiality': c['evidentiality'], 'certainty': c['certainty']} for c in ranked[:limit]]
     visible = {c['id'] for c in evidence}
     for offset in range(0, len(rows), 6):
         pending = {row['id']: row for row in rows[offset:offset + 6]}
-        for _ in range(3):
+        attempts = 3
+        ineligible = Counter()
+        for _ in range(attempts):
             if not pending:
                 break
             payload = {'items': [{'id': row['id'], 'statement': row['element'],
@@ -159,7 +164,7 @@ def assess(rows, claims, models, trace, pilot=False):
                     p, v = p[0], v[0]
                     if v.verdict == 'undetermined':
                         if p.status == 'missing':
-                            results[key].update(status='missing', reason='Neither model identified support.')
+                            results[key].update(status='missing', reason='Neither model identified support.' + scope_note)
                             del pending[key]
                         continue
                     if v.claim_id not in visible or not v.quote or v.quote not in claims[v.claim_id]['quote']:
@@ -176,25 +181,37 @@ def assess(rows, claims, models, trace, pilot=False):
                     if v.verdict == 'contradicted' or contradictions:
                         status = 'contradicted'
                         ids = list(dict.fromkeys([*([v.claim_id] if v.verdict == 'contradicted' else []), *contradictions]))
-                    elif any(claims[i]['polarity'] != 'affirmed' or claims[i]['evidentiality'] != 'direct'
-                             or claims[i]['kind'] in ('suspicion', 'opinion') or claims[i]['certainty'] == 'uncertain' for i in ids):
-                        continue
-                    elif p.status == 'reported' and row['must_be'] != 'inferred' and all(by_id[i]['entailment'] >= .75 for i in ids):
-                        status = 'reported'
-                    elif (not pilot and p.status == 'inferred' and row['may_be_inferred']
-                          and row['must_be'] != 'reported' and p.reason.strip()):
-                        status = 'inferred'
                     else:
-                        continue
+                        if p.status == 'reported':
+                            ids = [v.claim_id]
+                        if any(claims[i]['polarity'] != 'affirmed' or claims[i]['evidentiality'] != 'direct'
+                               or claims[i]['kind'] in ('suspicion', 'opinion') or claims[i]['certainty'] == 'uncertain'
+                               for i in ids):
+                            if p.status in ('reported', 'inferred'):
+                                ineligible[key] += 1
+                            continue
+                        if p.status == 'reported' and row['must_be'] != 'inferred' and by_id[v.claim_id]['entailment'] >= .75:
+                            status = 'reported'
+                        elif (not pilot and p.status == 'inferred' and row['may_be_inferred']
+                              and row['must_be'] != 'reported' and p.reason.strip()):
+                            status = 'inferred'
+                        else:
+                            continue
                     linked = [claims[i] for i in ids]
                     results[key].update(status=status, claim_ids=ids, quotes=[c['quote'] for c in linked],
-                                        reason=p.reason, verifier=v.model_dump(), nli=[by_id[i] for i in ids],
+                                        reason=p.reason + scope_note, verifier=v.model_dump(), nli=[by_id[i] for i in ids],
                                         evidence=[{'claim_id': c['id'], 'quote': c['quote'],
                                                    'document_id': c.get('document_id'),
                                                    'passage_id': c.get('passage_id')} for c in linked])
                     del pending[key]
             except ModelError:
                 continue
+        for key in pending:
+            if ineligible[key] == attempts:
+                results[key]['reason'] = 'The cited evidence did not qualify as support.' + scope_note
+            else:
+                results[key].update(status='verification_unavailable',
+                                    reason='Verification could not reach a decision after three attempts.' + scope_note)
     return results
 
 

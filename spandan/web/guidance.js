@@ -32,8 +32,10 @@ const elementLabels = {reported: '✓ supported', inferred: '≈ inferred', miss
 function suggestedSections(brief) {
   const out = [];
   for (const s of brief?.sections || []) {
-    if (s.act === 'BNS') out.push({section: s.section, why: 'cited on the form'});
-    const mapped = /corresponds to BNS ([0-9A-Za-z()]+)/.exec(s.warning || '');
+    if (s.act === 'BNS' && /^\d+[A-Za-z]?(?:\([0-9A-Za-z]+\))?$/.test(s.section)) {
+      out.push({section: s.section, why: 'cited on the form'});
+    }
+    const mapped = /\bcorresponds to BNS (\d+[A-Za-z]?(?:\([0-9A-Za-z]+\))?)(?=\)*[.,;:]?(?:\s|$))/.exec(s.warning || '');
     if (s.act === 'IPC' && mapped) out.push({section: mapped[1], why: s.label + ' on the form; BNS applies after 1 July 2024'});
   }
   return out.filter((item, i) => out.findIndex(o => o.section === item.section) === i);
