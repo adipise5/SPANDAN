@@ -121,14 +121,43 @@ by a clause cue stopped the case. v2 reads the quote from its offsets (`claim_gr
 
 ### Results: v1 vs v2
 
-RESULTS_TABLE
+Same three real FIRs, same models (`gemma3:4b` writes, `qwen3:4b` checks), a fresh case and cold caches for each.
+Full numbers, including model calls and time by role and why each passage was held: `bench/results/summary.json`.
+
+**Drunk-driving FIR (MV Act 185), CPU only: the target workstation**
+
+| | v1 | v2 |
+|---|---|---|
+| First useful information for the officer | 23.7 min (nothing until the gate) | **2 s** (case brief) |
+| Time until the case waits for the officer | 23.7 min | **19.3 min** (−18%) |
+| Model calls | 52 | **40** |
+| Passages held for the officer to fix | 8 | **1** |
+| Claims verified / escalated | 3 / 5 | 3 / **2** |
+
+**Laptop GPU (RTX 4060)**
+
+| FIR | | v1 | v2 |
+|---|---|---|---|
+| Drunk driving (MV Act 185) | time to officer · model calls | 236 s · 62 | **159 s · 31** |
+| | held for officer · claims verified | 7 · 1 | **2 · 4** |
+| Money lending (BNS 308) | time to officer | **crashed**, never reached an officer | **472 s**, 4 claims verified |
+| Theft, typed without spaces (BNS 303(2)) | time to officer · model calls | 222 s · 57 | **93–163 s · 20–26** |
+| | passages cleared · claims verified | 4 · 3 | 0–1 · 0–2 (3 · 3 with the respacing experiment) |
+
+The theft FIR is the one case where v2 clears fewer passages than v1. It is one of the 4 FIRs typed without spaces;
+v1's cleared passages likely included header and closing lines that v2 now leaves to the brief, but v1's run did
+not record which passages passed, so this is not confirmed. Restoring word breaks for the translator is the most
+promising fix (see the experiments above) and the first item for v3.
+
 
 ### What did not change, and what is next
 
 - The models, prompts for translation and claims, the checks L0–L3 and the officer gates are unchanged: v2 is
   faster and asks less of the officer without lowering any check.
-- The weak stage is still 4B translation of narrative Gujarati. Next: give the translator the brief's fields as
-  protected values (names, numbers) so it never has to translate them, and order narrative passages by importance.
+- The weak stage is still 4B translation of narrative Gujarati. Next (v3): respace only the translator's copy of
+  unspaced FIRs; split a passage in two when the translator runs past its 900-token budget (7 passages of the
+  money-lending FIR, about 40% of its translation time); give the translator the brief's names and numbers as
+  protected values.
 - The brief's patterns were written from one police station's forms. A different layout yields fewer fields; the
   brief then says what it did not find instead of guessing.
 

@@ -1,0 +1,438 @@
+{
+ "note": "Counts and timings only. Models gemma3:4b (A) and qwen3:4b (B). GPU = RTX 4060 laptop; CPU = SPANDAN_CPU_ONLY=1 on an i5-12450H. CPU* = models resident on CPU from the previous run. Each document is a fresh case with cold caches.",
+ "runs": [
+  {
+   "version": "v1",
+   "hardware": "GPU",
+   "document": "theft FIR (BNS 303(2), typed without spaces)",
+   "seconds_to_officer_gate": 221.6,
+   "seconds_to_first_brief": null,
+   "passages": 15,
+   "passage_status": {
+    "clarify": 11,
+    "pass": 4
+   },
+   "claims": {
+    "verified": 3,
+    "escalated": 3
+   },
+   "model_calls": 57,
+   "model_seconds": 218.0,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 17,
+     "seconds": 61.9,
+     "errors": 2
+    },
+    "Frame A": {
+     "n": 21,
+     "seconds": 101.8,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 5,
+     "seconds": 2.7,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 5,
+     "seconds": 11.4,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 8,
+     "seconds": 37.3,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 1,
+     "seconds": 3.0,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {}
+  },
+  {
+   "version": "v1",
+   "hardware": "GPU",
+   "document": "drunk-driving FIR (MV Act 185, Prohibition 66(1)(b))",
+   "seconds_to_officer_gate": 235.8,
+   "seconds_to_first_brief": null,
+   "passages": 13,
+   "passage_status": {
+    "clarify": 7,
+    "pass": 6
+   },
+   "claims": {
+    "escalated": 8,
+    "verified": 1
+   },
+   "model_calls": 62,
+   "model_seconds": 232.0,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 16,
+     "seconds": 39.1,
+     "errors": 1
+    },
+    "Frame A": {
+     "n": 14,
+     "seconds": 87.5,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 6,
+     "seconds": 3.4,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 6,
+     "seconds": 12.9,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 17,
+     "seconds": 76.4,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 3,
+     "seconds": 12.8,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {}
+  },
+  {
+   "version": "v2 (+ respacing experiment for the theft FIR)",
+   "hardware": "GPU",
+   "document": "theft FIR (BNS 303(2), typed without spaces)",
+   "seconds_to_officer_gate": 123.1,
+   "seconds_to_first_brief": 2.1,
+   "passages": 15,
+   "passage_status": {
+    "form": 8,
+    "clarify": 4,
+    "pass": 3
+   },
+   "claims": {
+    "escalated": 2,
+    "verified": 3
+   },
+   "model_calls": 29,
+   "model_seconds": 121.3,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 8,
+     "seconds": 30.5,
+     "errors": 1
+    },
+    "Frame A": {
+     "n": 6,
+     "seconds": 36.9,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 3,
+     "seconds": 1.9,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 3,
+     "seconds": 11.3,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 8,
+     "seconds": 37.6,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 1,
+     "seconds": 3.2,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {
+    "form:None": 8,
+    "clarify:statement": 1,
+    "clarify:service": 1,
+    "clarify:polarity": 2
+   }
+  },
+  {
+   "version": "v2 (+ respacing experiment for the theft FIR)",
+   "hardware": "GPU",
+   "document": "drunk-driving FIR (MV Act 185, Prohibition 66(1)(b))",
+   "seconds_to_officer_gate": 159.4,
+   "seconds_to_first_brief": 2.1,
+   "passages": 12,
+   "passage_status": {
+    "form": 6,
+    "clarify": 2,
+    "pass": 4
+   },
+   "claims": {
+    "verified": 4,
+    "escalated": 2
+   },
+   "model_calls": 31,
+   "model_seconds": 157.1,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 7,
+     "seconds": 40.1,
+     "errors": 2
+    },
+    "Frame A": {
+     "n": 7,
+     "seconds": 61.9,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 4,
+     "seconds": 2.9,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 4,
+     "seconds": 9.1,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 8,
+     "seconds": 39.1,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 1,
+     "seconds": 4.0,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {
+    "form:None": 6,
+    "clarify:statement": 1,
+    "clarify:service": 1
+   }
+  },
+  {
+   "version": "v2 (+ respacing experiment for the theft FIR)",
+   "hardware": "GPU",
+   "document": "money-lending FIR (BNS 308(5), Money-Lenders Act)",
+   "seconds_to_officer_gate": 471.5,
+   "seconds_to_first_brief": 2.1,
+   "passages": 29,
+   "passage_status": {
+    "form": 8,
+    "clarify": 17,
+    "pass": 4
+   },
+   "claims": {
+    "verified": 4,
+    "escalated": 4
+   },
+   "model_calls": 66,
+   "model_seconds": 467.0,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 32,
+     "seconds": 279.0,
+     "errors": 16
+    },
+    "Frame A": {
+     "n": 12,
+     "seconds": 118.1,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 4,
+     "seconds": 4.2,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 4,
+     "seconds": 9.3,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 12,
+     "seconds": 51.0,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 2,
+     "seconds": 5.2,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {
+    "form:None": 8,
+    "clarify:quantity": 6,
+    "clarify:statement": 3,
+    "clarify:evidentiality": 1,
+    "clarify:service": 7
+   }
+  },
+  {
+   "version": "v2 final",
+   "hardware": "CPU*",
+   "document": "theft FIR (BNS 303(2), typed without spaces)",
+   "seconds_to_officer_gate": 898.0,
+   "seconds_to_first_brief": 2.3,
+   "passages": 15,
+   "passage_status": {
+    "form": 8,
+    "clarify": 7
+   },
+   "claims": {},
+   "model_calls": 25,
+   "model_seconds": 894.7,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 7,
+     "seconds": 149.9,
+     "errors": 0
+    },
+    "Frame A": {
+     "n": 12,
+     "seconds": 473.3,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 3,
+     "seconds": 32.8,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 3,
+     "seconds": 238.7,
+     "errors": 2
+    }
+   },
+   "held_by_reason": {
+    "form:None": 8,
+    "clarify:statement": 4,
+    "clarify:service": 2,
+    "clarify:polarity": 1
+   }
+  },
+  {
+   "version": "v1",
+   "hardware": "CPU",
+   "document": "drunk-driving FIR (MV Act 185, Prohibition 66(1)(b))",
+   "seconds_to_officer_gate": 1419.4,
+   "seconds_to_first_brief": null,
+   "passages": 13,
+   "passage_status": {
+    "clarify": 8,
+    "pass": 5
+   },
+   "claims": {
+    "verified": 3,
+    "escalated": 5
+   },
+   "model_calls": 52,
+   "model_seconds": 1414.8,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 17,
+     "seconds": 500.6,
+     "errors": 3
+    },
+    "Frame A": {
+     "n": 11,
+     "seconds": 317.3,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 5,
+     "seconds": 43.9,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 5,
+     "seconds": 105.5,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 11,
+     "seconds": 398.8,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 3,
+     "seconds": 48.7,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {
+    "clarify:evidentiality": 1,
+    "clarify:statement": 5,
+    "clarify:service": 1,
+    "clarify:polarity": 1
+   }
+  },
+  {
+   "version": "v2 final",
+   "hardware": "CPU",
+   "document": "drunk-driving FIR (MV Act 185, Prohibition 66(1)(b))",
+   "seconds_to_officer_gate": 1160.8,
+   "seconds_to_first_brief": 2.2,
+   "passages": 12,
+   "passage_status": {
+    "form": 6,
+    "clarify": 1,
+    "pass": 5
+   },
+   "claims": {
+    "verified": 3,
+    "escalated": 2
+   },
+   "model_calls": 40,
+   "model_seconds": 1156.5,
+   "calls_by_role": {
+    "Translation A": {
+     "n": 7,
+     "seconds": 203.6,
+     "errors": 1
+    },
+    "Frame A": {
+     "n": 9,
+     "seconds": 440.7,
+     "errors": 0
+    },
+    "Independent review": {
+     "n": 5,
+     "seconds": 70.2,
+     "errors": 0
+    },
+    "Translation B": {
+     "n": 5,
+     "seconds": 120.4,
+     "errors": 0
+    },
+    "Claim extraction": {
+     "n": 12,
+     "seconds": 291.8,
+     "errors": 0
+    },
+    "Independent claim verification": {
+     "n": 2,
+     "seconds": 29.8,
+     "errors": 0
+    }
+   },
+   "held_by_reason": {
+    "form:None": 6,
+    "clarify:statement": 1
+   }
+  },
+  {
+   "version": "v1",
+   "hardware": "GPU",
+   "document": "money-lending FIR (BNS 308(5), Money-Lenders Act)",
+   "result": "pipeline crashed (KeyError: quote in claim_graph._links); never reached an officer gate"
+  }
+ ]
+}
