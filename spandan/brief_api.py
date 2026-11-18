@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .accounts import can_open_case
 
-from .brief import build_brief, link_keys
+from .brief import BRIEF_VERSION, build_brief, link_keys
 from .component3_api import get_record, save
 from .store import encode
 
@@ -117,6 +117,11 @@ def get_brief(request: Request, case_id: str):
         brief = get_record(conn, case_id, 'case_brief')
         if brief is None:
             raise HTTPException(404, 'The case brief is not ready yet.')
+    if brief.get('version') != BRIEF_VERSION:
+        # v3: a brief read by older patterns is read again. Only passages still queued can become form lines, so
+        # work already done on the text is kept.
+        brief = make_brief(request.app.state.store, case_id, request.app.state.pipeline.context.kb)
+    with request.app.state.store.connection() as conn:
         principal = request.state.principal if request.app.state.pilot else None
         brief['linked'] = linked_cases(conn, case_id, brief, principal)
         # The brief facts in checked English, once that passage has cleared every check.

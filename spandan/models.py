@@ -127,6 +127,18 @@ def models_available(models, inventory):
     return single_model(models) or bool(inventory.get(models.b) and inventory[models.a] != inventory[models.b])
 
 
+def _looped(response):
+    """True when Ollama stopped a reply that kept repeating itself (aborted, or cut at the output budget)."""
+    if response.status_code == 500:
+        return 'repeat' in response.text
+    if response.status_code != 200:
+        return False
+    try:
+        return response.json().get('done_reason') == 'length'
+    except ValueError:
+        return False
+
+
 class LocalModels:
     def __init__(self):
         # Model A writes (translation, claim extraction); model B, from a different family, checks.
@@ -198,6 +210,13 @@ class LocalModels:
             if response.status_code == 400 and 'think' in response.text:
                 # Models without a thinking mode reject the flag; ask again without it.
                 response = self.client.post('/api/chat', json={k: v for k, v in request.items() if k != 'think'})
+            if _looped(response):
+                # v3: a small model can lock onto one token (often a ⟦TAG⟧ placeholder) until Ollama aborts it or
+                # the budget runs out. The same seed loops again on every retry, so ask once more with a repeat
+                # penalty and a second fixed seed. Still deterministic; the trace records it.
+                record['retried'] = 'repetition'
+                response = self.client.post('/api/chat', json={
+                    **request, 'options': {**request['options'], 'repeat_penalty': 1.3, 'seed': 7}})
             response.raise_for_status()
             body = response.json()
             record['response_hash'] = digest(body.get('message', {}))

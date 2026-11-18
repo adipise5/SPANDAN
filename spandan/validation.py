@@ -159,6 +159,15 @@ def _check(name, ok, detail, slot='statement', **evidence):
     return {'name': name, 'ok': ok, 'detail': detail, 'slot': slot, **evidence}
 
 
+# v3: a small model sometimes closes its JSON string twice ("...the RC book.”}”,"); drop such a tail so it never reaches the
+# checked English. A tail is removed only when it holds a brace or bracket, so a closing quotation mark is kept.
+JSON_TAIL = regex.compile(r'''[\s”"',]*[}\]][\s”"'}\],]*$''')
+
+
+def _tidy(english):
+    return JSON_TAIL.sub('', english) if english else english
+
+
 def _layer(record, layer, *checks):
     record['checks'].extend({'layer': layer, **check} for check in checks)
     return all(check['ok'] for check in checks)
@@ -325,14 +334,14 @@ def _script_language(spans):
     return None  # Devanagari can be Hindi, Marathi or Nepali; mixed text needs a model
 
 
-def _structure(source, candidate, passage_id):
+def _structure(source, english, candidate_id, passage_id):
     expected = collections.Counter(TOKEN.findall(source))
-    actual = collections.Counter(TOKEN.findall(candidate.english))
-    candidate_text = TOKEN.sub('', candidate.english)
+    actual = collections.Counter(TOKEN.findall(english))
+    candidate_text = TOKEN.sub('', english)
     input_length = max(1, len(TOKEN.sub('', source).strip()))
     ratio = len(candidate_text.strip()) / input_length
     return (
-        _check('Passage ID and output', candidate.id == passage_id and bool(candidate.english.strip()),
+        _check('Passage ID and output', candidate_id == passage_id and bool(english.strip()),
                'The expected passage has a non-empty result.'),
         _check('English and length', not regex.search(r'[^\p{Script=Latin}\p{Common}\p{Inherited}]', candidate_text)
                and (input_length < 8 or 0.25 <= ratio <= 5),
@@ -409,12 +418,9 @@ class Validator:
             item = record['attempts'][-1]
             started = time.monotonic()
             try:
-                # v3: an officer-chosen English first passes the same rule checks (L1) as model A's own translation.
-                anchors = ([{**check, 'name': f'Officer choice · {check["name"]}'}
-                            for check in check_anchors(record['masked_source'], item['translations']['A'])]
-                           if item.get('translation_method') == 'officer_choice' else [])
-                if anchors and not _layer(item, 'L1', *anchors):
-                    failure = next(check for check in anchors if not check['ok'])
+                failure = (self._officer_choice_failure(record, item)
+                           if item.get('translation_method') == 'officer_choice' else None)
+                if failure:
                     verdict, slot, reason = 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
                 else:
                     verdict, slot, reason = self._check(record, item, inventory)
@@ -430,6 +436,26 @@ class Validator:
                 restore = {**record['vault'], **record['glossary']}
                 record['checked_english'] = TOKEN.sub(lambda m: restore.get(m[0], m[0]), item['translations']['A'])
         return records
+
+    @staticmethod
+    def _officer_choice_failure(record, item):
+        source, english = record['masked_source'], item['translations']['A']
+        # Store.review attaches the chosen English to the passage identified by this record.
+        passage_id = record['evidence']['passage']
+        structure = [{**check, 'name': f'Officer choice · {check["name"]}'}
+                     for check in _structure(source, english, passage_id, passage_id)]
+        if not _layer(item, 'L0', *structure):
+            return next(check for check in structure if not check['ok'])
+
+        # Numbers stay strict. The officer can confirm a disputed marker, and the independent review still
+        # checks its meaning.
+        anchors = [{**check, 'name': f'Officer choice · {check["name"]}',
+                    **({'ok': True, 'officer_confirmed': True,
+                        'detail': check['detail'] + ' Held by the word rule; confirmed by the officer.'}
+                       if check['name'] == 'Meaning markers' and not check['ok'] else {})}
+                   for check in check_anchors(source, english)]
+        _layer(item, 'L1', *anchors)
+        return next((check for check in anchors if not check['ok']), None)
 
     def _check(self, record, item, inventory):
         def chat(model, role, instruction, data, schema, budget=700):
@@ -488,7 +514,7 @@ class Validator:
         alternative = chat(None, 'Translation B', TRANSLATION_PROMPT,
                            {'id': record['evidence']['passage'], 'source': source, 'language': language,
                             'language_code': code, 'retry_feedback': None}, Translation, 900)
-        item['translations']['B'] = alternative.english
+        item['translations']['B'] = _tidy(alternative.english)
         try:
             first, second = _body(english), _body(alternative.english)
             scores = self.models.entailment([(first, second), (second, first)])
@@ -543,10 +569,10 @@ class Validator:
                                            Translation, trace, models, 900)
             item['translation_method'] = 'Model A'
 
-        item['translations'] = {'A': translation.english}
+        item['translations'] = {'A': _tidy(translation.english)}
         l0 = [_check(f'Path A · {check["name"]}', check['ok'], check['detail'], check['slot'],
                      **{k: v for k, v in check.items() if k not in ('name', 'ok', 'detail', 'slot')})
-              for check in _structure(source, translation, passage['id'])]
+              for check in _structure(source, translation.english, translation.id, passage['id'])]
         if not _layer(item, 'L0', *l0):
             failure = next(check for check in l0 if not check['ok'])
             return 'retry', failure['slot'], f'{failure["name"]}: {failure["detail"]}'

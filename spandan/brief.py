@@ -15,7 +15,7 @@ from collections import Counter
 
 import regex
 
-BRIEF_VERSION = 'brief-v2'
+BRIEF_VERSION = 'brief-v3'
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
 
@@ -80,7 +80,9 @@ P = {
     'occurred': regex.compile(r'ગુ\.?\s*બ\.?\s*તા\.?\s*ટા\.?\s*(?:જ(?:ગ્યા)?\.?)?' + SEP + r'(.+?)(?=ગુ\.?\s*જા\.?|\n\s*\n\s*\n|$)', regex.S),
     'reported': regex.compile(r'ગુ\.?\s*જા\.?\s*તા\.?\s*ટા\.?' + SEP + r'(.+?)(?=\n\s*\n|દા\.?\s*ક|$)', regex.S),
     'registered_by': regex.compile(r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ત\.?\s*ક|$)', regex.S),
-    'investigated_by': regex.compile(r'ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ટુ|$)', regex.S),
+    # v3: also the spelled-out label "તપાસ કરનાર" (investigating), which some stations use instead of ત.ક.અ.
+    'investigated_by': regex.compile(r'(?:ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|તપાસ\s*કરનાર(?:\s*અધિકારી)?)'
+                                     r'\s*[:\-–]+\s*(.+?)(?=\n\s*\n|ટુ|$)', regex.S),
     'brief_facts': regex.compile(r'ટુ[ંક]*[ીિ]?\s*વિગત\s*[:\-–]*\s*(.+?(?:બાબત|વિગેરે)\.?)', regex.S),
 }
 DATE = regex.compile(r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})')

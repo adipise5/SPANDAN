@@ -46,6 +46,11 @@ class HeaderResidualTests(unittest.TestCase):
         self.assertIn(first, brief['skip'])
         self.assertIn(complainant, brief['skip'])
 
+    def test_spelled_out_investigating_officer_label(self):
+        text = HEADER.format(inserted='').replace('ત.ક.અ. :-', 'તપાસ કરનાર-')
+        _, brief = self.brief(text)
+        self.assertTrue(brief['fields'].get('investigated_by'))
+
     def test_vehicle_points_at_its_passage(self):
         passages, brief = self.brief(HEADER.format(inserted=''))
         vehicle = brief['fields']['vehicles'][0]

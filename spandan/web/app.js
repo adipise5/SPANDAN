@@ -74,7 +74,11 @@ async function refresh(force = false) {
   if (!workspaceSession) return;
   if (await refreshAccountWorkspace(force)) return;
   const {key, view, passage} = route();
-  if (key !== current.key || view !== current.view) current = {key, view, signature: '', passage, draft: false};
+  if (key !== current.key || view !== current.view) {
+    // v3: never show the previous case under the new address while the new one loads.
+    if (current.key && key !== current.key) content.innerHTML = '<p class="subtle">Loading the case…</p>';
+    current = {key, view, signature: '', passage, draft: false};
+  }
   if (current.routePassage !== passage) {
     current.routePassage = passage;
     current.passage = passage;
@@ -306,6 +310,7 @@ const checkProblems = {
   'Bidirectional equivalence': 'The English and the original do not say the same thing in both directions.',
   'Bidirectional entailment': 'The English and the original do not say the same thing in both directions.',
   'Protected values': 'A name, number or identifier changed or went missing in the English.',
+  'Local inference': 'The model\'s answer was cut off or unusable. Choose Try again.',
   'Values and roles': 'A number, date or amount differs between the original and the English.',
   'Meaning markers': 'A denial, an uncertainty ("I think", "not sure") or reported speech ("she told me") was lost or added.',
   'English statement coverage': 'Part of the original has no matching English statement.',
@@ -361,8 +366,11 @@ function reviewForm(doc, p, base) {
     '<textarea name="answer" maxlength="750" rows="2" required></textarea></label>' +
     '<label class="field" data-actions="clarify">What should the section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
     (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
-      (p.result.slot === 'statement' ? '>' + safe(p.effective_source) + '</textarea><small>Edit the wording above, for example remove a title line or finish a sentence.</small>' :
-      'placeholder="Enter the full section if the wording changed"></textarea><small>You can leave this blank if you are only confirming the language.</small>')) + '</label>' +
+      // v3: always start from the current wording, so the officer edits the section instead of retyping it.
+      '>' + safe(p.effective_source) + '</textarea><small>' + (p.result.slot === 'statement'
+        ? 'Edit the wording above, for example remove a title line or finish a sentence.'
+        : 'Correct only what is wrong (for example write a number or name exactly as on the record). Keep the rest as it is.') +
+      '</small>') + '</label>' +
     '<label class="field" data-actions="clarify">Language of this section<select name="language"><option value="">Keep the current language</option>' +
     documentLanguages.map(code => '<option value="' + code + '"' + (code === p.language_override ? ' selected' : '') +
       '>' + safe(languageNames.of(code)) + '</option>').join('') + '</select></label>' +

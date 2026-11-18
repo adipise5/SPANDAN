@@ -22,7 +22,7 @@ MARKERS = {
     # 'no' before '.', ':', '#', '-' or a digit is the abbreviation for number ("FIR No. 12"), not a negation.
     'polarity': ('नहीं|नही|मत|बिना|न', 'નથી|નહીં|નહી|નહિ|નહોતો|નહોતી|નહોતું|નહોતા|વગર|ન',
                  r"not|never|no(?!\s*[.:#-]|\s*\d)|without|cannot|can't|couldn't|didn't|don't|doesn't|wasn't|weren't|neither|nor|unable"),
-    'approximation': ('लगभग|करीब|तकरीबन|आसपास', 'લગભગ|આશરે|આસપાસ', 'approximately|about|around|roughly|or so'),
+    'approximation': ('लगभग|करीब|तकरीबन|आसपास', 'લગભગ|આશરે|આસપાસ', 'approximately|approximate|approx|nearly|about|around|roughly|or so'),
     'uncertainty': ('शायद|संभवतः|मुझे लगता है|मुझे शक है', 'કદાચ|સંભવતઃ|મને લાગે છે|મને શંકા છે', r"maybe|perhaps|possibly|might|may|I think|I suspect|I am unsure|I'm unsure|I am not sure"),
     'reported speech': ('बताया कि|कहा कि|बताया|कहा|सुना|अनुसार|मुताबिक',
                         'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું|મુજબની|મુજબનું|મુજબના|મુજબ|પ્રમાણે',
