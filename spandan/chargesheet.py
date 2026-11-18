@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import re
 from datetime import datetime
-from typing import Literal
+from html import escape
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import Field
 
 from .claim_time import IST
@@ -23,6 +25,27 @@ from .supervision import report_records, require_review, review_for
 USABLE = ('approved', 'draft', 'ready_for_review')
 
 router = APIRouter(prefix='/api/cases/{case_id}/chargesheet')
+
+REPORT_TITLE = 'Chargesheet (police report under BNSS 193)'
+OFFICER_TO_COMPLETE = 'Officer to complete'
+REPORT_DETAILS = {
+    'fir_number': 'FIR number', 'police_station': 'Police station', 'fir_date': 'Date of FIR',
+    'sections': 'Registered sections of law', 'complainant': 'Complainant or informant',
+    'accused': 'Accused persons', 'witnesses': 'Witnesses', 'panch': 'Panch witnesses',
+    'brief_facts': 'Brief facts', 'property_seized': 'Seized property', 'exhibits': 'Exhibits and custody',
+    'investigated_by': 'Investigating officer',
+}
+
+
+def report_fields(template):
+    fields = {field['id']: field for field in template['report_template']['fields']}
+    for key, label in REPORT_DETAILS.items():
+        if (key == 'witnesses' and 'persons_acquainted' in fields
+                or key == 'brief_facts' and 'nature_of_information' in fields):
+            continue
+        fields.setdefault(key, {'id': key, 'label': label, 'kind': 'date' if key == 'fir_date' else 'text',
+                                'required': False})
+    return list(fields.values())
 
 
 class Subject(Input):
@@ -52,7 +75,7 @@ class Draft(Input):
     annexures: list[str] = Field(default_factory=list, max_length=100)
     requirement_exhibits: dict[str, list[str]] = Field(default_factory=dict, max_length=100)
     requirement_exceptions: dict[str, str] = Field(default_factory=dict, max_length=100)
-    fields: dict[str, str] = Field(default_factory=dict, max_length=50)
+    fields: dict[str, str] = Field(default_factory=dict, max_length=50 + len(REPORT_DETAILS))
     conclusion: str = Field(min_length=1, max_length=4000)
     impact_dispositions: dict[str, str] = Field(default_factory=dict, max_length=100)
 
@@ -119,7 +142,10 @@ def config(state, kb):
     requirements = [row for row in tables['procedure/evidence_requirements.jsonl']
                     if row['status'] == 'approved' and active(row, day)
                     and element_ids.intersection(row['applies_to_elements'])]
-    return {'template': candidates[0], 'sections': sections, 'matrix': matrix, 'requirements': requirements}
+    template = candidates[0]
+    return {'template': {**template, 'report_template': {
+        **template['report_template'], 'fields': report_fields(template)}},
+        'sections': sections, 'matrix': matrix, 'requirements': requirements}
 
 
 def readiness(state, rules, body):
@@ -221,8 +247,184 @@ def latest(conn, case_id):
     return get_record(conn, case_id, 'police_report')
 
 
+def case_suggestions(conn, case_id, state, rules):
+    brief = get_record(conn, case_id, 'case_brief') or {}
+    fields = brief.get('fields', {})
+    registration = state['registration']
+    frozen = registration['frozen_draft']
+    fir = 'Registered FIR ' + registration['id']
+    suggestions = {}
+    gaps = {}
+
+    def add(key, value, source):
+        if value is not None and str(value).strip():
+            suggestions.setdefault(key, []).append((str(value).strip(), source))
+
+    def brief_source(key):
+        passage = brief.get('passages', {}).get(key)
+        return f"Case brief {brief['id']} · {key}" + (f' · passage {passage}' if passage else '')
+
+    def people(key):
+        value = fields.get(key, {}).get('value', [])
+        if isinstance(value, dict):
+            value = value.get('people', [value])
+        return [person for person in value if person.get('name')]
+
+    def person_text(person):
+        return ', '.join(str(part) for part in (
+            person.get('rank'), person['name'], f"age {person['age']}" if person.get('age') else None,
+            person.get('address'),
+        ) if part)
+
+    def arrest_from_brief(person):
+        if isinstance(person.get('arrested'), bool):
+            return person['arrested']
+        # The imported form's document-wide arrest marker does not identify an accused.
+        quote = fields.get('accused', {}).get('quote', '')
+        name = re.escape(person['name'])
+        statuses = {match.lower() == 'arrested' for match in re.findall(
+            rf'^\s*{name}\s+was\s+(not arrested|arrested)[.!]?\s*$', quote, re.I | re.M)}
+        statuses.update(match == 'છે' for match in re.findall(
+            rf'^\s*{name}\s*ની\s+ધરપકડ\s+કરવામાં\s+આવી\s+(છે|નથી)[.।]?\s*$', quote, re.M))
+        if len(statuses) == 1:
+            return statuses.pop()
+        return None
+
+    add('fir_number', registration['fir_number'], fir)
+    add('fir_date', datetime.fromisoformat(registration['registered_at']).astimezone(IST).date(), fir)
+    add('sections', ', '.join(item['provision']['id'] for item in frozen['sections']), fir)
+    fir_fields = {field['rule']['id']: field.get('value') for field in frozen.get('fields', [])}
+    station = fir_fields.get('FIR:FIELD:1')
+    if station:
+        add('police_station', station, fir)
+    elif fields.get('police_station', {}).get('value'):
+        add('police_station', fields['police_station']['value'], brief_source('police_station'))
+
+    for key in ('complainant', 'accused', 'witnesses', 'panch', 'investigated_by'):
+        for person in people(key):
+            value = person_text(person)
+            if key == 'accused':
+                arrested = arrest_from_brief(person)
+                if isinstance(arrested, bool):
+                    status = 'Arrested' if arrested else 'Not arrested'
+                    add('arrest_status', f"{person['name']} · {status}", brief_source(key))
+                    value += ' · ' + status
+                for detail, present in (('age', person.get('age')), ('address', person.get('address')),
+                                        ('arrest status', isinstance(arrested, bool))):
+                    if not present:
+                        gaps.setdefault(key, []).append(f"{person['name']} · {detail}")
+                        if detail == 'arrest status':
+                            gaps.setdefault('arrest_status', []).append(f"{person['name']} · arrest status")
+            add(key, value, brief_source(key))
+            if key in ('complainant', 'accused'):
+                role = 'Complainant' if key == 'complainant' else 'Accused'
+                add('parties', f'{role} · {value}', brief_source(key))
+
+    for key, identifier in (('complainant', 'FIR:FIELD:7'), ('accused', 'FIR:FIELD:8')):
+        if key not in suggestions and fir_fields.get(identifier):
+            role = 'Complainant' if key == 'complainant' else 'Accused'
+            add(key, fir_fields[identifier], fir)
+            add('parties', f'{role} · {fir_fields[identifier]}', fir)
+            if key == 'accused':
+                gaps.setdefault(key, []).append('Verify current identities, ages, addresses and arrest status')
+
+    for statement in conn.execute('SELECT document_id, reporter FROM witness_statements '
+                                  'WHERE case_id=? ORDER BY rowid', (case_id,)):
+        add('witnesses', statement['reporter'], f"Witness statement {statement['document_id']}")
+    suggestions['persons_acquainted'] = suggestions.get('witnesses', []) + suggestions.get('panch', [])
+
+    seen = set()
+    for claim in cleared(state['graph']).values():
+        quote = ' '.join(claim['quote'].split())
+        signature = (claim['document_id'], claim['passage_id'], quote, claim['evidentiality'], claim.get('knowledge'))
+        if signature in seen:
+            continue
+        seen.add(signature)
+        passage = f"passage {claim['passage_id']} · document {claim['document_id']}"
+        source = f"Claim {claim['id']} · {passage}"
+        attribution = f"{claim['reporter']} states"
+        if claim['evidentiality'] == 'reported':
+            attribution = f"{claim['reporter']} reports information from {claim.get('knowledge') or 'an unspecified source'}"
+        if len(suggestions.get('brief_facts', [])) == 6:
+            gaps['brief_facts'] = ['Review additional cleared claims']
+            break
+        add('brief_facts', f'{attribution} “{quote}” [{source}].', source)
+    suggestions['nature_of_information'] = suggestions.get('brief_facts', [])
+    if 'brief_facts' in gaps:
+        gaps['nature_of_information'] = gaps['brief_facts'].copy()
+
+    arrest_references = []
+    seizure_steps = set()
+    for step in state['steps']:
+        update = step['latest']
+        if step['applicability'] != 'applies' or not update or update['status'] != 'complete':
+            continue
+        values = update['values']
+        source = f"Investigation step {step['id']} · update {update['id']}"
+        if step['rule']['legal_basis'] == 'BNSS:105' and values.get('seizure_list_ref'):
+            add('property_seized', f"Seizure list {values['seizure_list_ref']}", source)
+            gaps['property_seized'] = ['Describe the property and record its disposition']
+            seizure_steps.add(step['id'])
+        if step['rule']['legal_basis'] == 'BNSS:47' and values.get('arrest_memo_ref'):
+            arrest_references.append(f"Arrest memo {values['arrest_memo_ref']} · {source}")
+    for item in state['evidence']:
+        source = f"Evidence register · exhibit {item['id']}"
+        value = f"{item['filename']} ({item['kind']}, exhibit {item['id']})"
+        if item['custody']:
+            event = item['custody'][-1]
+            value += f" · latest recorded holder {event['holder']} ({event['created_at']})"
+            source += f" · custody entry {event['id']}"
+        add('exhibits', value, source)
+        if item['step_id'] in seizure_steps:
+            add('property_seized', f"Seizure step attachment · {item['filename']}", source)
+
+    result = {}
+    for field in rules['template']['report_template']['fields']:
+        key = field['id']
+        lines, sources = [], []
+        length = 0
+        for value, source in suggestions.get(key, []):
+            if value not in lines:
+                length += len(value.encode('utf-16-le')) // 2 + bool(lines)
+                if length > 4000:
+                    gaps.setdefault(key, []).append('Review additional source material')
+                    break
+                lines.append(value)
+            sources.append(source)
+        value = '\n'.join(lines)
+        if value:
+            try:
+                check_values([field], {key: value}, False)
+            except HTTPException:
+                value, sources = '', []
+        if key == 'arrest_status':
+            sources.extend(arrest_references)
+        result[key] = {'value': value, 'sources': list(dict.fromkeys(sources)),
+                       'gaps': gaps.get(key) or ([] if value else [field['label']])}
+    return result
+
+
+@router.get('/suggest')
+def suggest(request: Request, case_id: str):
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN')
+        state = context(conn, case_id)
+        current = latest(conn, case_id)
+        suggestions = case_suggestions(conn, case_id, state, config(state, release(request)))
+    saved = (current or {}).get('input', {}).get('fields', {})
+    for key, entry in suggestions.items():
+        if saved.get(key, '').strip():
+            provenance = current.get('field_sources', {}).get(key, {'sources': [], 'gaps': []})
+            entry.update(value=saved[key], saved=True, **provenance)
+    return {'fields': suggestions, 'draft_id': current['id'] if current else None, 'context_version': state['version'],
+            'conclusion_gap': not (current or {}).get('input', {}).get('conclusion', '').strip()}
+
+
 @router.get('')
-def view(request: Request, case_id: str):
+def view(request: Request, case_id: str,
+         print_version: Annotated[str | None, Query(pattern=r'^(latest|[a-f0-9]{32})$')] = None):
+    if print_version is not None:
+        return print_report(request, case_id, print_version)
     with request.app.state.store.connection() as conn:
         conn.execute('BEGIN')
         state = context(conn, case_id)
@@ -261,8 +463,19 @@ def create_draft(request: Request, case_id: str, body: Draft):
             raise HTTPException(409, 'Record a new investigation update before preparing a supplementary report.')
         submitted = {c for s in body.subjects for c in s.incident_claims}
         submitted.update(c for row in body.elements for c in row.contrary)
+        suggestions = case_suggestions(conn, case_id, state, rules)
+        field_sources = {}
+        for key, value in body.fields.items():
+            prior = (current or {}).get('field_sources', {}).get(key)
+            prior_value = (current or {}).get('input', {}).get('fields', {}).get(key)
+            suggested = suggestions[key]
+            if prior and value == prior_value:
+                field_sources[key] = prior
+            elif suggested['sources'] and value == suggested['value']:
+                field_sources[key] = {name: suggested[name] for name in ('sources', 'gaps')}
         return save(conn, case_id, 'police_report', {
             'input': body.model_dump(), 'context_version': state['version'], 'readiness': blockers,
+            'field_sources': field_sources,
             'kb_version': kb[0], 'kb_digest': kb[1], 'registration_id': state['registration']['id'],
             'kind': 'supplementary' if previous_approval else 'initial',
             'supplements': previous_approval['id'] if previous_approval else None,
@@ -302,6 +515,118 @@ def approve(request: Request, case_id: str, body: Approval):
             'supervisory_review': review,
             'report': draft,
         })
+
+
+def print_report(request, case_id, version):
+    # Keep the representation on the report route so it has the same role and case access.
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN')
+        if version == 'latest':
+            report = latest(conn, case_id)
+            approval = get_record(conn, case_id, 'police_report_approval')
+            if not report or not approval or approval['draft_id'] != report['id']:
+                approval = None
+        else:
+            approval = get_record(conn, case_id, 'police_report_approval', version)
+            report = None
+        if approval:
+            report = approval['report']
+        if not report:
+            raise HTTPException(404, 'Saved report version not found.')
+    checksum = digest(report)
+    if approval and checksum != approval['draft_digest']:
+        raise HTTPException(409, 'Report integrity check failed.')
+    return HTMLResponse(report_html(report, approval, checksum))
+
+
+def report_html(report, approval, checksum):
+    def paragraph(value):
+        return f'<p class="chargesheet-value">{escape(str(value or OFFICER_TO_COMPLETE))}</p>'
+
+    def labeled(label, value):
+        return f'<h3>{escape(label)}</h3>{paragraph(value)}'
+
+    def source_list(items):
+        if not items:
+            return ''
+        return '<ul class="chargesheet-source">' + ''.join(f'<li>{escape(item)}</li>' for item in items) + '</ul>'
+
+    body = report['input']
+    values = body['fields'].copy()
+    references = report.get('field_sources', {}).copy()
+    fir = report['fir_reference']
+    for key, value in (
+        ('fir_number', fir['number']),
+        ('fir_date', datetime.fromisoformat(fir['registered_at']).astimezone(IST).date().isoformat()),
+        ('sections', ', '.join(item['provision']['id'] for item in report['rules']['sections'])),
+    ):
+        if key not in values and value:
+            values[key] = value
+            references[key] = {'sources': ['Registered FIR ' + report['registration_id']]}
+    fields = {field['id']: field['label'] for field in report_fields(report['rules']['template'])}
+
+    def render_fields(keys):
+        html = []
+        for key in keys:
+            if key not in fields:
+                continue
+            label = fields.pop(key)
+            entry = references.get(key, {})
+            html.append(labeled(label, values.get(key)) + source_list(entry.get('sources', [])))
+            for gap in entry.get('gaps', []):
+                html.append(f'<p class="chargesheet-source">{OFFICER_TO_COMPLETE} · {escape(gap)}</p>')
+        return ''.join(html)
+
+    def section(title, content):
+        return f'<li><section><h2>{escape(title)}</h2>{content}</section></li>'
+
+    assessment = []
+    for subject in body['subjects']:
+        reference, provision = subject['reference'], subject['section']
+        assessment.append(labeled(f'{reference} · {provision}', subject['linkage']))
+        assessment.append(paragraph('Incident claims · ' + ', '.join(subject['incident_claims'])))
+        for row in body['elements']:
+            if (row['subject'], row['section']) != (reference, provision):
+                continue
+            assessment.append(labeled(f"{row['element']} · {row['status']}", row['note']))
+            assessment.append(source_list([
+                label + ' · ' + ', '.join(row[key]) for key, label in (
+                    ('supporting', 'Supporting claims'), ('contrary', 'Contrary claims'), ('exhibits', 'Exhibits'))
+                if row[key]
+            ]))
+
+    annexures = [labeled(f"{item['filename']} · Exhibit {item['id']}", 'SHA-256 · ' + item['sha256'])
+                 for item in report['annexure_index']]
+    annexures.extend(labeled(key, ', '.join(ids)) for key, ids in body['requirement_exhibits'].items() if ids)
+    annexures.extend(labeled(key, note) for key, note in body['requirement_exceptions'].items() if note)
+    claims = [labeled(f"Claim {claim['id']} · passage {claim['passage_id']} · document {claim['document_id']}",
+                      claim['quote']) for claim in report['claim_sources']]
+    updates = [labeled(key, note) for key, note in body['impact_dispositions'].items()]
+    disposition = {'charge_sheet': 'Charge-sheet', 'insufficient_evidence': 'Insufficient evidence report'}
+    header = render_fields(('fir_number', 'police_station', 'fir_date', 'sections', 'investigated_by'))
+    sections = [
+        section('Parties', render_fields(('complainant', 'accused', 'parties'))),
+        section('Brief facts', render_fields(('brief_facts', 'nature_of_information'))),
+        section('Witnesses and panch', render_fields(('witnesses', 'persons_acquainted', 'panch'))),
+        section('Offence and evidence assessment', render_fields(('offence_finding',)) + ''.join(assessment)),
+        section('Arrest and custody of the accused', render_fields(('arrest_status', 'custody_status'))),
+        section('Seized property, exhibits and custody', render_fields(('property_seized', 'exhibits', 'electronic_custody'))),
+        section('Other report details', render_fields(list(fields))),
+        section('Officer conclusion', paragraph(disposition[body['disposition']]) + paragraph(body['conclusion']) + ''.join(updates)),
+        section('Annexure index and claim references', ''.join(annexures + claims) or '<p>No annexures or linked claims recorded.</p>'),
+    ]
+    status = 'APPROVED' if approval else 'DRAFT'
+    approval_details = (paragraph(f"Approved by {approval['officer']} · {approval['created_at']}") if approval else '')
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>{REPORT_TITLE}</title><link rel="stylesheet" href="/assets/style.css"></head>'
+        '<body class="chargesheet-print"><main><header>'
+        f'<h1>{REPORT_TITLE}</h1><p class="chargesheet-status">{status}</p>'
+        + paragraph(f"Version {report['id']} · {report['kind'].capitalize()} report · {report['created_at']}") +
+        paragraph(f"Prepared by {report['officer']}") + approval_details + paragraph(f'Digest (SHA-256) · {checksum}') +
+        f'{header}</header><ol class="chargesheet-sections">{"".join(sections)}</ol></main></body></html>'
+    )
 
 
 @router.get('/export/{approval_id}')

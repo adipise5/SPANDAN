@@ -29,6 +29,20 @@ function reportField(label, name, value, max = 2000) {
     '" maxlength="' + max + '">' + safe(value || '') + '</textarea></label>';
 }
 
+function reportFieldNotes(entry = {}) {
+  return (entry.sources?.length ? '<p>Sources</p>' + guidanceList(entry.sources.map(safe)) : '') +
+    (entry.gaps?.length ? '<p>Officer to complete</p>' + guidanceList(entry.gaps.map(safe)) : '');
+}
+
+function reportDetail(field, value, entry) {
+  const label = field.id === 'nature_of_information' ? 'Brief facts and nature of the information' : field.label;
+  const control = field.kind === 'text' ? reportField(label + (field.required ? ' (required for approval)' : ''),
+    'value:' + field.id, value, 4000) :
+    investigationField(field, value);
+  return '<div data-report-detail>' + control +
+    '<div class="chargesheet-source" data-report-field-notes>' + reportFieldNotes(entry) + '</div></div>';
+}
+
 function subjectRow(data, subject = {}, reviews = []) {
   const options = Object.keys(data.rules.matrix);
   const section = options.includes(subject.section) ? subject.section : options[0];
@@ -64,18 +78,24 @@ function reportElements(data, section, reviews = [], claims, exhibits) {
 
 function chargesheetView(data, id) {
   const base = '/api/cases/' + id + '/chargesheet';
-  let page = '<div class="heading"><h1>Final report</h1></div>';
-  if (data.approval) {
-    page += '<p><a class="button secondary" href="' + base + '/export/' + safe(data.approval.id) +
-      '">Download latest approved report</a></p>';
+  const draft = data.draft;
+  const approved = Boolean(draft && data.approval?.draft_id === draft.id);
+  let page = '<div class="heading"><div><h1>Chargesheet (police report under BNSS 193)</h1>' +
+    '<p>Use case records to draft the chargesheet, check it for approval, and print a saved version.</p></div></div>';
+  const printLink = (version, label) => '<a class="button secondary" target="_blank" rel="noopener" href="' +
+    base + '?print_version=' + safe(version) + '">' + label + '</a>';
+  if (draft || data.approval) {
+    page += '<div class="actions">' + (draft && !approved ? printLink('latest', 'Printable draft') : '') +
+      (data.approval ? printLink(data.approval.id, 'Printable approved report') : '') +
+      (data.approval && workspaceSession.principal?.role !== 'legal' ?
+        '<a class="button secondary" href="' + base + '/export/' + safe(data.approval.id) +
+        '">Download approved report (JSON)</a>' : '') + '</div>';
   }
   if (!data.rules) {
     return page + '<p class="notice">' + safe(data.blocked || 'Record FIR registration before preparing a police report.') + '</p>';
   }
-  const draft = data.draft;
   const input = draft?.input || {};
   const stale = draft && draft.context_version !== data.context_version;
-  const approved = data.approval?.draft_id === draft?.id;
   const review = data.review;
   const reviewAllowsApproval = review?.state === 'recommended' || (!data.pilot && !review);
   const evidence = data.evidence.map(e => [e.id, e.filename + ' · ' + e.kind + ' · ' + e.id]);
@@ -96,6 +116,11 @@ function chargesheetView(data, id) {
   if (approved && !stale) return page;
   page += '<section class="card"><div class="card-title"><h2>' + (data.approval ? 'Supplementary report' : 'Working report') +
     '</h2></div><div class="card-body"><form data-form="chargesheet" data-action="draft" data-url="' + base + '/draft">' +
+    '<button type="button" class="button secondary" data-report-fill="' + base + '/suggest">Fill the draft from the case</button>' +
+    '<p class="notice" role="status" data-report-fill-status hidden></p>' +
+    '<details class="fold" data-report-details><summary>Report details</summary><p>' + citations(data.rules.template) + '</p>' +
+    data.rules.template.report_template.fields.map(field =>
+      reportDetail(field, input.fields?.[field.id], draft?.field_sources?.[field.id])).join('') + '</details>' +
     '<label class="field">Officer disposition<select name="disposition">' + reportOptions([
       ['charge_sheet', 'Charge-sheet preparation'], ['insufficient_evidence', 'Insufficient evidence report'],
     ], [input.disposition || 'charge_sheet']) + '</select></label>' +
@@ -108,20 +133,61 @@ function chargesheetView(data, id) {
       reportSelect('Exhibits for this requirement', 'req:' + rule.id, evidence, input.requirement_exhibits?.[rule.id]) +
       reportField('Reason if this requirement does not apply', 'exception:' + rule.id,
         input.requirement_exceptions?.[rule.id])).join('') +
-    '</details><details class="fold"><summary>Report details</summary><p>' + citations(data.rules.template) + '</p>' +
-    data.rules.template.report_template.fields.map(field => investigationField(field, input.fields?.[field.id])).join('') +
     '</details>' + (data.updates.length ? '<details class="fold"><summary>Decisions on new statements and evidence</summary>' +
     data.updates.map(update => reportField(
       update.kind + ' · ' + update.action + ' · ' + update.id, 'impact:' + update.id, input.impact_dispositions?.[update.id])).join('') + '</details>' : '') +
     reportField('Officer conclusion', 'conclusion', input.conclusion, 4000) +
+    '<p class="chargesheet-source" data-report-conclusion-gap hidden>Officer to complete</p>' +
     '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save report version</button>' +
     '</form></div></section>';
   return page;
 }
 
+async function fillReport(button) {
+  const state = current;
+  const form = button.form;
+  const output = form.querySelector('[data-report-fill-status]');
+  button.disabled = true;
+  output.hidden = true;
+  try {
+    const suggestion = await request(button.dataset.reportFill);
+    if (!form.isConnected || current !== state || route().view !== 'chargesheet' || route().key !== state.key) return;
+    if (suggestion.draft_id !== (current.data.draft?.id || null) ||
+        suggestion.context_version !== current.data.context_version) {
+      throw new Error('The report or case changed. Reload before filling the draft.');
+    }
+    if (form.querySelector('button[type="submit"]').disabled) return;
+    let filled = 0;
+    for (const group of form.querySelectorAll('[data-report-detail]')) {
+      const control = group.querySelector('[name]');
+      const entry = suggestion.fields[control.name.slice('value:'.length)];
+      if (entry.saved || control.value.trim()) continue;
+      if (entry.value) {
+        control.value = entry.value;
+        filled++;
+      }
+      group.querySelector('[data-report-field-notes]').innerHTML = reportFieldNotes(entry);
+    }
+    form.querySelector('[data-report-details]').open = true;
+    form.querySelector('[data-report-conclusion-gap]').hidden = Boolean(form.elements.conclusion.value.trim());
+    if (filled) current.draft = true;
+    output.textContent = filled ? 'Filled ' + filled + (filled === 1 ? ' field. ' : ' fields. ') +
+      'Review the sources and save the report when ready.' :
+      'No blank fields could be filled from the case. Review the gaps in Report details.';
+  } catch (error) {
+    output.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    output.hidden = false;
+  }
+}
+
 content.addEventListener('click', event => {
   if (current.view !== 'chargesheet') return;
-  if (event.target.closest('[data-report-add]')) {
+  const fill = event.target.closest('[data-report-fill]');
+  if (fill) {
+    fillReport(fill);
+  } else if (event.target.closest('[data-report-add]')) {
     const list = content.querySelector('[data-report-subjects]');
     if (list.children.length >= 30) return;
     list.insertAdjacentHTML('beforeend', subjectRow(current.data));
@@ -129,6 +195,14 @@ content.addEventListener('click', event => {
   } else if (event.target.closest('[data-report-remove]')) {
     event.target.closest('[data-report-subject]').remove();
     current.draft = true;
+  }
+});
+content.addEventListener('input', event => {
+  const detail = event.target.closest('[data-report-detail]');
+  if (detail) detail.querySelector('[data-report-field-notes]').replaceChildren();
+  if (event.target.name === 'conclusion' && current.view === 'chargesheet') {
+    const gap = event.target.form.querySelector('[data-report-conclusion-gap]');
+    if (gap) gap.hidden = true;
   }
 });
 content.addEventListener('change', event => {
