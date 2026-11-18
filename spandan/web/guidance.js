@@ -94,11 +94,13 @@ function guidanceView(data, id) {
   const sectionChoices = suggested.length ? '<fieldset class="suggested-sections"><legend>Sections to check</legend>' +
     suggested.map(item => '<label class="section-choice"><input type="checkbox" name="suggested" value="' + safe(item.section) +
       '" checked><span><strong>BNS ' + safe(item.section) + '</strong> <small>' + safe(item.why) + '</small></span></label>').join('') +
-    '</fieldset>' : '<p class="hint">No BNS section was found on the form. The app will suggest sections from the checked facts.</p>';
+    '</fieldset>' : '';
   const special = (data.brief?.sections || []).filter(s => !['BNS', 'IPC'].includes(s.act));
+  const analysisIntro = suggested.length ?
+    '<p>The app checks the sections ticked below and searches the legal knowledge base for others that fit the checked facts. You confirm each suggestion. Nothing is added to the FIR without you.</p>' :
+    '<p>No section was read from the form. The app will suggest sections from the checked facts. You confirm each suggestion. Nothing is added to the FIR without you.</p>';
   const analysisForm = card(data.registration ? 'Review new evidence' : 'Check applicable sections',
-    '<p>The app checks the sections ticked below <strong>and</strong> searches the legal knowledge base for other sections ' +
-    'that fit the checked facts. You confirm each suggestion afterwards; nothing is added to the FIR without you.</p>' +
+    analysisIntro +
     guidanceForm(base, 'analyze', 'Check sections', sectionChoices +
       (special.length ? '<p class="hint">Special laws on the form (' + safe(special.map(s => s.label).join(', ')) +
         ') are listed in the case brief with their checklists; this check covers BNS sections.</p>' : '') +

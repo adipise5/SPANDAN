@@ -364,10 +364,16 @@ class Store:
                 if brief := briefs.get(case['id']):
                     fields = brief['fields']
                     occurred = ((fields.get('occurred') or {}).get('value') or {}).get('dates') or []
+                    person = (fields.get('complainant') or {}).get('value') or {}
+                    station = fields.get('police_station') or {}
+                    offence = next((s.get('offence') for s in brief.get('sections') or [] if s.get('offence')), None)
                     case['brief'] = {'title': (fields.get('crime_number') or {}).get('value'),
                                      'kind_label': kinds.get(brief['kind'], brief['kind']),
                                      'sections': [s['label'] for s in brief['sections']][:6],
-                                     'occurred': 'Offence ' + occurred[0] if occurred else None}
+                                     'occurred': 'Offence ' + occurred[0] if occurred else None,
+                                     'who': (person.get('name_latin') or person.get('name')) if isinstance(person, dict) else None,
+                                     'station': station.get('latin') or (station.get('value') if isinstance(station.get('value'), str) else None),
+                                     'offence': offence}
             return cases
 
     def document(self, doc_id):

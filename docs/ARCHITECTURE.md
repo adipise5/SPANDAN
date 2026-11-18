@@ -25,8 +25,9 @@ flowchart TD
     R -->|text waiting| TR["translate<br/>model A · rules L0–L1"]
     TR --> CT["check_translation<br/>model B · NLI · L2–L3"]
     CT --> C["extract_claims<br/>model A extracts · model B + NLI verify"]
-    C --> R
-    R -.->|only checking or claims waiting| CT & C
+    C --> E["extract_evidence (v4)<br/>facts with roles and dates · model B, NLI and rules verify against the original"]
+    E --> R
+    R -.->|only checking, claims or evidence waiting| CT & C & E
     R -->|a passage failed a check| T[[review_text]]
     R -->|a claim or conflict is open| K[[review_claims]]
     R -->|no FIR registered| F[[review_fir]]
@@ -110,6 +111,7 @@ real Gujarati FIRs ([REAL_DOCUMENT_TEST.md](REAL_DOCUMENT_TEST.md)).
 | `translate` | Queued passages (≤750 chars) | Language from the script or model A; translation by model A · **L0** English script, length, protected values, not romanized · **L1** every number written in digits survives, amounts keep their order, negation and reported speech survive | English awaiting the checker, or a clarification question |
 | `check_translation` | Translated passages | **L3** model B breaks the English into exactly quoted statements (leading title and letter lines excepted); uncovered wording is quoted back to the officer · **L2** model B finds the English faithful to the source, then writes its own English and the NLI model must not find the two versions contradicting each other both ways | Checked English, or a clarification question |
 | `extract_claims` | Checked English, up to 25 passages | Exact quote present, fields grounded, model B and NLI (≥ 0.75) agree, every statement covered; up to two repair rounds | Claims with quotes and attribution, or escalations |
+| `extract_evidence` (v4) | Checked English of every document, in overlapping chunks | Each fact's exact quote is in the original, values grounded, placeholders intact, model B and NLI agree; a fact read two ways or contradicting another is kept as a conflict, not merged | Immutable, versioned facts for officer review; drafts pin the evidence revision they used |
 | `analyze_sections` | Officer-selected incident, KB | Hybrid retrieval and re-ranking (below), then each legal element checked against verified quotes; schedule must be unambiguous | Section findings with evidence and open questions |
 | `assess_impact` | A cleared new statement and the baseline analysis | Same legal check, restricted to the incident; differences in sections, elements, exceptions and schedule | No change, evidence change, or material change |
 

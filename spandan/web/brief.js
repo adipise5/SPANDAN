@@ -17,13 +17,25 @@ const valueActions = ['historical_conflict', 'placeholder', 'document_conflict']
 
 function personLine(person) {
   if (!person) return '';
+  const job = person.occupation_english || person.occupation;
   const extra = [person.rank || '', person.age ? person.age + ' yrs' : '', person.badge ? 'badge ' + person.badge : '',
-    person.mobile ? 'mob. ' + person.mobile : '', person.occupation, person.wanted ? 'absconding' : ''].filter(Boolean).join(' · ');
-  return '<span class="person"><strong>' + safe(person.name_latin || person.name) + '</strong> <span dir="auto" lang="gu">' +
-    safe(person.name) + '</span>' + (extra ? '<small>' + safe(extra) + '</small>' : '') +
-    (person.address ? '<small dir="auto">' + safe(person.address) + '</small>' : '') + '</span>';
+    person.mobile ? 'mob. ' + person.mobile : '', job, person.caste || '', person.wanted ? 'absconding' : ''].filter(Boolean).join(' · ');
+  const relation = person.relation ? '<small>' + safe(person.relation) +
+    (person.relation_of ? ' <span dir="auto" lang="gu">' + safe(person.relation_of) + '</span>' : '') + '</small>' : '';
+  const address = person.address ? '<small dir="auto" lang="gu">' + safe(person.address) + '</small>' +
+    (person.address_english ? '<small>' + safe(person.address_english) + '</small>' : '') : '';
+  return '<span class="person"><strong dir="auto" lang="gu">' + safe(person.name) + '</strong>' +
+    (person.name_latin ? ' <small>' + safe(person.name_latin) + '</small>' : '') +
+    (relation ? relation : '') + (extra ? '<small>' + safe(extra) + '</small>' : '') + address + '</span>';
 }
 
+function bilingual(english, gujarati) {
+  const lines = [english ? '<span>' + safe(english) + '</span>' : '',
+    gujarati ? '<span dir="auto" lang="gu">' + safe(gujarati) + '</span>' : ''].filter(Boolean);
+  return lines.join('<br>');
+}
+
+let briefFactsParts = [];
 let briefSourceLink = () => '';
 
 function briefRow(label, value, field, key) {
@@ -54,7 +66,13 @@ function allegationPart(source, id) {
   const problems = [a.unterminated ? 'The brief facts have no closing words, so only their first paragraph was read.' : '',
     !a.contiguous ? 'The lines that hold the brief facts are not next to each other.' : '',
     !a.complete ? 'Part of the brief facts is not covered by any line.' : ''].filter(Boolean);
-  return briefPart('Allegation', a.status, '<p dir="auto">' + safe(a.text) + '</p>' +
+  const part = briefFactsParts.find(item => (a.passages || []).includes(item.passage)) || briefFactsParts[0];
+  const draft = part && !part.english && part.draft;
+  const english = part && (part.english || part.draft);
+  return briefPart('Allegation', a.status, '<p dir="auto" lang="gu">' + safe(a.text) + '</p>' +
+    (english ? '<p><span class="status ' + (part.english ? 'pass' : 'clarify') + '">' +
+      (part.english ? 'Checked English' : 'Draft English · not verified') + '</span></p><p dir="auto">' + safe(english) + '</p>' +
+      (draft ? '<p class="hint">Not used until it passes the checks. Shown so you can see what the model wrote.</p>' : '') : '') +
     (problems.length ? '<p class="warn">' + safe(problems.join(' ')) + ' Read the lines yourself.</p>' : ''),
     (a.passages || []).map(pid => sourceLink(id, pid, 'Line ' + pid)).join(' '));
 }
@@ -70,7 +88,7 @@ function windowPart(source, id) {
     return briefPart('When it occurred', 'missing', '<p class="subtle">The form gives no offence date or time.</p>' +
       (reported ? '<p>Received by police ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : ''));
   }
-  return briefPart('When it occurred', w.status, '<p><strong>' + safe(range) + '</strong></p>' +
+  return briefPart('When it occurred', w.status, '<p><strong>' + safe(w.when_english || range) + '</strong></p>' +
     (w.source === 'brief_facts' ? '<p class="warn">The form header gives no date. This was read from the brief facts.</p>' : '') +
     (w.issues || []).map(item => '<p class="warn">' + safe(item) + '</p>').join('') +
     (reported ? '<p>Received by police ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : '') + quoteLine(w.quote),
@@ -80,8 +98,9 @@ function windowPart(source, id) {
 function locationPart(source, id) {
   const l = source.location;
   if (l.status === 'missing') return briefPart('Where', 'missing', '<p class="subtle">The form names no place of offence or police station.</p>');
-  const place = [l.place_latin || l.place, l.distance_km ? l.distance_km + ' km from station' : '', l.beat ? l.beat + ' beat' : ''].filter(Boolean).join(' · ');
-  return briefPart('Where', 'read', (place ? '<p dir="auto"><strong>' + safe(place) + '</strong>' + (l.place_latin && l.place ? ' <span dir="auto">' + safe(l.place) + '</span>' : '') + '</p>' : '') +
+  const place = [l.place_english, l.distance_km ? l.distance_km + ' km from the station' : '', l.beat_english || ''].filter(Boolean).join(' · ');
+  const gujarati = [l.place, l.beat ? l.beat + ' beat' : ''].filter(Boolean).join(' · ');
+  return briefPart('Where', 'read', (place || gujarati ? '<p>' + bilingual(place, gujarati) + '</p>' : '') +
     (l.police_station ? '<p>' + safe(l.police_station_latin || '') + ' <span dir="auto" lang="gu">' + safe(l.police_station) + '</span> police station' +
       sourceLink(id, l.station_passage) + '</p>' : ''), sourceLink(id, l.passage));
 }
@@ -104,10 +123,12 @@ function allegationComparison(brief, id) {
     const state = english.get(part.passage) || {};
     const body = state.english ? '<span class="status pass">Checked English</span><p dir="auto">' + safe(state.english) + '</p>' +
         (state.exact === false ? '<p class="hint">This line holds more than the brief facts, so this English covers it all.</p>' : '') :
+      (state.draft ? '<span class="status clarify">Draft English · not verified</span><p dir="auto">' + safe(state.draft) +
+        '</p><p class="hint">Not used until it passes the checks.</p>' :
       '<span class="status ' + (state.status === 'clarify' || state.status === 'unresolved' ? 'clarify' : 'queued') + '">' +
         safe(state.status === 'clarify' ? 'Needs review' : state.status === 'unresolved' ? 'Left open' :
           state.status === 'needs_recheck' ? 'Needs re-checking' : 'Not checked yet') +
-        '</span><p class="subtle">No checked English for this part yet.</p>';
+        '</span><p class="subtle">No English for this part yet.</p>');
     return '<div class="facts-row"><div class="text-panel"><h3>Original · line ' + safe(part.passage) + sourceLink(id, part.passage, 'open') +
       '</h3><p dir="auto" lang="gu">' + safe(part.text) + '</p></div><div class="text-panel' + (state.english ? ' checked' : '') +
       '"><h3>English</h3>' + body + '</div></div>';
@@ -171,14 +192,14 @@ function reviewPanel(brief, id, evidence, compact) {
   if (!review || !review.reasons.length) return '';
   const open = review.reasons.filter(r => !r.resolution);
   if (compact) {
-    return open.length ? '<div class="notice"><strong>' + open.length + ' item' + (open.length === 1 ? '' : 's') + ' in this brief need your review</strong>' +
+    return open.length ? '<div class="notice"><strong>' + open.length + (open.length === 1 ? ' item in this brief needs your review' : ' items in this brief need your review') + '</strong>' +
       '<ul>' + open.slice(0, 4).map(r => '<li>' + safe(r.label) + '</li>').join('') + '</ul>' +
       '<p><a href="#brief/' + safe(id) + '">Open the brief to review them →</a></p></div>' : '';
   }
   const officer = workspaceSession?.principal?.id;
   const done = review.reasons.filter(r => r.resolution);
   return (open.length ? '<div class="notice review-panel" role="region" aria-label="Brief review"><strong>' + open.length +
-    ' item' + (open.length === 1 ? '' : 's') + ' need your review before this brief is relied on</strong><ul class="review-list">' +
+    (open.length === 1 ? ' item needs your review before this brief is relied on' : ' items need your review before this brief is relied on') + '</strong><ul class="review-list">' +
     open.map(r => reasonView(r, id, evidence, officer)).join('') + '</ul></div>' : '') +
     (done.length ? '<details class="fold"><summary>Reviewed items (' + done.length + ')</summary><ul class="review-list">' +
       done.map(r => reasonView(r, id, evidence, officer)).join('') + '</ul></details>' : '');
@@ -385,6 +406,7 @@ function briefView(brief, id, compact = false, evidence = null) {
   const located = brief.passages || {};
   briefSourceLink = key => key && located[key] ? ' <a class="source-link" href="' + passageUrl(id, located[key]) +
     '" title="Open the line this was read from">source</a>' : '';
+  briefFactsParts = brief.brief_facts_parts || [];
   const val = key => f[key] ? f[key].value : undefined;
   const occurred = val('occurred') || {};
   const reported = val('reported') || {};
@@ -424,10 +446,13 @@ function briefView(brief, id, compact = false, evidence = null) {
     '<dl class="brief-grid">' +
     briefRow('Crime no.', crime || (placeholderFields.has('crime_number') ? '<span class="warn">A placeholder, not a number</span>' : ''), f.crime_number, 'crime_number') +
     briefRow('Chargesheet no.', safe(val('chargesheet_number')), f.chargesheet_number) +
-    briefRow('Police station', f.police_station ? safe(f.police_station.latin) + ' <span dir="auto">' +
-      safe(val('police_station')) + '</span>' : '', f.police_station, 'police_station') +
-    briefRow('Offence', safe([when(occurred), occurred.place_latin, occurred.distance_km ? occurred.distance_km +
-      ' km from station' : '', occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')), f.occurred, 'occurred') +
+    briefRow('Police station', f.police_station ? '<span dir="auto" lang="gu">' + safe(val('police_station')) + '</span>' +
+      (f.police_station.latin ? ' <small>' + safe(f.police_station.latin) + '</small>' : '') : '', f.police_station, 'police_station') +
+    briefRow('What happened', safe(brief.reading && brief.reading.what), f.brief_facts, 'brief_facts') +
+    briefRow('When', safe(occurred.when_english || when(occurred)), f.occurred, 'occurred') +
+    briefRow('Where', bilingual([occurred.place_english, occurred.distance_km ? occurred.distance_km + ' km from the station' : '',
+      occurred.beat_english || ''].filter(Boolean).join(' · '), [occurred.place, occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')),
+      f.occurred, 'occurred') +
     briefRow('Reported', safe(when(reported)), f.reported, 'reported') +
     briefRow('Complainant', list('complainant'), f.complainant, 'complainant') +
     briefRow('Accused', accusedHtml, f.accused, 'accused') +

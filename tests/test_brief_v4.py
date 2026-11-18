@@ -66,7 +66,8 @@ class SourceBriefTests(unittest.TestCase):
         self.assertEqual(window['reported']['dates'], ['2025-01-02'])
         self.assertIn('૦૧/૦૧/૨૦૨૫', next(p['source'] for p in passages if p['id'] == window['passage']))
         self.assertEqual(source['location']['place'], 'બસ સ્ટેન્ડ પાસે રામપુર')
-        self.assertTrue(source['location']['place_latin'])
+        self.assertIn('near', source['location']['place_english'])
+        self.assertNotIn('place_latin', source['location'])
         self.assertEqual(source['location']['distance_km'], 2)
         self.assertEqual([c['label'] for c in source['citations']], ['BNS 303(2)'])
         self.assertTrue(source['citations'][0]['passage'])
@@ -292,6 +293,22 @@ class StoredBriefTests(unittest.TestCase):
         self.assertTrue(reasons)
         self.assertTrue(all('case brief' not in reason for reason in reasons))
         self.assertTrue(any('Crime number' in reason for reason in reasons))
+
+    def test_a_model_translation_of_a_form_line_is_discarded(self):
+        with self.store.connection() as conn:
+            row = conn.execute("SELECT id FROM passages WHERE document_id=? AND status='form' LIMIT 1",
+                               (self.case,)).fetchone()
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('UPDATE passages SET status=?, result=? WHERE document_id=? AND id=?', (
+                'pass', encode({'verdict': 'pass', 'checked_english': 'Gujarat, Tata, the place.',
+                                'attempts': [{'translations': {'A': 'Gujarat, Tata, the place.'}}]}),
+                self.case, row['id']))
+        make_brief(self.store, self.case)
+        with self.store.connection() as conn:
+            state = conn.execute('SELECT status, result FROM passages WHERE document_id=? AND id=?',
+                                 (self.case, row['id'])).fetchone()
+        self.assertEqual(state['status'], 'form')
+        self.assertNotIn('Tata', state['result'])
 
     def test_a_brief_from_before_v4_is_itself_a_review_item(self):
         with self.store.connection() as conn:

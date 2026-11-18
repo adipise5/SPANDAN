@@ -9,6 +9,7 @@ const layers = {L0: 'Text and format', L1: 'Numbers and key details', L2: 'Agree
 const textCheckNames = {
   'Passage ID and output': 'Text is present', 'English and length': 'English text and length',
   'Protected values': 'Private details preserved', 'Values and roles': 'Numbers and dates',
+  'Clock words': 'Times written in words', 'Police vocabulary': 'Police words kept',
   'Meaning markers': 'Denials, uncertainty and reported information',
   'Bidirectional equivalence': 'Same meaning both ways', 'English statement coverage': 'Statements included',
   'Source and English evidence coverage': 'Original wording covered', 'Factual ambiguity': 'Unclear wording',
@@ -108,7 +109,6 @@ async function refresh(force = false) {
   if (current.routePassage !== passage) {
     current.routePassage = passage;
     current.passage = passage;
-    current.passageFilter = 'all';
     current.focusTarget = passage;
     if (view === 'graph' && /^(claim|issue)-/.test(passage)) {
       const [type, ...id] = passage.split('-');
@@ -134,6 +134,7 @@ async function refresh(force = false) {
     if (view === 'overview') {
       data.pipeline = await request('/api/cases/' + key + '/pipeline');
       data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
+      data.translation = await request('/api/cases/' + key + '/translation').catch(() => null);
     }
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
     const signature = JSON.stringify(data);
@@ -234,12 +235,13 @@ function uploadCard() {
     '<form data-form="upload"><label class="field">Complaint document' +
     '<input name="file" type="file" accept="' + complaintFileTypes + '" multiple required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB each · ' +
     'select several FIRs or chargesheets to open one case each</small></label>' +
-    '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
-    documentStatusControl() + sourceLanguageControl() + statementDateControl() +
-    '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
+    '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional, for example a station diary number"></label>' +
+    documentStatusControl() + sourceLanguageControl() +
+    '<details class="fold"><summary>If the person is with you</summary><div class="fold-body">' + statementDateControl() +
+    '<div class="field-grid"><label class="field">Can you ask them questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
     '<option value="deferred">No, follow up later</option></select></label>' +
     '<label class="field">Language for follow-up questions<select name="officer_language"><option value="en">English</option>' +
-    '<option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option></select></label></div>' +
+    '<option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option></select></label></div></div></details>' +
     '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Check complaint <span aria-hidden="true">→</span></button>' +
     '</form></div></section>';
 }
@@ -250,7 +252,7 @@ function documentStatusControl() {
   return '<label class="field">What is this file?<select name="document_status"><option value="">Not stated</option>' +
     '<option value="complaint">Complaint (not yet an FIR)</option><option value="draft_fir">Draft FIR</option>' +
     '<option value="registered_fir">Registered FIR</option><option value="uncertain">I am not sure</option></select>' +
-    '<small>SPANDAN compares this with what the document reads as and flags a mismatch. It never changes what was read.</small></label>';
+    '<small>Leave this if you are not sure. The app reads the document and will not change what it read.</small></label>';
 }
 
 function statementDateControl() {
@@ -265,19 +267,26 @@ function sourceLanguageControl() {
     '</select><small>For scans and photos, choose the language to help read the text.</small></label>';
 }
 
+function prettyFile(name) {
+  return String(name || 'Case').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+}
+
 function dashboard(cases, isNew) {
   if (isNew) return '<a class="back" href="#">← Cases</a><div class="single-form">' + uploadCard() + '</div>';
-  const ordered = [...cases].sort((a, b) => Number(Boolean(b.review)) - Number(Boolean(a.review)));
-  const rows = ordered.map(item => '<a class="case-row" href="#overview/' + safe(item.id) + '"><div><strong>' +
-    safe(item.case_ref || item.brief?.title || item.filename) + '</strong>' +
-    (item.brief ? '<small class="case-brief-line">' + safe([item.brief.kind_label, item.brief.sections.join(', '),
-      item.brief.occurred].filter(Boolean).join(' · ')) + '</small>' : '') +
-    '<small>' + safe(item.case_ref || item.brief?.title ? item.filename + ' · ' : '') +
-    safe(timestamp(item.received_at)) + ' · ' + item.passed + ' of ' + (item.total - (item.form || 0)) + ' narrative sections checked' +
-    (item.form ? ' · ' + item.form + ' form lines in the brief' : '') + '</small></div>' +
-    (workLabels[item.next_work] ? '<span class="status ' + (item.pending ? 'running' : 'clarify') + '">' +
-      safe(workLabels[item.next_work]) + '</span>' : item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
-      '<span class="status pass">Text checked</span>') + '</a>').join('');
+  const ordered = [...cases].sort((a, b) => Number(Boolean(b.review || b.next_work)) - Number(Boolean(a.review || a.next_work)));
+  const rows = ordered.map(item => {
+    const brief = item.brief || {};
+    const title = item.case_ref || brief.who || brief.title || prettyFile(item.filename);
+    const facts = [brief.kind_label, brief.offence, (brief.sections || []).join(', '), brief.station, brief.occurred].filter(Boolean).join(' · ');
+    const waiting = item.review ? item.review + (item.review === 1 ? ' section to decide' : ' sections to decide') : '';
+    const meta = [brief.who || brief.title ? item.filename : '', timestamp(item.received_at), waiting].filter(Boolean).join(' · ');
+    return '<a class="case-row" href="#overview/' + safe(item.id) + '"><div><strong>' + safe(title) + '</strong>' +
+      (facts ? '<small class="case-brief-line">' + safe(facts) + '</small>' : '') +
+      '<small>' + safe(meta) + '</small></div>' +
+      (workLabels[item.next_work] ? '<span class="status ' + (item.pending ? 'running' : 'clarify') + '">' +
+        safe(workLabels[item.next_work]) + '</span>' : item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
+        '<span class="status pass">Text checked</span>') + '</a>';
+  }).join('');
   return '<div class="heading"><h1>Cases</h1><a class="button" href="#new">New complaint</a></div>' +
     '<section class="card" aria-label="Case list">' + (rows || '<div class="empty"><h2>No cases yet</h2>' +
       '<p>Start with a new complaint.</p></div>') + '</section>';
@@ -294,25 +303,31 @@ function caseView(doc) {
   const passages = doc.passages;
   const passed = passages.filter(p => p.status === 'pass').length;
   const review = passages.filter(needsIntake).length;
-  const visible = current.passageFilter === 'review' ? passages.filter(needsIntake) : passages;
+  const filter = current.passageFilter === 'all' || current.passageFilter === 'review' ? current.passageFilter :
+    (review ? 'review' : 'all');
+  const visible = filter === 'review' ? passages.filter(needsIntake) : passages;
   const selected = visible.find(p => p.id === current.passage) || visible.find(needsIntake) || visible[0];
   const base = '/api/cases/' + safe(doc.id);
+  const who = personName(doc.brief?.fields?.complainant);
   return '<div class="heading"><div><h1>' +
-    safe(doc.case_ref || doc.filename) + '</h1><p>' + safe(doc.case_ref ? doc.filename + ' · ' : '') +
-    safe(doc.mode === 'live' ? 'Available for questions now' : 'Follow up later') + '</p></div>' +
+    safe(doc.case_ref || who || prettyFile(doc.filename)) + '</h1><p>' +
+    safe(review ? review + (review === 1 ? ' section needs a decision' : ' sections need a decision') :
+      doc.mode === 'live' ? 'The person can be asked now' : 'Follow up with the person later') + '</p></div>' +
     '<details class="fold page-tools"><summary>File and downloads</summary><div class="actions">' +
     '<button type="button" class="button secondary" data-case-refresh>Refresh</button>' +
     '<a class="button secondary" href="' + base + '/original">Original file</a>' +
     (passed ? '<a class="button secondary" download="spandan-checked.json" href="' + base + '/handoff' +
       (passed === passages.length ? '?finalize=true">Download checked text' : '">Download checked sections') + '</a>' : '') +
     '</div></details></div>' +
-    nextAction(review ? 'Check the highlighted text' : passed < passages.length ? 'Checking the complaint' : 'Review the accounts',
-      passed + ' of ' + passages.length + ' sections checked' + (review ? ' · ' + review + ' need review' : ''),
-      !review && passed === passages.length ? caseAction('graph', doc.parent_case || doc.id, 'Review accounts') : '') +
-    '<div class="review-layout"><section class="card"><div class="card-title"><h2>Complaint text</h2>' +
-    '<div class="review-filters">' + [['all', 'All sections'], ['review', 'Needs review']].map(([filter, label]) =>
-      '<button type="button" class="button secondary" data-passage-filter="' + filter + '" aria-pressed="' +
-      ((current.passageFilter || 'all') === filter) + '">' + label + '</button>').join('') + '</div></div><div class="passage-list">' +
+    nextAction(review ? 'Decide the sections that failed a check' : passed < passages.length ? 'The graph is still checking' : 'Accounts are next',
+      review ? 'Checked sections stay out of the way. A draft is not used until it passes again.' :
+        passed + ' of ' + passages.length + ' sections checked',
+      !review && passed === passages.length ? caseAction('graph', doc.parent_case || doc.id, 'Open accounts') : '') +
+    '<div class="review-layout"><section class="card"><div class="card-title"><h2>' +
+    (filter === 'review' ? 'Needs a decision' : 'Complaint text') + '</h2>' +
+    '<div class="review-filters">' + [['review', 'Needs a decision'], ['all', 'All sections']].map(([name, label]) =>
+      '<button type="button" class="button secondary" data-passage-filter="' + name + '" aria-pressed="' +
+      (filter === name) + '">' + label + '</button>').join('') + '</div></div><div class="passage-list">' +
     visible.map(p => '<button type="button" class="passage-button ' + (p.id === selected?.id ? 'selected' : '') +
       '" data-passage="' + safe(p.id) + '" aria-pressed="' + (p.id === selected.id) + '"><span><strong>' + safe(p.id) +
       '</strong><small class="passage-excerpt">' + safe(excerpt(p.source, 85)) + '</small></span>' + passageBadge(doc, p) + '</button>').join('') +
@@ -325,7 +340,7 @@ function passageView(doc, p, base) {
   const meta = [p.page ? 'Page ' + p.page : '', result?.language && result.slot !== 'language' ?
     (p.language_override ? 'Language confirmed: ' : 'Language detected: ') + languageNames.of(result.language.language) : ''].filter(Boolean);
   let section = '<section class="card" id="' + safe(p.id) + '"><div class="card-title"><h2>Section ' + safe(p.id) + ' ' + badge(p.status) + '</h2>' +
-    (meta.length ? '<p>' + safe(meta.join(' · ')) + '</p>' : '') + '</div><div class="card-body">' +
+    (meta.length ? '<p>' + safe(meta.join(' · ')) + '</p>' : '') + reviewPager(doc, p) + '</div><div class="card-body">' +
     '<div class="comparison">' +
     (p.ocr && ['png', 'jpg', 'jpeg'].includes(doc.format) && workspaceSession.principal?.role !== 'legal' ?
       '<div class="text-panel"><h3>Original image</h3><a href="' + base + '/image" target="_blank" rel="noopener">' +
@@ -335,8 +350,9 @@ function passageView(doc, p, base) {
       safe(doc.parent_case || doc.id) + '/documents/' + safe(doc.id) + '/file#page=' + safe(p.page) + '"></iframe></div>' : '') +
     panel(p.ocr ? 'OCR draft' : 'Original text', p.source || (p.status === 'ocr_pending' ?
       'This page is waiting for local OCR.' : 'No reliable draft was found. Enter the transcription from the original file.')) +
-    (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') +
-    (p.status !== 'pass' && attempt?.translations?.A && !['clarify', 'unresolved'].includes(p.status) ?
+    (p.status === 'pass' && result?.checked_english && result.checked_english !== p.source ?
+      panel('Checked English', result.checked_english, true) : '') +
+    (p.status !== 'pass' && attempt?.translations?.A ?
       panel('Draft English · not verified yet', attempt.translations.A) : '') + '</div>';
   if (p.revision > 1 && p.effective_source !== p.source) {
     section += panel(p.ocr ? 'Text checked by the officer' : 'Text after your clarification', p.effective_source);
@@ -373,12 +389,10 @@ function passageView(doc, p, base) {
     const next = result.slot === 'transcription' ? 'Open the original file and compare this section line by line. Add any text the scan missed before continuing.' :
       result.slot === 'language' ? 'The app could not tell which language this section is in. Choose the language below.' :
       result.slot === 'service' ? 'The app could not finish checking this section. Use Try again to check it once more.' :
-      result.reason || 'Read the original text above. If you can clarify what it says, record the answer below.';
-    section += '<div class="notice"><strong>' + safe(p.status === 'unresolved' ? 'You left this open' : 'This section needs your help') +
+      'Leave this open if the English cannot be trusted. Change the original only when the page itself is wrong.';
+    section += '<div class="notice"><strong>' + safe(p.status === 'unresolved' ? 'You left this open' : 'This section needs a decision') +
       '</strong><p>' + safe(next) + '</p>' + (result.slot === 'transcription' ?
-        '<a class="button secondary" href="' + base + '/original">Download original</a>' : '') +
-      (!['language', 'service', 'transcription', 'statement'].includes(result.slot) && result.question ?
-        '<p dir="auto">' + safe(result.question) + '</p>' : '') + '</div>' + reviewForm(doc, p, base);
+        '<a class="button secondary" href="' + base + '/original">Download original</a>' : '') + '</div>' + reviewForm(doc, p, base);
   }
   if (attempt) {
     section += '<details class="fold"><summary>What the app checked</summary><div class="checks">' +
@@ -411,6 +425,23 @@ const checkProblems = {
   'English and length': 'The English is missing, too short or too long for the original.',
 };
 
+function reviewPager(doc, p) {
+  const queue = doc.passages.filter(needsIntake);
+  const index = queue.findIndex(item => item.id === p.id);
+  if (index < 0 || queue.length < 2) return '';
+  const prev = queue[index - 1];
+  const next = queue[index + 1];
+  return '<div class="pager">' +
+    (prev ? '<button type="button" class="button secondary" data-passage="' + safe(prev.id) + '">Previous</button>' : '<span></span>') +
+    '<span>' + (index + 1) + ' of ' + queue.length + '</span>' +
+    (next ? '<button type="button" class="button secondary" data-passage="' + safe(next.id) + '">Next section</button>' : '<span>Last one</span>') +
+    '</div>';
+}
+
+function inventedBlank(text) {
+  return /\[[^\]]{0,60}\]|_{3,}|complainant.?s name|placeholder/i.test(text || '');
+}
+
 function problemView(p, result, attempt) {
   const failed = (attempt.checks || []).filter(check => !check.ok);
   const reasons = [...new Set(failed.map(check => {
@@ -419,22 +450,29 @@ function problemView(p, result, attempt) {
       const expected = check.expected || {}, observed = check.observed || {};
       const values = [...new Set([...Object.keys(expected), ...Object.keys(observed)])]
         .filter(token => (expected[token] || 0) !== (observed[token] || 0))
-        .map(token => result.vault?.[token] || result.glossary?.[token]).filter(Boolean);
-      if (values.length) return 'Compare these protected values in the original and the English: ' +
+        .map(token => result.vault?.[token] || result.glossary?.[token] || token).filter(Boolean);
+      if (values.length) return 'A number or identifier changed. Keep these exactly as in the original: ' +
         values.slice(0, 5).map(value => '“' + value + '”').join(', ') + '.';
     }
     return checkProblems[name] || (textCheckNames[name] || name) + ' did not pass.';
   }))];
   const t = attempt.translations || {};
-  const versions = [t.A, t.B];
-  const pick = versions.some(Boolean) ? '<div class="comparison versions">' + versions.map((text, i) => text ?
-    '<div class="text-panel"><h3>English version ' + (i + 1) + ' <small>' + (i ? 'checker model' : 'writer model') + '</small></h3>' +
-    '<p dir="auto">' + safe(text) + '</p><button type="button" class="button secondary" data-use-version="' + i +
-    '">This one matches the original</button></div>' : '').join('') + '</div>' : '';
-  return '<div class="notice problem"><strong>What the checks found</strong>' +
+  const versions = [t.A, t.B].filter(Boolean);
+  const unsafe = versions.some(inventedBlank);
+  const pick = versions.length ? '<div class="comparison versions">' + [t.A, t.B].map((text, i) => {
+    if (!text) return '';
+    const blocked = inventedBlank(text);
+    return '<div class="text-panel' + (blocked ? ' draft-unsafe' : '') + '"><h3>English draft ' + (i + 1) + '</h3>' +
+      '<p dir="auto">' + safe(text) + '</p>' +
+      (blocked ? '<p class="hint">This draft invented a blank or a name. Do not use it.</p>' :
+        '<button type="button" class="button secondary" data-use-version="' + i +
+        '">Check this English against the original</button>') + '</div>';
+  }).join('') + '</div>' : '';
+  return '<div class="notice problem"><strong>What failed</strong>' +
     (reasons.length ? '<ul>' + reasons.map(r => '<li>' + safe(r) + '</li>').join('') + '</ul>' : '') +
-    (versions.some(Boolean) ? '<p>Read the original above, then pick the English that says the same thing, or write the correct ' +
-      'wording in the form below. Your choice is checked again before it is used.</p>' : '') + '</div>' + pick;
+    (unsafe ? '<p>An English draft added something that is not in the original. Leave the section open, or correct the original only if the page itself is wrong. The case will not use a draft that fails again.</p>' :
+      versions.length ? '<p>Read the original. If one English draft says the same thing, send it back through the checks. It is not used until those checks pass.</p>' : '') +
+    '</div>' + pick;
 }
 
 function layerDetail(layer, title, allChecks) {
@@ -452,34 +490,43 @@ function layerDetail(layer, title, allChecks) {
 function reviewForm(doc, p, base) {
   const retry = p.result.slot === 'service';
   const transcription = p.result.slot === 'transcription';
+  const attempt = p.result?.attempts?.at(-1);
+  const unsafe = [attempt?.translations?.A, attempt?.translations?.B].some(inventedBlank);
   const officer = workspaceSession.principal?.id;
   return '<form data-form="review" data-url="' + base + '/passages/' + safe(p.id) + '/review" data-revision="' + p.revision + '">' +
-    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
-      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) : officerField()) +
     '<label class="field">What do you want to do?<select name="action">' +
-    (retry ? '<option value="retry">Try again</option>' : '') + '<option value="clarify">' +
-    (transcription ? 'Check transcription' : 'Clarify the text') + '</option>' +
-    '<option value="unresolved">Leave open and continue the case</option></select></label></div>' +
-    '<label class="field" data-actions="clarify unresolved choose">What did you find out, or why are you leaving this open?' +
+    (retry ? '<option value="retry">Try again</option>' : '') +
+    '<option value="unresolved"' + (unsafe ? ' selected' : '') + '>Leave open — do not use this section yet</option>' +
+    '<option value="clarify"' + (unsafe ? '' : ' selected') + '>' +
+    (transcription ? 'Check transcription' : 'Correct the original wording') + '</option></select></label></div>' +
+    '<label class="field" data-actions="clarify unresolved choose">Why are you deciding this?' +
     '<textarea name="answer" maxlength="750" rows="2" required></textarea></label>' +
-    '<label class="field" data-actions="clarify">What should the section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
+    '<label class="field" data-actions="clarify">What should the original section say?<textarea name="corrected_source" maxlength="750" rows="3" dir="auto" ' +
     (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
-      // v3: always start from the current wording, so the officer edits the section instead of retyping it.
-      '>' + safe(p.effective_source) + '</textarea><small>' + (p.result.slot === 'statement'
-        ? 'Compare with the original. Preserve form labels and copy the wording exactly when it is already correct.'
-        : 'Correct only what is wrong (for example write a number or name exactly as on the record). Keep the rest as it is.') +
-      '</small>') + '</label>' +
+      '>' + safe(p.effective_source) + '</textarea><small>Change the original only when the page itself is wrong. A bad English draft is handled above, and it is checked again before the case uses it.</small>') +
+    '</label>' +
     '<label class="field" data-actions="clarify">Language of this section<select name="language"><option value="">Keep the current language</option>' +
-    documentLanguages.map(code => '<option value="' + code + '"' + (code === p.language_override ? ' selected' : '') +
+    namedLanguages().map(code => '<option value="' + code + '"' + (code === p.language_override ? ' selected' : '') +
       '>' + safe(languageNames.of(code)) + '</option>').join('') + '</select></label>' +
-    '<p class="form-error" role="alert" hidden></p><div class="actions"><button class="button" type="submit">Save review</button>' +
-    '<span class="subtle">' + (doc.mode === 'live' ? 'Ask the person now' : 'Follow up with the person later') + '</span></div></form>';
+    '<p class="form-error" role="alert" hidden></p><div class="actions"><button class="button" type="submit">Save review</button></div>' +
+    '<p class="hint">' + (doc.mode === 'live' ? 'If the person is here, ask them before you change their words.' :
+      'The person is not here. Leave the section open if you cannot confirm the words.') + '</p></form>';
+}
+
+function namedLanguages() {
+  return documentLanguages.filter(code => {
+    try {
+      const name = languageNames.of(code);
+      return name && name.toLowerCase() !== code.toLowerCase();
+    } catch { return false; }
+  });
 }
 
 function feedbackForm(p, base) {
   return '<details class="fold"><summary>Flag a problem or add a note</summary><form data-form="feedback" data-url="' + base +
     '/passages/' + safe(p.id) + '/feedback" data-revision="' + p.revision + '"><div class="field-grid">' +
-    '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>' +
+    officerField() +
     '<label class="field">What happened?<select name="kind"><option value="possible_escape">The app may have checked this incorrectly</option>' +
     '<option value="false_alarm">This may have been flagged by mistake</option><option value="readback_conflict">The person disagrees with the text</option>' +
     '<option value="downstream_conflict">A case detail disagrees with the text</option><option value="audit_note">I want to leave a note</option></select></label></div>' +
@@ -498,7 +545,11 @@ function syncReviewForm(form) {
     for (const control of group.querySelectorAll('input, select, textarea')) control.disabled = group.hidden;
   }
   form.querySelector('button[type=submit]').textContent = action === 'retry' ? 'Try again' :
-    action === 'clarify' ? 'Save and check again' : 'Save review';
+    action === 'clarify' ? 'Save and check again' :
+    action === 'choose' ? 'Send this English through the checks' :
+    action === 'unresolved' ? 'Leave this open' :
+    (form.dataset.recommend === action && form.dataset.recommendLabel) ||
+    (action === 'confirm' ? 'Save this reading' : action === 'correct' ? 'Save the correction' : 'Save review');
 }
 
 function prepareReviewForms() {
@@ -508,6 +559,11 @@ function prepareReviewForms() {
 content.addEventListener('change', event => {
   const form = event.target.closest('form[data-form="review"], form[data-form="decision"]');
   if (!form) return;
+  if (event.target.name === 'action' && form.dataset.recommendReason && form.elements.reason) {
+    const reason = form.elements.reason;
+    if (reason.value === form.dataset.recommendReason && event.target.value !== form.dataset.recommend) reason.value = '';
+    if (!reason.value && event.target.value === form.dataset.recommend) reason.value = form.dataset.recommendReason;
+  }
   if (event.target.name === 'field') updateCorrectionValue(form, event.target.value);
   if (event.target.name === 'action' || event.target.name === 'field') syncReviewForm(form);
 });
@@ -522,12 +578,11 @@ content.addEventListener('click', event => {
   const use = event.target.closest('[data-use-version]');
   if (use) {
     const form = content.querySelector('form[data-form="review"]');
-    const text = use.closest('.text-panel').querySelector('p').textContent;
     if (form) {
-      // v3: choosing a version keeps the original as the source; the checker verifies the chosen English against it.
+      // Choosing a version keeps the original as the source. The checker verifies that English against it.
       const select = form.elements.action;
       if (![...select.options].some(option => option.value === 'choose')) {
-        select.add(new Option('Use the English version I chose (it is checked against the original)', 'choose'));
+        select.add(new Option('Check this English against the original', 'choose'));
       }
       let version = form.querySelector('input[name="version"]');
       if (!version) {
@@ -537,8 +592,8 @@ content.addEventListener('click', event => {
       version.value = Number(use.dataset.useVersion) ? 'B' : 'A';
       select.value = 'choose';
       syncReviewForm(form);
-      form.elements.answer.value = 'English version ' + (Number(use.dataset.useVersion) + 1) + ' (' + text.slice(0, 80) +
-        ') matches the original. Confirmed by reading the original text.';
+      form.elements.answer.value = 'Check English draft ' + (Number(use.dataset.useVersion) + 1) +
+        ' against the original before the case uses it.';
       current.draft = true;
       form.scrollIntoView({block: 'center'});
       form.elements.answer.focus();
@@ -705,6 +760,12 @@ content.addEventListener('submit', async event => {
           delete body[name];
         }
         if (body.action === 'retry') body.reason = 'Asked the app to check this section again.';
+      }
+      if (type === 'decision') current.graphSelection = null;
+      if (type === 'review' && current.data?.passages) {
+        const queue = current.data.passages.filter(needsIntake);
+        const index = queue.findIndex(item => item.id === current.passage);
+        if (index >= 0 && queue[index + 1]) current.passage = queue[index + 1].id;
       }
       await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       current.draft = false;

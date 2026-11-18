@@ -176,9 +176,8 @@ function pipelineGraphView(graph, status) {
   const heading = status ? '<div class="heading"><h1>Case pipeline</h1><span class="status">' +
     safe(status.running ? 'Running' : status.waiting ? 'Waiting for officer' : 'Idle') + '</span></div><p>' +
     safe(status.waiting ? 'Paused at ' + status.stage + ': ' + status.description : status.description) + '</p>' :
-    '<div class="heading"><h1>How a case moves through SPANDAN</h1></div><p class="pipe-intro">Each case is one LangGraph ' +
-    '<code>StateGraph</code>. <strong>Route</strong> reads the case from SQLite and sends it to whatever has work waiting: new text ' +
-    'through translation and its checks, then the earliest officer gate. Every path returns to Route. Select a box to see its steps.</p>';
+    '<div class="heading"><h1>How a case moves</h1></div><p class="pipe-intro">The graph reads, translates and checks each case on this computer. It stops where a person has to decide, and it does not use a detail that failed a check. ' +
+    'Underneath, each case is one LangGraph <code>StateGraph</code>. <strong>Route</strong> reads the case from SQLite and sends it to whatever has work waiting: new text through translation and its checks, then the earliest officer gate. Every path returns to Route. Select a box to see its steps.</p>';
   const log = status ? (status.log || []).slice(-12).reverse().map(entry => '<li><button type="button" class="link" data-pipe-node="' +
     safe(entry.node) + '">' + safe(entry.node) + '</button> ' + safe(Object.entries(entry).filter(([k, v]) =>
       !['node', 'at'].includes(k) && v !== null && v !== undefined).map(([k, v]) => k + ' ' + v).join(' · ')) +

@@ -8,18 +8,50 @@ const caseStages = [
 ];
 
 const workLabels = {
-  review_text: 'Review text', review_accounts: 'Review accounts', wait_for_checks: 'Running checks',
-  retry_checks: 'Local checks need retry',
-  review_fir: 'Review FIR', start_plan: 'Start investigation plan', work_investigation: 'Continue investigation',
-  prepare_report: 'Prepare report', check_report: 'Check report draft', correct_report: 'Correct report',
-  revisit_report_evidence: 'Report evidence needs review', supervisory_review: 'Supervisory review',
+  review_text: 'Check the wording', review_accounts: 'Decide the accounts', wait_for_checks: 'Checking',
+  retry_checks: 'Retry the checks',
+  review_fir: 'Prepare the FIR', start_plan: 'Start the plan', work_investigation: 'Continue investigation',
+  prepare_report: 'Prepare the report', check_report: 'Check the report', correct_report: 'Correct the report',
+  revisit_report_evidence: 'Report needs evidence', supervisory_review: 'Supervisory review',
   court_follow_up: 'Court follow-up',
 };
 
+// The working path is the officer gates, in graph order. English, files and the LangGraph view stay one click away
+// without sitting in the same row as the decision the officer has to make.
+const caseSteps = [
+  ['overview', 'Case'], ['case', 'Text'], ['graph', 'Accounts'], ['guidance', 'FIR'],
+  ['investigation', 'Investigation'], ['chargesheet', 'Report'], ['supervision', 'Court'],
+];
+const caseMore = [
+  ['brief', 'English'], ['documents', 'Files'], ['quality', 'Questions'], ['pipeline', 'LangGraph'],
+];
+
+function rememberedOfficer() {
+  try { return localStorage.getItem('spandan-officer') || ''; } catch { return ''; }
+}
+
+function officerField() {
+  const officer = workspaceSession?.principal?.id;
+  if (officer) return hiddenInput('officer', officer);
+  return '<label class="field">Officer name or ID<input name="officer" maxlength="100" required value="' +
+    safe(rememberedOfficer()) + '"></label>';
+}
+
+function personName(field) {
+  const value = field && field.value;
+  if (!value || typeof value !== 'object') return '';
+  return value.name_latin || value.name || '';
+}
+
 function caseNavigation(id, view) {
-  return '<nav class="case-nav" aria-label="Case navigation">' + caseStages.map(([key, label]) =>
-    '<a href="#' + key + '/' + safe(id) + '"' + (key === view ? ' aria-current="page"' : '') +
-    '>' + label + '</a>').join('') + '</nav>';
+  const steps = '<ol class="case-steps">' + caseSteps.map(([key, label], index) =>
+    '<li' + (key === view ? ' class="current"' : '') + '><a href="#' + key + '/' + safe(id) + '"' +
+    (key === view ? ' aria-current="page"' : '') + '><span>' + (index + 1) + '</span>' + label + '</a></li>').join('') +
+    '</ol>';
+  const more = '<div class="case-more">' + caseMore.map(([key, label]) =>
+    '<a href="#' + key + '/' + safe(id) + '"' + (key === view ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') +
+    '</div>';
+  return '<nav class="case-nav" aria-label="Case navigation">' + steps + more + '</nav>';
 }
 
 function nextAction(title, detail, action = '') {
@@ -44,25 +76,38 @@ const pipelineNames = Object.fromEntries([...pipelineStages.map(([key, label]) =
 
 function pipelineView(pipeline) {
   if (!pipeline) return '';
+  const gatePlain = {
+    'Officer clarifies passages that failed the translation check': 'Some wording failed a check. Decide those sections before the case uses them.',
+    'Officer resolves escalated claims and timeline conflicts': 'A few account details still need a decision. The rest is already checked.',
+    'Officer runs section analysis, drafts the FIR; approver signs the exact draft; officer registers it': 'The graph is ready for sections and the FIR. You confirm every section before it is added.',
+    'Officer starts the investigation plan from the registered FIR': 'The FIR is registered. Start the investigation plan when you are ready.',
+    'Officer completes plan steps and checks the impact of new statements': 'Investigation is open. The graph rechecks the law when a new statement arrives.',
+    'Officer prepares the police report and sends it for review': 'Prepare the report from the checked record.',
+    'Reviewer recommends approval or returns the report': 'The report is waiting for supervisory review.',
+    'Approved report is filed; court follow-up is recorded': 'The report is approved. Record filing and court follow-up here.',
+  };
   const current = pipelineStages.findIndex(([key]) => key === pipeline.stage);
   const steps = pipelineStages.map(([key, label, kind], index) =>
-    '<li class="' + kind + (index === current ? ' current' : index < current && kind === 'officer' ? ' passed' : '') + '">' +
+    '<li class="' + kind + (index === current ? ' current' : index < current ? ' passed' : '') + '">' +
     safe(label) + '</li>').join('');
+  const logWords = {chunks: 'sections', translated: 'translated', held: 'held'};
   const log = pipeline.log.slice(-5).reverse().map(entry => '<li><strong>' + safe(pipelineNames[entry.node] || entry.node) +
     '</strong> ' + safe(Object.entries(entry).filter(([k, v]) => !['node', 'at'].includes(k) && v !== null && v !== undefined)
-      .map(([k, v]) => k + ' ' + v).join(' · ')) + ' <small>' + safe(timestamp(entry.at)) + '</small></li>').join('');
-  return '<section class="card pipeline" aria-label="Case pipeline"><div class="card-title"><h2>Case pipeline</h2><p>' +
-    safe(pipeline.running ? 'Running automatic checks…' : pipeline.waiting ? 'Waiting: ' + pipeline.description : pipeline.description) +
+      .map(([k, v]) => (logWords[k] || k) + ' ' + v).join(' · ')) + ' <small>' + safe(timestamp(entry.at)) + '</small></li>').join('');
+  const waiting = pipeline.running ? 'The graph is checking this case on this computer.' :
+    pipeline.waiting ? (gatePlain[pipeline.description] || pipeline.description) : (pipeline.description || '');
+  return '<section class="card pipeline" aria-label="Case pipeline"><div class="card-title"><h2>Where this case is</h2><p>' +
+    safe(waiting) +
     '</p></div><div class="card-body"><ol class="pipeline-steps">' + steps + '</ol>' +
     (log ? '<ul class="pipeline-log">' + log + '</ul>' : '') + '</div></section>';
 }
 
 function overviewView(data, id) {
   const options = {
-    review_text: ['Review the complaint text', 'Confirm the original wording before relying on the affected details.',
-      caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open first section')],
-    review_accounts: ['Review accounts that need attention', 'Compare the statements and record your decision.',
-      caseAction('graph', id, 'Review accounts')],
+    review_text: ['Decide the wording that failed', 'Only the sections that failed a check are waiting. A draft is not used until it passes.',
+      caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open the first one')],
+    review_accounts: ['Decide what the accounts say', 'The graph has already checked the rest. Record the lines it could not settle.',
+      caseAction('graph', id, 'Open the decisions')],
     retry_checks: ['Retry local checks', 'Local verification could not finish. Check that the models are ready, then retry.',
       caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open retry')],
     wait_for_checks: ['The complaint is being checked', 'New results will appear here. You can read the original complaint while you wait.',
@@ -91,12 +136,22 @@ function overviewView(data, id) {
   const b = data.brief && data.brief.fields;
   // A placeholder crime number (zeros, blanks) is never shown as the case title.
   const blankNumber = (data.brief?.placeholders || []).some(item => item.field === 'crime_number');
-  const heading = b && !blankNumber && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
-    (b.chargesheet_number || b.crime_number).value + (data.brief.sections.length ? ' · ' +
-      data.brief.sections.slice(0, 4).map(s => s.label).join(', ') : '') : data.title;
-  return '<div class="heading"><div><h1>' + safe(heading) + '</h1><p>' +
-    safe(data.registered ? 'FIR ' + data.fir_number : 'Complaint received ' + timestamp(data.received_at)) +
-    '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id, true) + pipelineView(data.pipeline) +
+  const who = personName(b?.complainant);
+  const number = b && !blankNumber && (b.crime_number || b.chargesheet_number);
+  const numberText = number ? (b.chargesheet_number || b.crime_number).value : '';
+  const kindPrefix = {fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief?.kind] || '';
+  const sectionLabels = (data.brief?.sections || []).slice(0, 3).map(section => section.label).filter(Boolean);
+  const station = b?.police_station;
+  const stationName = station?.latin || (typeof station?.value === 'string' ? station.value : '');
+  const heading = who ? [who, ...sectionLabels].join(' · ') :
+    number ? kindPrefix + numberText + (sectionLabels.length ? ' · ' + sectionLabels.join(', ') : '') :
+    (data.case_ref || String(data.title || 'Case').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+  const registered = data.registered ? (data.fir_number && data.fir_number !== numberText ? 'Registered FIR ' + data.fir_number : 'Registered') : '';
+  const subtitle = [number ? kindPrefix + numberText : '', stationName, registered,
+    data.registered ? '' : 'Received ' + timestamp(data.received_at)].filter(Boolean).join(' · ');
+  return '<div class="heading"><div><h1>' + safe(heading) + '</h1><p>' + safe(subtitle) +
+    '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id, true) +
+    englishReader(data.translation, id) + pipelineView(data.pipeline) +
     (data.registered ? '<div class="metric-grid overview-metrics">' +
       metric('Open investigation tasks', data.tasks_open) + metric('Overdue tasks', data.tasks_overdue) +
       metric('Updates to review', data.updates_to_review) + '</div>' : '');

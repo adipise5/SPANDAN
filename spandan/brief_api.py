@@ -13,6 +13,7 @@ from .brief import BRIEF_VERSION, apply_history, build_brief, intake_check, inta
 from .component3_api import get_record, save
 from .store import classification, encode, now
 from .validation import VALIDATOR_VERSION, historical_translation_issue
+from .rules import failed_wording
 
 router = APIRouter(prefix='/api/cases/{case_id}')
 
@@ -52,34 +53,63 @@ def make_brief(store, case_id, kb=None, *, preview=False, previous_id=None):
         apply_history(brief, previous)  # v4: identifiers that conflict with the earlier reading stay visible
         brief.setdefault('changes', [])
         status = {p['id']: p['status'] for p in passages}
-        skip = {pid: reason for pid, reason in brief['skip'].items() if status[pid] in ('queued', 'form')}
-        reopened = [pid for pid, state in status.items() if state == 'form' and pid not in skip]
+        accounted = dict(brief['skip'])
+        header_fields = {'crime_number', 'police_station', 'complainant', 'accused', 'occurred', 'reported',
+                         'registered_by', 'investigated_by'}
+        mixed = set(brief.get('mixed') or {})
+        for key, pid in (brief.get('passages') or {}).items():
+            if key in header_fields and pid and pid not in mixed:
+                accounted.setdefault(pid, 'Form header: read into the case brief. It is not translated.')
+        # A header line the brief already explains must not keep a model's English. "Gujarat, Tata" and
+        # "Bhopal" were checked translations of abbreviations the rules had already read.
+        skip = {pid: reason for pid, reason in accounted.items() if status.get(pid) != 'unresolved'}
+        reopened = [pid for pid, state in status.items() if state == 'form' and pid not in accounted]
         brief['skip'] = skip
+        sources = {p['id']: p['source'] for p in passages}
+        wording = []
+        for row in conn.execute(
+                "SELECT id, effective_source, result FROM passages WHERE document_id=? AND status='pass'", (case_id,)):
+            if row['id'] in accounted:
+                continue
+            result = json.loads(row['result'] or '{}')
+            detail = failed_wording(row['effective_source'] or sources.get(row['id']) or '', result.get('checked_english') or '')
+            if detail and not historical_translation_issue(row['effective_source'], result):
+                wording.append((row['id'], detail, result))
         recheck = [row['id'] for row in conn.execute(
             "SELECT id, effective_source, result FROM passages WHERE document_id=? AND status='pass'", (case_id,))
-                   if historical_translation_issue(row['effective_source'], json.loads(row['result'] or '{}'))]
+                   if row['id'] not in accounted and historical_translation_issue(
+                       row['effective_source'], json.loads(row['result'] or '{}'))]
         brief['field_count'] = sum(1 for key, value in brief['fields'].items()
                                    if value and key not in ('kind', 'header_end'))
         brief['links'] = link_keys(brief)
         if preview:
-            source = {p['id']: p['source'] for p in passages}
+            source = sources
             return {'previous_id': previous['id'] if previous else None, 'reopen': reopened + recheck,
                     'reopen_detail': [{'id': pid, 'excerpt': _excerpt(source.get(pid))} for pid in reopened + recheck],
-                    'form': [pid for pid in skip if status[pid] == 'queued'],
+                    'form': [pid for pid in skip if status.get(pid) != 'form'],
                     'form_detail': [{'id': pid, 'reason': skip[pid], 'excerpt': _excerpt(source.get(pid))}
-                                    for pid in skip if status[pid] == 'queued'],
+                                    for pid in skip if status.get(pid) != 'form'],
+                    'wording': [{'id': pid, 'reason': detail} for pid, detail, _ in wording],
                     'changes': brief['changes'], 'review': brief['review'], 'brief': brief,
                     'previous_version': previous.get('version') if previous else None}
-        for pid, reason in skip.items():  # v4: a form line already held keeps its record but names its exact fields
-            conn.execute("UPDATE passages SET status='form', result=? WHERE document_id=? AND id=? "
-                         "AND status IN ('queued', 'form')",
-                         (encode({'verdict': 'form', 'reason': reason, 'attempts': []}), case_id, pid))
+        for pid, reason in skip.items():
+            if status.get(pid) == 'form':
+                conn.execute("UPDATE passages SET status='form', result=? WHERE document_id=? AND id=? AND status='form'",
+                             (encode({'verdict': 'form', 'reason': reason, 'attempts': []}), case_id, pid))
+            elif status.get(pid) != 'unresolved':
+                conn.execute("UPDATE passages SET status='form', result=? WHERE document_id=? AND id=?",
+                             (encode({'verdict': 'form', 'reason': reason, 'attempts': []}), case_id, pid))
         for pid in reopened:
             conn.execute("UPDATE passages SET status='queued', result=NULL WHERE document_id=? AND id=? AND status='form'",
                          (case_id, pid))
         for pid in recheck:
             conn.execute("""UPDATE passages SET status='queued', result=NULL, revision=revision+1
                             WHERE document_id=? AND id=? AND status='pass'""", (case_id, pid))
+        for pid, detail, result in wording:
+            result.update(verdict='clarify', reason=detail, slot='statement')
+            result.pop('checked_english', None)
+            conn.execute("UPDATE passages SET status='clarify', result=? WHERE document_id=? AND id=? AND status='pass'",
+                         (encode(result), case_id, pid))
         return save(conn, case_id, 'case_brief', brief)
 
 
@@ -132,7 +162,11 @@ def _facts_english(conn, case_id, brief):
         if status == 'pass' and result.get('validator_version') != VALIDATOR_VERSION:
             status = 'needs_recheck'
         english = result.get('checked_english') if status == 'pass' else None
-        parts.append({'passage': pid, 'status': status, 'english': english,
+        draft = None
+        if not english:
+            attempts = result.get('attempts') or []
+            draft = ((attempts[-1].get('translations') or {}).get('A') if attempts else None)
+        parts.append({'passage': pid, 'status': status, 'english': english, 'draft': draft,
                       'exact': exact.get(pid, True)})
     sound = bool(coverage and coverage['contiguous'] and coverage['complete'] and not coverage['unterminated'])
     whole = bool(parts) and all(part['english'] for part in parts) and sound

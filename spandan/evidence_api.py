@@ -1,4 +1,4 @@
-"""HTTP surface of the evidence layer. The exact contract is in docs/EVIDENCE_CONTRACT.md.
+"""HTTP surface of the evidence layer. Node behaviour: docs/ARCHITECTURE.md.
 
     GET  /api/cases/{id}/evidence                                   facts, revision, status (+ conflicts, issues, documents)
     GET  /api/cases/{id}/evidence/facts/{fact_id}/history           every version of one fact, oldest first

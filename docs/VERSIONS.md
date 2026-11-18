@@ -8,6 +8,7 @@ annotated tag on its last commit:
 | v1 | `v1-baseline` | `v1.0` | LangGraph case pipeline; every passage goes through translate → check → claims |
 | v2 | `v2` | `v2.0` | Instant case brief from the form, models only on the narrative, caches, batch upload, cross-case links |
 | v3 | `v3` | `v3.0` | Officer decisions beside the original: brief and English up front, fair model scheduling, FIR and chargesheet drafting, Docker only |
+| v4 | `v4` | `v4.0` | Source-backed evidence node, bilingual brief with rule English for the header, rule checks for mistranslations that passed v3 |
 
 To run an old version next to the current one:
 
@@ -333,3 +334,59 @@ shows the report version, approval status, and SHA-256 digest. Approved reports 
 Checked with the existing workflow tests and four new temporary-case tests using scripted models. They cover
 source-backed suggestions, missing information, preservation of officer text, and the draft and approved
 print views. The JavaScript was checked with `node --check`.
+
+
+## v4 (tag `v4.0`)
+
+Goal: every fact an officer relies on points at the words in the original document, and English that the v3
+checks passed but that is wrong is held instead of shown as checked. Same constraints: offline, LangGraph at the
+centre, `gemma3:4b` and `qwen3:4b`, Docker only.
+
+### The changes, and why
+
+**1. A fifth automatic node, `extract_evidence`** (`spandan/evidence.py`). *Why:* v3's claims were per passage; an
+officer drafting the FIR or police report needs the facts of the whole case (people and their roles, dates,
+places, property, identifiers) and needs to see where two documents disagree. *What:* after `extract_claims`, the
+checked English of every document is read in overlapping chunks. Model A extracts facts; model B, the NLI model and
+rules verify each against its exact quote, protect identifiers and placeholders, and check the quote is in the
+original. A fact read twice in an overlap is merged; a fact read two ways, or contradicting another document, is
+kept as a linked conflict. Fact records are immutable: an officer's confirmation, correction or rejection is a new
+version, and drafts pin the evidence revision they used. *In the graph:* `extract_claims → extract_evidence → route`,
+and `extract_evidence` is one of the model nodes the brief lane stops before and the scheduler yields between.
+`GRAPH_REVISION` is 4, so checkpoints from older graphs are not resumed into missing nodes.
+
+**2. The officer reviews only unresolved evidence.** The case overview leads with the first item that needs a
+decision ("Open the first one"), shows the source passage and the conflicting readings side by side, and keeps
+historical FIR and report exports on the records they were made from.
+
+**3. A bilingual brief whose header English comes from rules** (`brief.gloss_place`, `english_when`,
+`what_happened`). *Why:* in v3 the header lines a model translated produced English such as "Gujarat, Tata"
+(for ગુ.બ.તા.ટા., the form's date-and-time label) and "Bhopal" (for the Bopal police station), and these had passed
+the checks. *What:* place, address, offence window and a one-line reading of the brief facts are written by rules
+from words the rules know; unknown words stay in Gujarati (romanisation is not a translation and is no longer
+shown). A model's English for a header line the brief already reads is discarded. Relations (son of / daughter of),
+ranks written after a name, and station names glued to it are read. A year near the offence year that is not the
+offence year (2024 on a 2025 form) is flagged; a birth year is not.
+
+**4. Rule checks for mistranslations the model checks missed** (`rules._wording_checks`, L1). Found while walking FIRs
+through v3, each with English that had passed the checks: a time written in words (અગ્યારેક વાગ્યે, about 11) became 8:30; સાડા આંઠ
+(half past eight) became 8:45; એક્ટીવા (the Activa scooter) became "active"; મ.નં (house number) became "Mobile
+No."; ગુજરાન (livelihood) became "Gujarat"; આપ સાહેબ (the officer addressed) became "the complainant"; and words
+typed without spaces became one invented English name. Each is now an L1 rule. Stored English that breaks one is
+moved back to the officer when the brief is rebuilt, and is never shown as checked.
+
+### Checked
+
+- 209 tests pass with scripted models (`python -m unittest discover -s tests`, about 3 minutes), including the new
+  `test_brief_bilingual.py` built from the real failures above.
+- In Docker on the laptop GPU, the source-review build ran on fictional inputs: a short English input, a mixed
+  input and a Gujarati draft reached officer review in about 78 s, 112 s and 145 s under queue load (one run each).
+- Rolled out over an existing v3 data volume after a backup; historical FIR and report digests matched.
+
+### Not measured yet
+
+- v4 has not been re-run through `bench/bench_contention.py` against v3. The evidence node adds model work after
+  claims, so time to the first officer gate is expected to rise; the brief lane and the first checked passage are
+  unchanged.
+- The rule glossary for places and the brief-facts sentence were written from a few FIRs of one police station.
+  An unknown word stays in Gujarati rather than being guessed, but coverage on other stations is unknown.

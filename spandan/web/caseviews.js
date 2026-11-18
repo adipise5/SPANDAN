@@ -23,9 +23,10 @@ function englishCell(p, docId) {
   const review = ['clarify', 'unresolved'].includes(p.status);
   const where = (p.destinations || []).map(d => d.label).join(', ');
   const body = p.english_status === 'form' ?
-    '<p class="subtle">' + safe(where ? 'Read into: ' + where + '. It is not translated.' :
-      (p.reason || 'Read into the brief by rules.') + ' It is not translated.') +
-      ' <a href="' + passageUrl(docId, p.id) + '">Open the line to send it for translation</a> if it says more.</p>' :
+    (p.english ? '<p>' + safe(p.english) + '</p><p class="subtle">Read from the form, beside the Gujarati.</p>' :
+      '<p class="subtle">' + safe(where ? 'Read into: ' + where + '. It is not translated.' :
+        (p.reason || 'Read into the brief by rules.') + ' It is not translated.') +
+      ' <a href="' + passageUrl(docId, p.id) + '">Open the line to send it for translation</a> if it says more.</p>') :
     p.english ? '<p dir="auto">' + safe(p.english) + '</p>' :
       '<p class="subtle">' + (review ? 'Open the passage for the review record.' :
         'The models have not reached this line yet.') + '</p>';
@@ -46,19 +47,20 @@ function readerBlock(doc, p) {
     '<div class="reader-english">' + englishCell(p, doc.id) + '</div></div>';
 }
 
-function caseEnglishView(data, id) {
-  const docs = data.translation.documents;
+function englishReader(translation, id) {
+  const docs = (translation && translation.documents) || [];
+  if (!docs.length) return '';
   const all = docs.flatMap(d => d.passages);
   const counts = {checked: 0, draft: 0, waiting: 0, form: 0};
   all.forEach(p => { counts[p.english_status] = (counts[p.english_status] || 0) + 1; });
   const review = all.filter(p => p.status === 'clarify').length;
   const unresolved = all.filter(p => p.status === 'unresolved').length;
-  const first = docs.flatMap(doc => doc.passages.map(p => ({...p, docId: doc.id})))
-    .find(p => p.status === (review ? 'clarify' : 'unresolved'));
   const summary = '<p class="tx-summary">' + [
-    counts.checked + ' lines in checked English', counts.draft ? counts.draft + ' in draft English' : '',
+    counts.checked + (counts.checked === 1 ? ' line in checked English' : ' lines in checked English'),
+    counts.draft ? counts.draft + (counts.draft === 1 ? ' in draft English' : ' in draft English') : '',
     counts.waiting ? counts.waiting + ' waiting' : '', counts.form ? counts.form + ' form lines read into brief fields' : '',
-    review ? review + ' need your review' : '', unresolved ? unresolved + ' left open by an officer' : ''
+    review ? review + (review === 1 ? ' needs your review' : ' need your review') : '',
+    unresolved ? unresolved + ' left open by an officer' : '',
   ].filter(Boolean).join(' · ') + '</p>';
   const sections = docs.map(doc => '<section class="card tx-doc"><div class="card-title"><h2>' +
     safe(doc.id === id ? 'Complaint' : 'Statement of ' + (doc.reporter || 'a witness')) + '</h2><p>' + safe(doc.filename) +
@@ -66,11 +68,23 @@ function caseEnglishView(data, id) {
     '<div class="card-body"><div class="reader" role="group" aria-label="Original and English, in reading order">' +
     '<div class="reader-head"><span>Original</span><span>English</span></div>' +
     doc.passages.map(p => readerBlock(doc, p)).join('') + '</div></div></section>').join('');
+  return '<h2 class="section-heading" id="english">The case in English</h2>' +
+    '<p class="hint">A line marked Draft English has not passed the checks. It is shown so you can see what the model wrote. It is not the case record.</p>' +
+    summary + sections;
+}
+
+function caseEnglishView(data, id) {
+  const docs = (data.translation && data.translation.documents) || [];
+  const all = docs.flatMap(d => d.passages);
+  const review = all.filter(p => p.status === 'clarify').length;
+  const unresolved = all.filter(p => p.status === 'unresolved').length;
+  const first = docs.flatMap(doc => doc.passages.map(p => ({...p, docId: doc.id})))
+    .find(p => p.status === (review ? 'clarify' : 'unresolved'));
   return '<div class="heading"><div><h1>Brief and English</h1><p>Everything the case says, read from the form and translated line by line. ' +
-    'Only lines marked <strong>Checked English</strong> have passed every check.</p></div></div>' + summary +
+    'Only lines marked <strong>Checked English</strong> have passed every check.</p></div></div>' +
     '<div class="actions">' + caseAction('brief', id + '/english', 'Read original and English') +
     (first ? caseAction('case', first.docId + '/' + first.id, review ? 'Open first issue' : 'Open first passage left open') : '') +
-    '</div>' + briefView(data.brief, id, false, data.evidence) + '<h2 class="section-heading" id="english">The case in English</h2>' + sections;
+    '</div>' + briefView(data.brief, id, false, data.evidence) + englishReader(data.translation, id);
 }
 
 const kb = size => size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB';

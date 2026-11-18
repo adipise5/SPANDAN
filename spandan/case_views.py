@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from .component3_api import Input, get_record, save
 from .investigation import user
 from .validation import VALIDATOR_VERSION
+from .rules import failed_wording
 
 router = APIRouter(prefix='/api/cases/{case_id}')
 
@@ -37,10 +38,45 @@ def case_documents(conn, case_id):
     return [dict(row) for row in rows]
 
 
-def english_for(status, result):
+def header_reading(brief, passage_id):
+    """Rule English for a header line. A model's rendering of that line is not shown."""
+    passages = brief.get('passages') or {}
+    fields = brief.get('fields') or {}
+    reading = brief.get('reading') or {}
+    if passage_id and passage_id == passages.get('brief_facts'):
+        return None
+    if passage_id == passages.get('occurred'):
+        return ' · '.join(part for part in (reading.get('when'), reading.get('where')) if part) or None
+
+    def person_line(person):
+        if not isinstance(person, dict) or not person.get('name'):
+            return None
+        relation = person.get('relation_of') if person.get('relation') == 'son of' else None
+        bits = [person.get('rank'), person.get('name'), f'son of {relation}' if relation else None,
+                person.get('address_english'), f"badge {person['badge']}" if person.get('badge') else None]
+        return ' · '.join(bit for bit in bits if bit)
+
+    lines = []
+    for key in ('complainant', 'registered_by', 'investigated_by'):
+        if passage_id == passages.get(key):
+            line = person_line((fields.get(key) or {}).get('value'))
+            if line and line not in lines:
+                lines.append(line)
+    if lines:
+        return ' · '.join(lines)
+    if passage_id == passages.get('accused'):
+        accused = (fields.get('accused') or {}).get('value') or {}
+        if isinstance(accused, dict) and accused.get('unknown'):
+            return 'Unknown'
+    return None
+
+
+def english_for(status, result, source=''):
     """The English to show for a passage, and how far it can be trusted."""
     if not result:
         return None, 'waiting'
+    if status == 'pass' and failed_wording(source or '', result.get('checked_english') or ''):
+        status = 'clarify'
     if status == 'pass':
         trust = 'checked' if result.get('validator_version') == VALIDATOR_VERSION else 'draft'
         return result.get('checked_english'), trust
@@ -69,12 +105,18 @@ def translation(request: Request, case_id: str):
             for row in conn.execute('SELECT id, page, source, effective_source, status, result FROM passages '
                                     'WHERE document_id=? ORDER BY ordinal', (doc['id'],)):
                 result = json.loads(row['result']) if row['result'] else None
-                english, trust = english_for(row['status'], result)
+                reading = header_reading(brief, row['id']) if own else None
+                if reading:
+                    english, trust, shown, wording = reading, 'form', 'form', None
+                else:
+                    wording = failed_wording(row['source'] or '', (result or {}).get('checked_english') or '') if row['status'] == 'pass' else None
+                    english, trust = english_for(row['status'], result, row['source'])
+                    shown = 'clarify' if wording else row['status']
                 passages.append({'id': row['id'], 'page': row['page'], 'source': row['source'],
-                                 'effective_source': row['effective_source'], 'status': row['status'],
+                                 'effective_source': row['effective_source'], 'status': shown,
                                  'english': english, 'english_status': trust,
                                  'language': ((result or {}).get('language') or {}).get('language'),
-                                 'reason': (result or {}).get('reason') if row['status'] in ('clarify', 'unresolved', 'form') else None,
+                                 'reason': wording or ((result or {}).get('reason') if (wording or row['status'] in ('clarify', 'unresolved', 'form')) else None),
                                  'destinations': destinations.get(row['id'], []) if own else [],
                                  'mixed': mixed.get(row['id']) if own else None,
                                  'brief_facts': own and row['id'] in facts})

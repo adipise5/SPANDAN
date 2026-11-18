@@ -17,7 +17,9 @@ from datetime import date
 
 import regex
 
-BRIEF_VERSION = 'brief-v4.0'
+from .rules import WORDS
+
+BRIEF_VERSION = 'brief-v4.1'
 INTAKE_STATUSES = ('complaint', 'draft_fir', 'registered_fir', 'uncertain')
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
@@ -36,6 +38,146 @@ _CONSONANTS = {'ક': 'k', 'ખ': 'kh', 'ગ': 'g', 'ઘ': 'gh', 'ઙ': 'n', '�
                'ઞ': 'n', 'ટ': 't', 'ઠ': 'th', 'ડ': 'd', 'ઢ': 'dh', 'ણ': 'n', 'ત': 't', 'થ': 'th', 'દ': 'd',
                'ધ': 'dh', 'ન': 'n', 'પ': 'p', 'ફ': 'f', 'બ': 'b', 'ભ': 'bh', 'મ': 'm', 'ય': 'y', 'ર': 'r',
                'લ': 'l', 'ળ': 'l', 'વ': 'v', 'શ': 'sh', 'ષ': 'sh', 'સ': 's', 'હ': 'h'}
+
+
+# A place or address is shown in Gujarati, plus this reading. Unknown words stay in Gujarati.
+# Romanization is not a translation and is not used here.
+_PLACE_GLOSS = (
+    ('ગેટની બહાર', 'outside the gate'), ('એપાર્ટમેન્ટ', 'Apartment'), ('કેનાલ', 'Canal'), ('રોડ', 'Road'),
+    ('પર્લ', 'Pearl'), ('શીલજ', 'Shilaj'), ('ઘાટલોડીયા', 'Ghatlodiya'), ('અમદાવાદ', 'Ahmedabad'),
+    ('થલતેજ', 'Thaltej'), ('ગોવર્ધન', 'Govardhan'), ('પાર્ટી', 'Party'), ('પ્લોટ', 'Plot'),
+    ('પાસે', 'near'), ('શહેર', 'city'), ('વેપાર', 'trade'), ('બીટ', 'beat'),
+    ('સાઇટ', 'site'), ('લેબર', 'labour'), ('મજુરી', 'labour'), ('મજૂરી', 'labour'),
+    ('કોલોની', 'colony'), ('શેલા', 'Shela'),
+    ('સાણંદ', 'Sanand'), ('પલાસીયો', 'Palasio'),
+    ('સ્કાય સીટી', 'Sky City'), ('સ્કાય', 'Sky'), ('સીટી', 'City'),
+    ('મુળ રહે', 'originally residing'), ('રહે', 'residing'),
+    ('ગામ', 'village'), ('ફળીયુ', 'faliyu'), ('દાહોદ', 'Dahod'), ('ગરબાડા', 'Garbada'),
+)
+_PLACE_ABBREV = {'તા': 'taluka', 'જી': 'district'}
+_PLACE_PARTICLE = {'ના', 'ની', 'નો', 'નુ', 'નું', 'ને', 'માં', 'થી'}
+_GU_NUMBERS = {word: value for word, value in WORDS.items() if regex.search(r'\p{Gujarati}', word)}
+_GU_NUMBERS.update({'સડસઠ': 67, 'અડસઠ': 68, 'એકસઠ': 61, 'બાસઠ': 62, 'ત્રેસઠ': 63, 'ચોસઠ': 64,
+                    'પાંસઠ': 65, 'છાસઠ': 66, 'ઓગણસિત્તેર': 69, 'અગ્યાર': 11})
+_MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+
+
+def _number_word(token):
+    return _GU_NUMBERS.get(token.strip('.,;:'))
+
+
+def _compose_numbers(values):
+    """એક સો સડસઠ -> 167. A hundred or thousand multiplies what came before it."""
+    total = acc = 0
+    for value in values:
+        if value in (100, 1000, 100000):
+            acc = (acc or 1) * value
+        elif acc >= 100:
+            acc += value
+        else:
+            total += acc
+            acc = value
+    return total + acc
+
+
+def gloss_place(text):
+    """Rule English for a Gujarati place or address. Words with no gloss stay in Gujarati."""
+    if not text:
+        return None
+    text = regex.sub(r'તા\.', ' તા ', text)
+    text = regex.sub(r'જી\.', ' જી ', text)
+    text = regex.sub(r'પી\.?\s*એસ\.?\s*પી\.?', ' PSP ', text)
+    text = regex.sub(r'[.\-–:]+', ' ', text)
+    tokens = _clean(text).split()
+    phrases = sorted(_PLACE_GLOSS, key=lambda item: -len(item[0].split()))
+    out = []
+    index = 0
+    while index < len(tokens):
+        matched = False
+        for phrase, english in phrases:
+            parts = phrase.split()
+            if tokens[index:index + len(parts)] == parts:
+                out.append(english)
+                index += len(parts)
+                matched = True
+                break
+        if matched:
+            continue
+        token = tokens[index].strip('.,;:')
+        if token in _PLACE_ABBREV:
+            out.append(_PLACE_ABBREV[token])
+        elif token in _PLACE_PARTICLE:
+            pass
+        elif '/' in token and all(_number_word(part) is not None for part in token.split('/')):
+            out.append('/'.join(str(_number_word(part)) for part in token.split('/')))
+        else:
+            values, cursor = [], index
+            while cursor < len(tokens) and (value := _number_word(tokens[cursor].strip('.,;:'))) is not None:
+                values.append(value)
+                cursor += 1
+            if values:
+                out.append(str(_compose_numbers(values)))
+                index = cursor
+                continue
+            out.append(token)
+        index += 1
+    english = regex.sub(r'\s+', ' ', ' '.join(out)).strip()
+    return english or None
+
+
+def english_when(dates, times):
+    """14 Jan 2025, 5:00 pm to 15 Jan 2025, 10:00 am. Empty when the form gives no date."""
+    def point(iso, clock):
+        year, month, day = (int(part) for part in iso.split('-'))
+        label = f'{day} {_MONTHS[month - 1]} {year}'
+        if not clock:
+            return label
+        hour, minute = (int(part) for part in clock.split(':'))
+        suffix = 'am' if hour < 12 else 'pm'
+        return f'{label}, {hour % 12 or 12}:{minute:02d} {suffix}'
+
+    if not dates:
+        return None
+    start = point(dates[0], times[0] if times else None)
+    if len(dates) > 1:
+        return start + ' to ' + point(dates[-1], times[-1] if len(times) > 1 else None)
+    return start
+
+
+def _registration(value):
+    match = regex.fullmatch(r'([A-Z]{2})(\d{2})([A-Z]{1,3})(\d{3,4})', value or '')
+    return f'{match[1]} {match[2]} {match[3]} {match[4]}' if match else value
+
+
+def what_happened(text, fields):
+    """One English sentence from the brief-facts words and the identifiers already read. Not a model translation."""
+    if not text:
+        return None
+    if 'અપહરણ' in text:
+        daughter = regex.search(r'(?:દિકરી|દીકરી)\s+(\S+)', text)
+        age = regex.search(r'ઉ\.?\s*વ\.?\s*(\d{1,2})', ascii_digits(text))
+        who = daughter[1] if daughter else 'the complainant’s daughter' if 'દિકરી' in text or 'દીકરી' in text else 'a person'
+        years = f', aged {int(age[1])}' if age else ''
+        taker = ' by an unknown person' if regex.search(r'અજાણ્ય', text) else ''
+        return f'Kidnapping of {who}{years}{taker}.'
+    if 'ચોરી' not in text:
+        return None
+    kind = []
+    if 'ગ્રે' in text:
+        kind.append('grey')
+    if 'હોન્ડા' in text:
+        kind.append('Honda')
+    if 'એક્ટીવા' in text:
+        kind.append('Activa')
+    elif regex.search(r'ટુ\s*વ્હીલર', text):
+        kind.append('two-wheeler')
+    thing = ' '.join(kind) or 'property'
+    plate = _registration((fields.get('vehicles') or [{}])[0].get('value')) if fields.get('vehicles') else None
+    amount = next((item.get('rupees') for item in fields.get('amounts') or [] if isinstance(item, dict)), None)
+    who = ' by an unknown thief' if regex.search(r'અજાણ્ય', text) else ''
+    money = f', about ₹{amount:,}' if amount else ''
+    number = f' ({plate})' if plate else ''
+    return f'Theft of a {thing}{number}{money}{who}.'
 
 
 def romanize(text):
@@ -201,15 +343,19 @@ def _times(text):
     found = [*TIME.finditer(text)]
     found.extend(match for match in CLOCK.finditer(text)
                  if not any(match.start() < prior.end() and prior.start() < match.end() for prior in found))
+    # Forms write 11/00વાગ્યે with no space and no "કલાક".
+    found.extend(match for match in regex.finditer(r'(?<!\d)(\d{1,2})\s*[/:.]\s*(\d{2})(?=\s*વાગ)', text)
+                 if not any(match.start() < prior.end() and prior.start() < match.end() for prior in found))
     return [f'{int(match[1]):02}:{match[2]}' for match in sorted(found, key=lambda item: item.start())
             if int(match[1]) < 24 and int(match[2]) < 60]
 
 
 # Police ranks as abbreviated on Gujarat forms, longest first.
 RANKS = [(regex.compile(p), rank) for p, rank in [
-    (r'પો\.?\s*સબ\s*[ઇઈ][ન્]*સ[પે]*[ક્ટ]*[રટ]?\.?', 'PSI'), (r'પો\.?\s*સ\.?\s*ઇ\.?', 'PSI'), (r'પી\.?\s*એસ\.?\s*આઇ\.?', 'PSI'),
+    (r'પો\.?\s*સબ\.?\s*[ઇઈ][ન્]*સ[પે]*[ક્ટ]*[રટ]?\.?', 'PSI'), (r'પો\.?\s*સ\.?\s*ઇ\.?', 'PSI'), (r'પી\.?\s*એસ\.?\s*આઇ\.?', 'PSI'),
     (r'પો\.?\s*ઇ[ન્]*સ[પે]*[ક્ટ]*[રટ]?\.?', 'PI'), (r'પી\.?\s*આઇ\.?', 'PI'),
-    (r'એ\.?\s*એસ\.?\s*આઇ\.?', 'ASI'), (r'અ\.?\s*હે\.?\s*કો(?:ન્સ)?\.?', 'Armed Head Constable'),
+    (r'પો\.?\s*સ્ટે\.?\s*ઓફી\.?', 'PSO'), (r'એ\.?\s*એસ\.?\s*આઇ\.?', 'ASI'),
+    (r'અ\.?\s*હે\.?\s*કો(?:ન્સ)?\.?', 'Armed Head Constable'),
     (r'આ\.?\s*પો\.?\s*કો(?:ન્સ)?\.?', 'Unarmed Police Constable'), (r'અ\.?\s*પો\.?\s*કો(?:ન્સ)?\.?', 'Armed Police Constable'),
     (r'હે\.?\s*કો(?:ન્સ)?\.?', 'Head Constable'), (r'પો\.?\s*કો(?:ન્સ)?\.?', 'Police Constable'),
     (r'વુ\.?\s*હે\.?\s*કો\.?', 'Woman Head Constable'), (r'પી\.?\s*એસ\.?\s*ઓ\.?', 'PSO'),
@@ -229,17 +375,41 @@ def _person(chunk):
             break
         ranks.append(hit[1])
         text = hit[0].sub('', text, count=1)
+    # A rank can follow the name ('બી.પી.પટેલ પો.સબ.ઈન્સ'), and the station is often glued on with no space.
+    for _ in range(4):
+        hit = next(((p, r, m) for p, r in RANKS if (m := p.search(text))), None)
+        if not hit:
+            break
+        pattern, rank, match = hit
+        ranks.append(rank)
+        text = text[:match.start()] + ' ' + text[match.end():]
+    text = regex.sub(r'(?:(?!\d)\p{Gujarati}){2,15}પોલીસ\s*\.?\s*સ્ટેશન\s*$', ' ', text)
+    text = regex.sub(r'પોલીસ\s*\.?\s*સ્ટેશન\s*$', ' ', _clean(text))
     stop = NAME_STOP.search(text)
-    name = _clean(text[:stop.start()] if stop else text[:60])
+    relation_match = regex.search(r'(સ\s*/\s*ઓ|પુત્રી|પુત્ર|દીકરી|પત્ની)', text)
+    cuts = [item for item in (stop.start() if stop else None, relation_match.start() if relation_match else None) if item is not None]
+    name = _clean(text[:min(cuts)] if cuts else text[:60])
     name = regex.sub(r'^(?:શ્રી|શ્રીમતી|શ્રીસ\.?\s*ત|શ્રી\s*સ\.?\s*ત\.?)\s*', '', name)
+    relation = relation_of = None
+    if relation_match:
+        kind = regex.sub(r'\s+', '', relation_match[1])
+        relation = {'સ/ઓ': 'son of', 'પુત્ર': 'son of', 'પુત્રી': 'daughter of', 'દીકરી': 'daughter of',
+                    'પત્ની': 'wife of'}.get(kind)
+        rest = text[relation_match.end():]
+        end = regex.search(r'જાતે|ઉ\.?\s*વ|ધંધો|રહે|મો\.?\s*નં', rest)
+        relation_of = _clean(rest[:end.start()] if end else rest[:40]) or None
     age = AGE.search(text)
     mobile = MOBILE.search(text)
     resident = regex.search(r'રહે\.?\s*[:\-]*\s*(.+?)(?=મો\.?\s*નં|$)', text)
-    occupation = regex.search(r'ધંધો\s*[:\-]*\s*([' + GU + r']+)\s*(?=રહે\b|મો\.|$)', text)
+    occupation = regex.search(r'ધંધો\.?\s*[:\-]*\s*([' + GU + r']+)\s*(?=હાલ\s+રહે|રહે\b|મો\.|$)', text)
+    caste = regex.search(r'જાતે\s*([' + GU + r']+)', text)
+    address = _clean(resident[1]) if resident else None
+    job = occupation[1] if occupation else None
     person = {'name': name, 'name_latin': romanize(name) if name else None, 'rank': ' / '.join(ranks) or None,
               'age': int(age[1]) if age else None, 'mobile': mobile[1] if mobile else None,
-              'address': _clean(resident[1]) if resident else None,
-              'occupation': occupation[1] if occupation else None}
+              'address': address, 'address_english': gloss_place(address),
+              'occupation': job, 'occupation_english': gloss_place(job) if job and gloss_place(job) != job else None,
+              'relation': relation, 'relation_of': relation_of, 'caste': caste[1] if caste else None}
     badge = BADGE.search(text)
     if badge:
         person['badge'] = badge[1]
@@ -354,11 +524,14 @@ def extract_fields(text, filename=''):
         place = PLACE.search(chunk)
         distance = DISTANCE.search(chunk)
         beat = regex.search(r'([' + GU + r']+)\s*બીટ', chunk)
+        place = _clean(place[1]) if place else None
         fields['occurred'] = _field({'dates': _dates(chunk), 'times': _times(chunk),
-                                     'place': _clean(place[1]) if place else None,
-                                     'place_latin': romanize(_clean(place[1])) if place else None,
+                                     'place': place, 'place_english': gloss_place(place),
                                      'distance_km': int(distance[1]) if distance else None,
-                                     'beat': beat[1] if beat else None}, m, 1, text)
+                                     'beat': beat[1] if beat else None,
+                                     'beat_english': (gloss_place(beat[1]) + ' beat') if beat else None}, m, 1, text)
+        value = fields['occurred']['value']
+        value['when_english'] = english_when(value['dates'], value['times'])
     if m := P['reported'].search(head) or RECEIPT_LABEL.search(head):
         fields['reported'] = _field({'dates': _dates(m[1]), 'times': _times(m[1])}, m, 1, text)
     if m := LOCATION_LABEL.search(head):
@@ -457,8 +630,9 @@ FORM_WORDS = regex.compile(r'(?<![' + GU + r'])(?:'
     r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ટુ[ંક]*[ીિ]?\s*વિગત|'
     r'ફર[ીિ]યાદી|આરોપી(?:ઓ)?|સુચીપત્ર|પોલીસ\s*સ્ટેશન|પો\.?\s*સ્ટે\.?|ઉ\.?\s*વ\.?|બ\.?\s*નં\.?|મો\.?\s*નં\.?|રહે\.?|'
     r'ધંધો|નોકરી|જાતે|સ/ઓ|ઉર્ફે|તા\.|જી\.|કલમ|ક\.|મુજબ|તથા|વિગેરે|એક્ટ|એક્ટ\.?|કલાક|વાગે|વાગ્યે|વાગ્યાના|ના|ની|નો|'
-    r'મોજે|કિ\.?\s*મી\.?|બીટ|દિશાએ|પ\.|પુ\.|ઉ\.|દ\.|પૂ\.|અ\.?\s*હે\.?\s*કો\.?|પો\.?\s*કો\.?|હે\.?\s*કો\.?|એ\.?\s*એસ\.?\s*આઇ\.?|'
-    r'પી\.?\s*એસ\.?\s*આઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|'
+    r'મોજે|(?:પુ|પૂ|પ|ઉ|દ)\.?\s*કી\.?\s*મી\.?\s*[\-–]*\s*\d+|કિ\.?\s*મી\.?|કી\.?\s*મી\.?|બીટ|દિશાએ|પ\.|પુ\.|ઉ\.|દ\.|પૂ\.|અ\.?\s*હે\.?\s*કો\.?|પો\.?\s*કો\.?|હે\.?\s*કો\.?|એ\.?\s*એસ\.?\s*આઇ\.?|'
+    r'પી\.?\s*એસ\.?\s*આઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|ચોર|'
+    r'સાંજના|સવારના|દરમ્યાન|વાગ્યા|થી|નામઠામ|ખબર|નથી|કોઈ|કોઇ|'
     r'વોન્ટેડ|નાસી\s*ગયેલ|નાશી\s*ગયેલ|પકડાયેલ|બી\.?\s*એન\.?\s*એસ\.?|ઇ\.?\s*પી\.?\s*કો\.?|એમ\.?\s*વી\.?|પ્રોહ[ીિ]\S*|'
     r'જુગાર\s*[ધઘ]ારા|ગુજરાત|મોબાઇલ|મોબાઈલ|નંબર|નં\.?|રજી\.?|ગામ|તાલુકો|જિલ્લો|જીલ્લો)(?![' + GU + r'])')
 
@@ -758,11 +932,14 @@ def source_brief(fields, passages, text, sections, coverage, norm):
     place = occurred.get('place') or labelled_location.get('value')
     location_source = occurred_field if occurred.get('place') else labelled_location
     location = {'status': 'read' if place or station else 'missing', 'place': place,
-                'place_latin': occurred.get('place_latin'), 'distance_km': occurred.get('distance_km'),
-                'beat': occurred.get('beat'), 'police_station': station['value'] if station else None,
+                'place_english': occurred.get('place_english'), 'distance_km': occurred.get('distance_km'),
+                'beat': occurred.get('beat'), 'beat_english': occurred.get('beat_english'),
+                'police_station': station['value'] if station else None,
                 'police_station_latin': station.get('latin') if station else None,
                 'quote': location_source.get('quote'), 'passage': _where(passages, location_source.get('start')),
                 'station_passage': _where(passages, station.get('start')) if station else None}
+    window['when_english'] = occurred.get('when_english') or english_when(dates, times)
+    location['place_english'] = location.get('place_english') or gloss_place(place)
     by_label = {s['label']: s for s in sections}
     citations = [{'label': s['label'], 'act': s['act'], 'section': s['section'], 'quote': s['quote'],
                   'passage': _where(passages, s.get('start')), 'from_filename': bool(s.get('from_filename')),
@@ -865,7 +1042,7 @@ def missing(fields):
     return gaps
 
 
-def consistency(fields):
+def consistency(fields, text=''):
     """Facts on the form that contradict each other: worth a question before the FIR is relied on."""
     notes = []
     occurred = ((fields.get('occurred') or {}).get('value') or {}).get('dates') or []
@@ -873,12 +1050,20 @@ def consistency(fields):
     number = (fields.get('crime_number') or {}).get('value') or ''
     if occurred and reported and min(reported) < min(occurred):
         notes.append(f'The report date ({min(reported)}) is before the offence date ({min(occurred)}). Check the year.')
-    if number and '/' in number and reported and number.split('/')[-1] != min(reported)[:4]             and not (occurred and number.split('/')[-1] == min(occurred)[:4]):
+    if number and '/' in number and reported and number.split('/')[-1] != min(reported)[:4] \
+            and not (occurred and number.split('/')[-1] == min(occurred)[:4]):
         notes.append(f'The crime number year ({number.split("/")[-1]}) differs from the report year ({min(reported)[:4]}).')
     if occurred and max(occurred) > fields.get('today', '9999'):
         notes.append('An offence date is in the future.')
-    for section in fields.get('sections', []):
-        pass
+    offence_years = {int(item[:4]) for item in occurred}
+    # A birth date (2008 beside an offence in 2025) is not a mistyped offence year. A year one or two
+    # away (2024 on a 2025 form) is.
+    other_years = sorted({f'{year:04d}' for match in DATE.finditer(ascii_digits(text or ''))
+                          if 1990 <= (year := int(match[3])) <= 2100 and year not in offence_years
+                          and any(abs(year - offence) <= 2 for offence in offence_years)})
+    if offence_years and other_years:
+        notes.append('A date in the document uses ' + ', '.join(other_years) +
+                     ', which is not the offence year (' + ', '.join(f'{year:04d}' for year in sorted(offence_years)) + ').')
     return notes
 
 
@@ -973,7 +1158,7 @@ def build_brief(text, filename, passages, tables, declared_status=None):
     occurred = (fields.get('occurred') or {}).get('value') or {}
     offence_date = (occurred.get('dates') or [None])[0]
     sections = resolve_sections(fields.get('sections', []), tables or {}, offence_date)
-    checks = consistency(fields) + [f'{s["label"]}: {s["warning"]}' for s in sections if s.get('warning')]
+    checks = consistency(fields, text) + [f'{s["label"]}: {s["warning"]}' for s in sections if s.get('warning')]
     located = {}
     for key, value in fields.items():
         if isinstance(value, dict) and value.get('start') is not None:
@@ -1011,6 +1196,8 @@ def build_brief(text, filename, passages, tables, declared_status=None):
         # v4
         'destinations': dest, 'mixed': mixed_passages(passages, fields, dest, skip), 'facts_coverage': coverage,
         'source_brief': source_brief(fields, passages, text, sections, coverage, norm), 'placeholders': placeholders,
+        'reading': {'what': what_happened((fields.get('brief_facts') or {}).get('value'), fields),
+                    'when': occurred.get('when_english'), 'where': occurred.get('place_english')},
         'identifier_sources': _locate_identifiers(norm, text, passages, fields), 'intake': intake,
         'review': {'required': bool(reasons), 'reasons': reasons},
     }

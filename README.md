@@ -5,9 +5,10 @@ into a reviewed FIR and police report. Local models translate, extract and
 check the evidence. A LangGraph pipeline moves each case through its stages
 and stops wherever an officer has to decide.
 
-**v3** adds the bilingual case view, actionable review blockers, and exact-version report printing.
-See [v3 workflow repairs](docs/V3_WORKFLOW_REPAIRS.md) for the changes, migration, and verification,
-and [version history](docs/VERSIONS.md) for earlier pipeline measurements.
+**v4** adds source-backed evidence review (an `extract_evidence` node whose facts keep their source quote and
+every officer decision as a new version) and a bilingual case brief whose header English comes from rules, with
+rule checks for model mistranslations the v3 checks let through. See [version history](docs/VERSIONS.md) for what
+changed in each version and what was measured, and [v3 workflow repairs](docs/V3_WORKFLOW_REPAIRS.md) for v3.
 
 The fast brief introduced in v2 is still the first step:
 the moment an FIR or chargesheet arrives, a rules-only `brief` node reads its form header (crime number, sections
@@ -19,17 +20,17 @@ It accepts typed PDF, Word (`.docx`, `.doc`) and UTF-8 text, and scans or photos
 ```
 upload ─► route ─(no brief yet)─► brief   rules only: form fields, KB sections, checklist, form lines skip models
             │
-upload ─► route ─(text waiting)─► translate ─► check_translation ─► extract_claims ─┐
-            ▲  │                  model A        model B + NLI       A, B + NLI     │
-            │  └─(otherwise)─► earliest open officer gate ─┬─ review_text           │
-            │                                              ├─ review_claims         │
-            │                                              ├─ review_fir ─► analyze_sections
-            │                                              ├─ start_plan            │
-            │                                              ├─ investigate ─► assess_impact
-            │                                              ├─ police_report         │
-            │                                              ├─ supervisory_review    │
-            │                                              └─ court_follow_up       │
-            └──────────── every gate, action and the claim step return to route ────┘
+upload ─► route ─(text waiting)─► translate ─► check_translation ─► extract_claims ─► extract_evidence ─┐
+            ▲  │                  model A        model B + NLI       A, B + NLI         A, B, NLI + rules│
+            │  └─(otherwise)─► earliest open officer gate ─┬─ review_text                               │
+            │                                              ├─ review_claims                             │
+            │                                              ├─ review_fir ─► analyze_sections            │
+            │                                              ├─ start_plan                                │
+            │                                              ├─ investigate ─► assess_impact              │
+            │                                              ├─ police_report                             │
+            │                                              ├─ supervisory_review                        │
+            │                                              └─ court_follow_up                           │
+            └──────────── every gate, action and the evidence step return to route ─────────────────────┘
 ```
 
 Read **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how the pipeline,
@@ -37,7 +38,7 @@ the checks and the data fit together.
 
 ## Run it
 
-v3 runs in Docker only. [Docker](https://docs.docker.com/get-docker/) runs the app and Ollama as two containers;
+v3 and v4 run in Docker only. [Docker](https://docs.docker.com/get-docker/) runs the app and Ollama as two containers;
 you don't need to install Python or Ollama. You need 16 GB of RAM (give Docker at least 10 GB); no GPU is needed.
 The first command needs the internet once to download two 4B models, an embedding model and a small NLI model
 (about 7 GB). After that the app works fully offline.

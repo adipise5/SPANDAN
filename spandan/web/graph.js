@@ -48,58 +48,117 @@ const claimState = claim => claim.handoff ?
   (claim.status === 'officer_confirmed' ? 'Confirmed by an officer' : 'Checked by the app') :
   claim.disposition === 'other_account_preserved' ? 'Kept as another account' : 'Needs review';
 
+let graphFocus = null;
+
+function usefulEntity(entity) {
+  const label = String(entity.label || '').trim();
+  if (label.length < 3) return false;
+  if (/^(me|i|he|she|they|it|as follows|permission|my complaint)$/i.test(label)) return false;
+  if (/^(the|a|an|my|his|her|at|near|fast)\s/i.test(label) && !/[A-Z]/.test(label.slice(1))) return false;
+  return true;
+}
+
+function decisionAdvice(claim) {
+  const names = new Set(claim.checks.filter(check => !check.ok).map(check => check.name));
+  const text = claim.text || '';
+  const hedge = /\b(i think|i am not sure|not sure|maybe|perhaps|i believe)\b/i.test(text);
+  const denial = /\b(did not|didn't|does not|do not|was not|were not|had not|never)\b/i.test(text);
+  if (names.has('Polarity') && denial && claim.polarity !== 'negated') {
+    return {headline: 'These words say it did not happen.',
+      detail: 'The record currently treats this as something that happened. Set it to “did not happen” so a denial is not used as a fact.',
+      action: 'correct', field: 'polarity', value: 'negated', button: 'Record that it did not happen',
+      reason: 'The original words deny this. Recorded as did not happen.'};
+  }
+  if (names.has('Suspicion and opinion') || hedge || claim.kind === 'suspicion' || claim.certainty === 'uncertain') {
+    const already = claim.kind === 'suspicion' && claim.certainty === 'uncertain';
+    return {headline: 'This is not a definite fact.',
+      detail: already ? 'The speaker is unsure. Record that uncertainty. Do not turn it into something that certainly happened.' :
+        'The speaker is unsure or stating a suspicion. Keep that in the record.',
+      action: already ? 'confirm' : 'correct',
+      field: already ? '' : 'certainty', value: already ? '' : 'uncertain',
+      alsoField: already || claim.kind === 'suspicion' ? '' : 'kind', alsoValue: already ? '' : 'suspicion',
+      button: 'Record as uncertain',
+      reason: 'The speaker is not sure. Recorded as uncertain, not as a proved fact.'};
+  }
+  if ((names.has('Evidentiality') || names.has('Knowledge source')) && claim.evidentiality !== 'direct' &&
+      !/\b(told me|said|according to|heard)\b/i.test(text)) {
+    return {headline: 'This reads as something the person saw.',
+      detail: 'If the words are their own observation, record that. Leave it open if someone else told them and the words do not say who.',
+      action: 'correct', field: 'evidentiality', value: 'direct', button: 'Record as seen by them',
+      reason: 'The words describe what the person saw.'};
+  }
+  if ([...names].length && !claim.checks.some(check => !check.ok && check.hard)) {
+    return {headline: 'Read the words, then save only if they support this detail.',
+      detail: 'The automatic check was unsure. Confirming records the detail as it stands. Leave it open if you cannot tell.',
+      action: 'unresolved', button: 'Leave open', reason: ''};
+  }
+  return {headline: 'This needs a decision before the case can use it.',
+    detail: 'Leave it open if the words do not settle it. The original text stays on the case either way.',
+    action: 'unresolved', button: 'Leave open', reason: ''};
+}
+
 function graphView(graph) {
   const base = '/api/cases/' + safe(graph.case.id) + '/graph';
   const cleared = graph.claims.filter(c => c.handoff);
-  const selected = current.graphSelection || (cleared[0] ? {type: 'claim', id: cleared[0].id} : null);
+  const queue = reviewGroups(graph);
+  const alive = current.graphSelection && (
+    (current.graphSelection.type === 'claim' && graph.claims.some(c => c.id === current.graphSelection.id)) ||
+    (current.graphSelection.type === 'issue' && graph.issues.some(i => i.id === current.graphSelection.id)) ||
+    (current.graphSelection.type === 'entity' && graph.entities.some(e => e.id === current.graphSelection.id)) ||
+    (current.graphSelection.type === 'event' && graph.events.some(e => e.id === current.graphSelection.id)) ||
+    (current.graphSelection.type === 'edge' && [...graph.order_links, ...graph.inferred_connections].some(e => e.id === current.graphSelection.id))
+  );
+  const first = queue[0]?.rows[0];
+  const selected = alive ? current.graphSelection : first ? {type: first.type, id: first.id} :
+    cleared[0] ? {type: 'claim', id: cleared[0].id} : null;
+  graphFocus = selected;
   const checked = cleared.length;
   const blocked = graph.pending.filter(needsIntake);
   const processing = graph.pending.length - blocked.length;
-  const queue = reviewGroups(graph);
   const focus = selected && graph.events.find(e => e.id === selected.id && selected.type === 'event');
   const visible = graph.events.length > 18 && !current.fullGraph
     ? neighborhood(graph, focus || graph.events[0]) : graph.events;
+  const named = graph.entities.filter(usefulEntity);
+  const openCount = queue.reduce((sum, group) => sum + group.rows.length, 0);
   return '<div class="heading"><div><h1>' +
-    safe(graph.case.case_ref || graph.case.filename) + '</h1>' +
-    '<p>Accounts and timeline</p></div><details class="fold page-tools"><summary>Downloads</summary><div class="actions">' +
+    safe(graph.case.case_ref || prettyFile(graph.case.filename)) + '</h1>' +
+    '<p>' + safe(openCount ? openCount + (openCount === 1 ? ' decision before these accounts can be used' : ' decisions before these accounts can be used') :
+      'Accounts and timeline') + '</p></div><details class="fold page-tools"><summary>Downloads</summary><div class="actions">' +
     (checked ? '<a class="button secondary" download="spandan-claims.json" href="' + base + '/handoff">Download checked details</a>' : '') +
     '<button type="button" class="button secondary" data-case-refresh>Refresh</button>' +
     '<a class="button secondary" download="spandan-claim-audit.json" href="' + base + '/audit">Download review record</a></div></details></div>' +
-    nextAction(blocked.length ? 'Check the original wording' : queue.length ? 'Review open questions' :
-      processing ? 'Checking case details' : 'Continue to FIR guidance',
-      blocked.length + ' text sections need review · ' + queue.length + ' review groups · ' + checked + ' details checked',
+    nextAction(blocked.length ? 'The wording still needs a decision' : openCount ? 'Decide what the words actually say' :
+      processing ? 'The graph is still checking' : 'Accounts are decided',
+      blocked.length ? 'Finish the text check first. A section that failed is not turned into a fact.' :
+        openCount ? 'Checked details are already saved. An uncertain line is not used until you record it.' :
+          processing ? 'New results will appear here.' : 'You can prepare the FIR from this record.',
       blocked.length ? '<a class="button" href="' + passageUrl(blocked[0].document_id, blocked[0].passage_id) +
-        '">Open first section</a>' : queue.length ? '<button type="button" class="button" data-review-jump>Go to review</button>' :
-        processing ? '' : caseAction('guidance', graph.case.id, 'Open FIR guidance')) +
-    '<div class="graph-layout"><div class="graph-stack"><section class="card"><div class="card-title"><h2>Checked details</h2>' +
-    '<p>Choose a detail to see the words it came from.</p></div>' +
-    (cleared.length ? cleared.map(c => graphRow('claim', c.id, c.text, c.reporter + ' · ' + c.passage_id + ' · ' + claimState(c))).join('') :
-      '<p class="card-body subtle">Details appear here once the app checks them or an officer confirms them.</p>') +
-    '</section><details class="fold card" data-graph-panel="timeline"' + (current.timelineOpen ? ' open' : '') +
-    '><summary>Open incident timeline</summary><div class="card-title graph-header">' +
-    '<div><h2>Timeline</h2><p>' + (graph.events.length === 1 ? 'One event has been checked so far.' :
-      'Each row shows one account. Events with no known order appear on the right.') + '</p></div>' +
+        '">Open the first section</a>' : processing || openCount ? '' : caseAction('guidance', graph.case.id, 'Prepare the FIR')) +
+    '<div class="graph-layout"><section class="card" id="review-queue" tabindex="-1"><div class="card-title"><h2>Needs a decision</h2>' +
+    '<p>' + (openCount ? 'The original words are on the right.' : 'Nothing is waiting.') + '</p></div>' +
+    (queue.length ? queue.map(group => '<details class="review-group" open><summary><strong>' + safe(group.title) + '</strong>' +
+      '<span class="status clarify">' + safe(group.rows.length + (group.rows.length === 1 ? ' item' : ' items')) + '</span>' +
+      '<small>' + safe(excerpt(group.source)) + '</small></summary>' +
+      group.rows.map(row => graphRow(row.type, row.id, row.title, row.detail)).join('') + '</details>').join('') :
+      '<p class="card-body subtle">No details need a decision.</p>') +
+    '</section><section class="card" id="case-evidence"><div class="card-title"><h2>The words</h2></div>' +
+    '<div class="card-body">' + inspector(graph, selected, base) + '</div></section></div>' +
+    '<details class="fold card"><summary>Checked details (' + checked + ')</summary><div class="quiet-list">' +
+    (cleared.length ? cleared.map(c => graphRow('claim', c.id, c.text, c.reporter + ' · ' + claimState(c))).join('') :
+      '<p class="card-body subtle">Details appear here once a check passes or you record a decision.</p>') +
+    '</div></details><details class="fold card" data-graph-panel="timeline"' + (current.timelineOpen ? ' open' : '') +
+    '><summary>Timeline · ' + graph.events.length + (graph.events.length === 1 ? ' event' : ' events') + '</summary>' +
+    '<div class="card-title graph-header"><div><h2>Timeline</h2><p>' + (graph.events.length === 1 ? 'One event has been checked so far.' :
+      'Each row is one account. Events with no known order stay on the right.') + '</p></div>' +
     (graph.events.length > 18 ? '<button type="button" class="button secondary" data-graph-toggle="true">' +
       (current.fullGraph ? 'Show nearby events' : 'Show all events') + '</button>' : '') + '</div>' +
     '<div class="graph-legend"><span><i></i> Order shown by words or times</span><span class="hyp"><i></i> Possible link</span>' +
     '<span class="hearsay"><i></i> Heard from someone</span><span class="conflict"><i></i> Accounts disagree</span></div>' +
     (visible.length ? timeline(graph, visible) : '<div class="empty"><h3>No checked events yet</h3><p>Events appear as their details are checked.</p></div>') +
-    '</details><details class="fold card" data-graph-panel="entities"' + (current.entitiesOpen ? ' open' : '') +
-    '><summary>People, places and things</summary>' +
-    '<div class="card-body graph-entities">' +
-    (graph.entities.map(e => graphButton('entity', e.id, e.label + (e.identity === 'unidentified' ? ' · unidentified' : ''), 'entity-chip')).join('') ||
-      '<p class="subtle">People, objects, places and times will appear here.</p>') +
-    '</div></details>' + sources(graph) + '</div><div class="graph-stack">' +
-    '<section class="card" id="case-evidence"><div class="card-title"><h2>What the original says</h2></div>' +
-    '<div class="card-body">' + inspector(graph, selected, base) + '</div></section>' +
-    '<section class="card" id="review-queue" tabindex="-1"><div class="card-title"><h2>Needs your review</h2><p>Open a group to see what needs checking in that part of the account.</p></div>' +
-    (queue.length ? queue.map(group => '<details class="review-group"' +
-      (group.rows.some(row => row.id === selected?.id) ? ' open' : '') + '><summary><strong>' + safe(group.title) + '</strong>' +
-      '<span class="status clarify">' + safe(group.rows.length + (group.rows.length === 1 ? ' item' : ' items')) + '</span>' +
-      '<small>' + safe(excerpt(group.source)) + '</small></summary>' +
-      group.rows.map(row => graphRow(row.type, row.id, row.title, row.detail)).join('') + '</details>').join('') :
-      '<p class="card-body subtle">No details need your review.</p>') +
-    '</section></div></div>';
+    '</details>' + (named.length ? '<details class="fold card" data-graph-panel="entities"' + (current.entitiesOpen ? ' open' : '') +
+    '><summary>People, places and things · ' + named.length + '</summary><div class="card-body graph-entities">' +
+    named.map(e => graphButton('entity', e.id, e.label + (e.identity === 'unidentified' ? ' · unidentified' : ''), 'entity-chip')).join('') +
+    '</div></details>' : '') + sources(graph);
 }
 
 function reviewGroups(graph) {
@@ -110,16 +169,16 @@ function reviewGroups(graph) {
   function add(row, evidence, passageId) {
     const id = groupKey(evidence, passageId);
     if (!groups.has(id)) groups.set(id, {
-      title: evidence ? evidence.reporter + ' · ' + passageId : 'Case-wide issues',
+      title: evidence ? evidence.reporter : 'Across the accounts',
       source: evidence?.source || 'Compare the accounts involved.',
       rows: []
     });
     groups.get(id).rows.push(row);
   }
   for (const claim of graph.claims.filter(c => c.status === 'escalated')) {
-    const failed = claim.checks.find(c => !c.ok);
+    const advice = decisionAdvice(claim);
     add({type: 'claim', id: claim.id, title: excerpt(claim.text, 130),
-      detail: claim.decision ? 'Left open by an officer' : failed ? checkHelp(failed) : 'Needs your review'},
+      detail: claim.decision ? 'Left open by an officer' : advice.headline},
     claim.evidence, claim.passage_id);
   }
   for (const issue of graph.issues) {
@@ -139,7 +198,8 @@ function graphButton(type, id, label, style = 'button secondary') {
 }
 
 function graphRow(type, id, title, description) {
-  return '<button type="button" class="graph-row" data-graph-type="' + safe(type) + '" data-graph-id="' +
+  const on = graphFocus && graphFocus.type === type && graphFocus.id === id;
+  return '<button type="button" class="graph-row' + (on ? ' selected' : '') + '" data-graph-type="' + safe(type) + '" data-graph-id="' +
     safe(id) + '"><strong>' + safe(title) + '</strong><small>' + safe(description) + '</small></button>';
 }
 
@@ -261,40 +321,42 @@ function inspector(graph, selected, base) {
     const claim = claimById(event?.claim_id || selected.id);
     if (!claim) return '<p class="subtle">This item has changed. Choose another item to review.</p>';
     const related = graph.entity_links.filter(l => l.from === claim.id);
-    const badges = '<span class="status ' + (claim.handoff ? 'pass' : 'clarify') + '">' + safe(claimState(claim)) + '</span>';
     const failed = claim.checks.filter(check => !check.ok);
     const badQuote = failed.some(check => check.name === 'Exact quote');
     const controls = ['unresolved'];
     if (!badQuote) controls.unshift('correct');
     if (claim.status === 'escalated' && !failed.some(check => check.hard)) controls.unshift('confirm');
     if (claim.status === 'escalated' && claim.checks.some(c => c.name === 'Local verification')) controls.unshift('retry');
-    const fields = ['actor', 'act', 'object', 'place', 'time', 'knowledge', 'quantity']
-      .filter(field => claim[field]).map(field => [detailField[field], claim[field]]);
-    return '<h3 class="inspector-title">' + safe(claim.text) + '</h3><div class="actions">' + badges + '<span class="status">' +
-      safe(kinds[claim.kind]) + '</span><span class="status">' + safe(sourcesOfKnowledge[claim.evidentiality]) + '</span></div>' +
-      '<p class="subtle graph-description">' + safe(claim.reporter + ' · ' + claim.passage_id + ' · ' + polarityLabels[claim.polarity]) + '</p>' +
-      (failed.length && !claim.handoff ? '<div class="notice"><strong>Why this needs your review</strong><ul>' +
-        failed.map(check => '<li>' + safe(checkHelp(check)) +
-          (check.differences ? '<ul>' + check.differences.map(d => '<li>' + safe((detailField[d.field] || d.field) + ' · First check: ' +
-            (d.intake || 'No detail found') + ' · Second check: ' + (d.claim || 'No detail found')) + '</li>').join('') + '</ul>' : '') +
-          '</li>').join('') + '</ul></div>' : '') +
-      '<div class="evidence-stack">' + panel(badQuote ? 'Quote the app could not match' : 'Words that support this detail', claim.quote) +
+    const advice = claim.handoff ? null : decisionAdvice(claim);
+    const usable = advice && controls.includes(advice.action) ? advice : null;
+    const valueLabel = {polarity: polarityLabels, certainty: certaintyLabels};
+    const fields = ['actor', 'act', 'object', 'place', 'time', 'knowledge', 'quantity', 'polarity', 'certainty']
+      .filter(field => claim[field]).map(field => [detailField[field], (valueLabel[field] || {})[claim[field]] || claim[field]]);
+    const form = decisionForm(graph, base, claim.id, controls, [], usable);
+    return '<h3 class="inspector-title">' + safe(claim.text) + '</h3>' +
+      '<p class="subtle graph-description">' + safe(claim.reporter + ' · ' + claimState(claim)) + '</p>' +
+      (usable ? '<div class="notice problem"><strong>' + safe(usable.headline) + '</strong><p>' + safe(usable.detail) + '</p></div>' :
+        failed.length && !claim.handoff ? '<div class="notice"><strong>Why this is waiting</strong><ul>' +
+        failed.map(check => '<li>' + safe(checkHelp(check)) + '</li>').join('') + '</ul></div>' : '') +
+      '<div class="evidence-stack">' + panel(badQuote ? 'Quote the check could not match' : 'Words this came from', claim.quote) +
       (badQuote && claim.evidence.english !== claim.evidence.source ? panel('Checked English text', claim.evidence.english) : '') +
       (claim.quote !== claim.evidence.source ? panel('Original text', claim.evidence.source) : '') +
       (claim.evidence.effective_source !== claim.evidence.source ? panel('Text after clarification', claim.evidence.effective_source) : '') +
-      '</div><a class="back" href="' + passageUrl(claim.document_id, claim.passage_id) + '">Read full section ' + safe(claim.passage_id) + ' →</a>' +
-      (related.length ? '<div class="actions graph-entities">' + related.map(link => {
+      '</div><a class="back" href="' + passageUrl(claim.document_id, claim.passage_id) + '">Read the full section</a>' +
+      (related.length ? '<div class="actions graph-entities">' + related.filter(link => {
         const entity = graph.entities.find(e => e.id === link.to);
-        return entity ? graphButton('entity', entity.id, link.relation + ' · ' + entity.label, 'entity-chip') : '';
+        return entity && usefulEntity(entity);
+      }).map(link => {
+        const entity = graph.entities.find(e => e.id === link.to);
+        return graphButton('entity', entity.id, entity.label, 'entity-chip');
       }).join('') + '</div>' : '') +
-      (event?.time ? '<p class="subtle graph-description">' + safe(event.time.precision + ' time · ' + event.time.text) + '</p>' : '') +
-      (fields.length ? '<details class="fold"><summary>What the app took from the text</summary><dl class="claim-fields">' +
-        fields.map(([field, value]) => '<dt>' + safe(field) + '</dt><dd>' + safe(value) + '</dd>').join('') + '</dl></details>' : '') +
       (claim.decision ? '<p class="notice info">' + safe(claim.decision.officer + ' · ' + claim.decision.reason) + '</p>' : '') +
-      '<details class="fold"><summary>What the app checked</summary>' +
+      (fields.length ? '<details class="fold"><summary>What was taken from the text</summary><dl class="claim-fields">' +
+        fields.map(([field, value]) => '<dt>' + safe(field) + '</dt><dd>' + safe(value) + '</dd>').join('') + '</dl></details>' : '') +
+      '<details class="fold"><summary>What the checks did</summary>' +
       [...claim.checks, ...(claim.officer_checks || [])].map(c => '<p><strong>' + safe(checkName(c)) + ' · ' +
-        (c.ok ? 'Passed' : 'Needs review') + '</strong></p>').join('') +
-      '</details>' + decisionForm(graph, base, claim.id, controls, []);
+        (c.ok ? 'Passed' : 'Needs a decision') + '</strong></p>').join('') +
+      '</details>' + (claim.handoff ? '<details class="fold"><summary>Change this detail</summary>' + form + '</details>' : form);
   }
   if (selected.type === 'entity') {
     const entity = graph.entities.find(e => e.id === selected.id);
@@ -304,7 +366,8 @@ function inspector(graph, selected, base) {
       safe(entity.type === 'person' && entity.identity === 'unidentified' ? 'Person whose name is unknown' : entity.type) +
       '</p><div class="graph-linked">' +
       entity.claim_ids.map(id => graphRow('claim', id, claimById(id).text, claimById(id).reporter)).join('') + '</div>' +
-      (others.length ? decisionForm(graph, base, entity.id, ['merge'], others.map(e => ({id: e.id, label: e.label}))) : '');
+      (others.length ? '<details class="fold"><summary>Same person or thing</summary>' +
+        decisionForm(graph, base, entity.id, ['merge'], others.map(e => ({id: e.id, label: e.label}))) + '</details>' : '');
   }
   const issue = graph.issues.find(i => i.id === selected.id);
   const link = [...graph.order_links, ...graph.inferred_connections].find(e => e.id === selected.id);
@@ -321,35 +384,56 @@ function inspector(graph, selected, base) {
       (issue?.evidence ? panel('Original text', issue.evidence.source) +
         '<a class="back" href="' + passageUrl(issue.evidence.document_id, issue.passage_id) + '">Read full section ' +
         safe(issue.passage_id) + ' →</a>' : '') +
+      (issue?.name === 'Frame coverage' ? '<p class="notice info">These words stay in the original account. Add a separate detail only if the case needs that fact on its own.</p>' : '') +
       (issue?.decision ? '<p class="notice info">' + safe(issue.decision.officer + ' · ' + issue.decision.reason) + '</p>' : '') +
       (issue ? decisionForm(graph, base, issue.id, issue.claim_ids.length > 1 ? ['prefer', 'unresolved'] :
         retryable ? ['retry', 'unresolved'] : issue.name === 'Frame coverage' && issue.frame_evidence ? ['add', 'unresolved'] : ['unresolved'],
-        issue.claim_ids.map(id => ({id, label: claimById(id)?.text || id}))) : '');
+        issue.claim_ids.map(id => ({id, label: claimById(id)?.text || id})),
+        issue.name === 'Frame coverage' ? {action: 'unresolved', button: 'Keep it in the original',
+          reason: 'These words stay in the original account. They are not recorded as a separate fact.'} : null) : '');
   }
   return '<p class="subtle">This item has changed. Choose another item to review.</p>';
 }
 
-function decisionForm(graph, base, id, actions, others) {
-  const labels = {confirm: 'Confirm this detail', correct: 'Change a detail', unresolved: 'Leave open for now',
+function choiceControl(field, value) {
+  const choiceLabels = {kind: kinds, evidentiality: sourcesOfKnowledge, polarity: polarityLabels, certainty: certaintyLabels};
+  const choices = choiceLabels[field];
+  if (!choices) return '<input name="value" maxlength="500" value="' + safe(value || '') + '">';
+  return '<select name="value" required>' + Object.entries(choices).map(([key, label]) =>
+    '<option value="' + safe(key) + '"' + (key === value ? ' selected' : '') + '>' + safe(label) + '</option>').join('') + '</select>';
+}
+
+function decisionForm(graph, base, id, actions, others, advice) {
+  const labels = {confirm: 'The words support this', correct: 'Change a detail', unresolved: 'Leave open',
     prefer: 'Choose the account to use', merge: 'Link two names for the same person or thing', retry: 'Try again',
     add: 'Add these words as a checked detail'};
-  return '<details class="fold"><summary>' + (actions[0] === 'retry' ? 'Try again or leave open' : 'Review this item') +
-    '</summary><form data-form="decision" data-url="' + base +
-    '/decisions" data-version="' + safe(graph.version) + '" data-target="' + safe(id) + '">' +
-    '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>' +
-    '<label class="field">What do you want to do?<select name="action">' +
-    actions.map(action => '<option value="' + action + '">' + labels[action] + '</option>').join('') + '</select></label>' +
+  const recommended = advice && actions.includes(advice.action) ? advice : null;
+  const reason = recommended?.reason || '';
+  return '<form class="decision-card" data-form="decision" data-url="' + base +
+    '/decisions" data-version="' + safe(graph.version) + '" data-target="' + safe(id) + '"' +
+    (recommended?.button ? ' data-recommend="' + safe(recommended.action) + '" data-recommend-label="' + safe(recommended.button) +
+      '" data-recommend-reason="' + safe(reason) + '"' : '') + '>' +
+    officerField() +
+    '<label class="field">What should the record say?<select name="action">' +
+    actions.map(action => '<option value="' + action + '"' + (recommended?.action === action ? ' selected' : '') + '>' +
+      safe(recommended?.action === action && recommended.button ? recommended.button : labels[action]) + '</option>').join('') +
+    '</select></label>' +
     (others.length ? '<label class="field" data-actions="prefer merge">' +
       (actions.includes('merge') ? 'Which name refers to the same person or thing?' : 'Which account should the case use?') +
       '<select name="other" required><option value="">Choose one</option>' +
       others.map(other => '<option value="' + safe(other.id) + '">' + safe(other.label) + '</option>').join('') + '</select></label>' : '') +
     (actions.includes('correct') ? '<div class="field-grid" data-actions="correct"><label class="field">What needs to change?<select name="field" required>' +
-      '<option value="">Choose a detail</option>' + Object.entries(detailField).map(([field, label]) => '<option value="' + field + '">' + label + '</option>').join('') +
-      '</select></label><label class="field">What should it say?<span data-correction-value><input name="value" maxlength="500"></span></label></div>' +
+      '<option value="">Choose a detail</option>' + Object.entries(detailField).map(([field, label]) =>
+        '<option value="' + field + '"' + (recommended?.field === field ? ' selected' : '') + '>' + label + '</option>').join('') +
+      '</select></label><label class="field">What should it say?<span data-correction-value>' +
+      (recommended?.field ? choiceControl(recommended.field, recommended.value) : '<input name="value" maxlength="500">') +
+      '</span></label></div>' +
       '<details class="fold" data-actions="correct"><summary>Change another detail in the same decision</summary><div class="field-grid">' +
       '<label class="field">Detail<select name="also_field"><option value="">None</option>' +
-      Object.entries(detailField).filter(([field]) => field !== 'text').map(([field, label]) => '<option value="' + field + '">' + label + '</option>').join('') +
-      '</select></label><label class="field">New value<input name="also_value" maxlength="500" placeholder="Leave empty to clear this detail"></label></div></details>' : '') +
+      Object.entries(detailField).filter(([field]) => field !== 'text').map(([field, label]) =>
+        '<option value="' + field + '"' + (recommended?.alsoField === field ? ' selected' : '') + '>' + label + '</option>').join('') +
+      '</select></label><label class="field">New value<input name="also_value" maxlength="500" value="' +
+      safe(recommended?.alsoValue || '') + '" placeholder="Leave empty to clear this detail"></label></div></details>' : '') +
     (actions.includes('add') ? '<div data-actions="add"><p class="hint">The words above become the quote. Name only what they say; ' +
       'every detail must appear in those words.</p><div class="field-grid">' +
       '<label class="field">What happened, in a word or two<input name="value" maxlength="80" required placeholder="for example: offered to sell"></label>' +
@@ -364,8 +448,9 @@ function decisionForm(graph, base, id, actions, others) {
       '<label class="field">How sure is the speaker?<select name="add:certainty">' + Object.entries(certaintyLabels).map(([key, label]) =>
         '<option value="' + safe(key) + '"' + (key === 'unspecified' ? ' selected' : '') + '>' + safe(label) + '</option>').join('') + '</select></label>' +
       '</div></div>' : '') +
-    '<label class="field" data-actions="confirm correct unresolved prefer merge add">Why did you choose this?<textarea name="reason" maxlength="1500" required rows="2"></textarea></label>' +
-    '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save review</button></form></details>';
+    '<label class="field" data-actions="confirm correct unresolved prefer merge add">Why is this the right record?<textarea name="reason" maxlength="1500" required rows="2">' +
+    safe(reason) + '</textarea></label>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save review</button></form>';
 }
 
 function updateCorrectionValue(form, field) {

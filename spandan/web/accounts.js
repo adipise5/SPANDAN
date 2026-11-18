@@ -24,7 +24,7 @@ async function loadWorkspace() {
     document.querySelector('#sign-out').hidden = !principal;
     document.querySelector('#workspace-role').textContent = role ? roleTitle(role).toUpperCase() : 'WORKSPACE';
     document.querySelector('#identity').textContent = principal ?
-      [principal.id, principal.station].filter(Boolean).join(' · ') : 'ON DEVICE';
+      [principal.id, principal.station].filter(Boolean).join(' · ') : 'LOCAL ONLY';
     await refresh(true);
     updateStatus();
   } catch (error) {

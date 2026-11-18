@@ -11,8 +11,8 @@ Fact records are immutable and versioned. The machine writes version 1. An offic
 rejection writes a new version; nothing is updated or deleted (triggers in store.EVIDENCE_SCHEMA refuse it). The case
 has a monotonically increasing evidence revision, and a correction names the revision it was made against.
 
-Only local models are used (the same providers as translation and claims). The contract for callers is in
-docs/EVIDENCE_CONTRACT.md.
+Only local models are used (the same providers as translation and claims). The contract for callers is
+spandan/evidence_api.py and the `extract_evidence` row in docs/ARCHITECTURE.md.
 """
 
 import collections

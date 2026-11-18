@@ -6,7 +6,7 @@ import unicodedata
 
 import regex
 
-RULES_VERSION = 'typed-anchors-v1'
+RULES_VERSION = 'typed-anchors-v2'
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -224,9 +224,105 @@ def money(text):
 STRICT_MARKERS = ('polarity',)
 
 
+def _source_clocks(text):
+    """(hour, minute or None). 'અગ્યારેક વાગ્યે' is about 11. 'સાડા આંઠ' is 8:30, not 8:45."""
+    words = {'અગ્યાર': 11, 'અગિયાર': 11, 'બાર': 12, 'દસ': 10, 'નવ': 9, 'આંઠ': 8, 'આઠ': 8, 'સાત': 7,
+             'છ': 6, 'પાંચ': 5, 'ચાર': 4, 'ત્રણ': 3, 'બે': 2, 'એક': 1}
+    keys = sorted(words, key=len, reverse=True)
+    found = []
+    for match in regex.finditer(r'(?:(સાડા|સવા|પોણા|પોણે)\s+)?(?<!\p{L})(' + '|'.join(keys) +
+                                 r')ેક?(?!\p{L})\s*વાગ', text):
+        hour = words[match[2]]
+        if match[1] == 'સાડા':
+            found.append((hour, 30))
+        elif match[1] == 'સવા':
+            found.append((hour, 15))
+        elif match[1] in ('પોણા', 'પોણે'):
+            found.append((hour - 1 or 12, 45))
+        else:
+            found.append((hour, None))
+    return found
+
+
+def _source_clock_hours(text):
+    """Hours written as Gujarati words before વાગ ('અગ્યારેક વાગ્યે' is about 11)."""
+    return [hour for hour, _minute in _source_clocks(text)]
+
+
+def _english_hours(text):
+    """Hours in an English line, on a 12-hour clock, so 17:00 agrees with પાંચ."""
+    found = set()
+    for match in regex.finditer(r'\b(\d{1,2}):(\d{2})\b', text):
+        hour = int(match[1])
+        if hour <= 23:
+            found.add(hour % 12 or 12)
+    for match in regex.finditer(r'(?<!\d)(\d{1,2})(?!\d)', text):
+        hour = int(match[1])
+        if 1 <= hour <= 12:
+            found.add(hour)
+    for word, hour in {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7,
+                       'eight': 8, 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12}.items():
+        if regex.search(rf'\b{word}\b', text, regex.I):
+            found.add(hour)
+    return found
+
+
+def _wording_checks(source, candidate):
+    """Local checks for facts the digit rule cannot see: clock words, Activa, and a house number."""
+    checks = []
+    clocks = _source_clocks(source)
+    if clocks:
+        got = _english_hours(candidate)
+        missing = []
+        for hour, minute in clocks:
+            label = str(hour) if minute is None else f'{hour}:{minute:02d}'
+            if hour not in got or (minute is not None and not regex.search(rf'(?<!\d){hour}:{minute:02d}\b', candidate)):
+                missing.append(label)
+        checks.append({'name': 'Clock words', 'ok': not missing,
+                       'detail': 'A time written in Gujarati words must be the same time in the English. સાડા is half past.',
+                       'expected': [str(hour) if minute is None else f'{hour}:{minute:02d}' for hour, minute in clocks],
+                       'observed': sorted(got), 'slot': 'quantity'})
+    problems = []
+    if 'એક્ટીવા' in source and not regex.search(r'(?i)(?<![a-z])activa(?![a-z])', candidate):
+        problems.append('એક્ટીવા must stay “Activa”.')
+    if 'એક્ટીવા' in source and regex.search(r'(?i)(?<![a-z])active(?![a-z])', candidate) \
+            and 'activa' not in candidate.casefold():
+        problems.append('“active” is not Activa.')
+    if 'બોપલ' in source and not regex.search(r'(?i)(?<![a-z])bopal(?![a-z])', candidate):
+        problems.append('બોપલ is Bopal.')
+    if regex.search(r'તા\.?\s*ટા', source) and regex.search(r'(?i)\btata\b', candidate):
+        problems.append('તા.ટા. is the form’s date and time, not Tata.')
+    if regex.search(r'આપ\s*સાહેબ', source) and regex.search(r'(?i)you,?\s+the complainant', candidate):
+        problems.append('આપ સાહેબ is the officer being addressed, not the complainant.')
+    if 'ગુજરાન' in source and regex.search(r'(?i)\bgujarat\b', candidate):
+        problems.append('ગુજરાન is a livelihood, not Gujarat.')
+    # A name typed with no spaces after મારુ નામ was copied by a checked English as one invented word.
+    glued = regex.search(r'(?<!\p{L})(?:(?!\d)\p{Gujarati}){12,}(?!\p{L})', source)
+    if glued and regex.search(r'\b[A-Za-z]{14,}\b', candidate):
+        problems.append('Words run together in the Gujarati were copied as one English word.')
+    house = regex.search(r'મ\.?\s*નં', source)
+    mobile = regex.search(r'મોબાઇલ|મોબાઈલ|મો\.?\s*નં', source)
+    if house and not mobile and regex.search(r'(?i)\bmobile\b', candidate):
+        problems.append('મ.નં is a house number, not a mobile number.')
+    if problems or 'એક્ટીવા' in source or (house and not mobile):
+        checks.append({'name': 'Police vocabulary', 'ok': not problems,
+                       'detail': ' '.join(problems) or 'Activa and house numbers keep their meaning.',
+                       'slot': 'quantity'})
+    return checks
+
+
+def failed_wording(source, english):
+    """The first local wording rule the English breaks, or None when it can be shown as checked."""
+    if not english:
+        return None
+    failed = next((check for check in check_anchors(source, english)
+                   if check['name'] in ('Clock words', 'Police vocabulary') and not check['ok']), None)
+    return failed['detail'] if failed else None
+
+
 def check_anchors(source, candidate):
     """L1: no number written in digits may be dropped or changed, amounts keep their order, and meaning markers
-    survive. Number words, times written in words and other additions are judged by model B (L2)."""
+    survive. A time or a police word that the English changes is held here too."""
     expected, observed = digit_numbers(source), digit_numbers(candidate)
     missing = expected - observed
     expected_money, observed_money = money(source), money(candidate)
@@ -245,4 +341,5 @@ def check_anchors(source, candidate):
         {'name': 'Meaning markers', 'ok': not lost and not added,
          'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
          'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
+        *_wording_checks(source, candidate),
     ]
