@@ -4,9 +4,17 @@ A local workspace that helps an investigating officer turn a typed complaint
 into a reviewed FIR and police report. Local models translate, extract and
 check the evidence. A LangGraph pipeline moves each case through its stages
 and stops wherever an officer has to decide.
+
+**v2** (this branch; see [docs/VERSIONS.md](docs/VERSIONS.md) for every version, what changed and what it measured):
+the moment an FIR or chargesheet arrives, a rules-only `brief` node reads its form header (crime number, sections
+with KB punishment and classification, complainant, accused, time and place, officers, vehicles), with the source
+quote for every field, an investigation checklist, consistency checks and links to other cases. The models then work
+only on the narrative. Upload many files at once; each gets its brief in under a second.
 It accepts typed PDF, Word (`.docx`, `.doc`) and UTF-8 text, and scans or photos (JPG, PNG) through OCR.
 
 ```
+upload ─► route ─(no brief yet)─► brief   rules only: form fields, KB sections, checklist, form lines skip models
+            │
 upload ─► route ─(text waiting)─► translate ─► check_translation ─► extract_claims ─┐
             ▲  │                  model A        model B + NLI       A, B + NLI     │
             │  └─(otherwise)─► earliest open officer gate ─┬─ review_text           │
@@ -68,6 +76,8 @@ fictional cases in `fixtures/component2_cases.jsonl`).
 | Path | Role |
 |---|---|
 | `spandan/pipeline.py` | LangGraph case pipeline: nodes, router, gates, runner |
+| `spandan/brief.py`, `brief_api.py` | v2 case brief: form reader, KB lookup, checklist, triage, cross-case links |
+| `bench/bench_pipeline.py` | Runs any version on the same real files and records time, calls and results |
 | `spandan/app.py` | FastAPI app, intake and claim-review endpoints, access middleware |
 | `spandan/intake.py`, `validation.py`, `rules.py` | File extraction, passages, translation checks L0–L3 |
 | `spandan/claims.py`, `claim_graph.py`, `claim_time.py` | Claim extraction and verification, entities, timeline, conflicts |

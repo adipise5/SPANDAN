@@ -531,10 +531,6 @@ class Validator:
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
             data = {'id': passage['id'], 'source': source, 'language': label,
                     'language_code': language.language, 'retry_feedback': feedback}
-            letters = len(regex.findall(r'\p{L}', source))
-            if letters > 80 and source.count(' ') / letters < 0.06:
-                # v2: some real FIRs were typed without spaces between words; say so instead of letting the model guess.
-                data['note'] = 'This source was typed without spaces between words. Split it into words before translating.'
             translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT, data,
                                            Translation, trace, models, 900)
             item['translation_method'] = 'Model A'

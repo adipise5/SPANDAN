@@ -466,7 +466,10 @@ def resolve_sections(sections, tables, offence_date=None):
             row.update(offence=sched['offence'], punishment=sched['punishment'], cognizable=sched['cognizable'],
                        bailable=sched['bailable'], triable_by=sched['triable_by'], kb_id=sched['id'])
         elif prov := provisions.get(key):
-            row.update(offence=_clean(prov['text'].split('\n')[0])[:160], kb_id=prov['id'])
+            first = regex.sub(r'\d*\[|\]', '', prov['text'].split('\n')[0])  # drop amendment footnote brackets
+            first = _clean(regex.sub(r'^\s*\d+[A-Z]?\.\s*', '', first))
+            row.update(offence=f'Section {item["section"]}: ' + first[:140] + ('…' if len(first) > 140 else ''),
+                       kb_id=prov['id'])
         row['elements'] = [{'element': e['element'], 'evidence': e.get('evidence_hint'),
                             'ask': e.get('question_if_missing')}
                            for e in sorted(elements.get(key, []), key=lambda e: e['order'])]

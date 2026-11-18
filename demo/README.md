@@ -195,3 +195,17 @@ your review are not used, and the answer says so.
 - **Section checks are unavailable.** The app was started without the KB (`SPANDAN_KB_DIR=none`).
 - **Start again.** Stop the app and delete the `data` folder, or start with `SPANDAN_DATA_DIR=demo-data`
   to keep demo cases apart from other work.
+
+## v2: the case brief (two minutes, no model needed)
+
+`7_v2_brief/` holds two fictional FIRs written in the real Gujarat form layout (invented names and numbers).
+
+1. **New complaint**, select **both** files at once, **Check complaint**. Two cases open, one per file.
+2. Open either case. The **Case brief** is already there: crime number, sections with KB punishment and
+   classification, complainant and accused with romanised names and ranks, time and place, officers, vehicle.
+   Hover a value to see the Gujarati text it came from.
+3. In the drunk-driving FIR, **Check these on the form** flags IPC 279 cited for a 2025 offence (BNS 281 applies),
+   and the checklist lists the MV Act 185 and Prohibition Act evidence to collect.
+4. **Linked cases**: both FIRs name vehicle GJ01AB1234.
+5. **Complaint text**: header lines show *In case brief* and skip the models; **Translate and check this line**
+   sends one back. The narrative is translated and checked as before.

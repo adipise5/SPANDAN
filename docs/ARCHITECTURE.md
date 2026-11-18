@@ -20,6 +20,8 @@ each node.
 ```mermaid
 flowchart TD
     upload([Complaint or witness statement uploaded]) --> R{route}
+    R -->|no brief yet| B["brief<br/>rules only · form fields · KB · checklist"]
+    B --> R
     R -->|text waiting| TR["translate<br/>model A · rules L0–L1"]
     TR --> CT["check_translation<br/>model B · NLI · L2–L3"]
     CT --> C["extract_claims<br/>model A extracts · model B + NLI verify"]
@@ -58,6 +60,7 @@ and the hand-off between them is saved in the case database (status `review`).
 | `interrupt()` / `Command(resume=…)` | officer gates | The graph waits for a person, then continues where it stopped |
 | `Command(goto=…)` | gates → `analyze_sections`, `assess_impact` | An officer request starts a specific automatic node |
 | `SqliteSaver` checkpointer | `data/pipeline.sqlite3` | A restarted app continues every case from its last step |
+| `interrupt_before` at invoke time (v2) | `Pipeline._fast_loop` | A rules-only worker runs a new case's thread through `brief` and stops before the first model node; the model worker continues the same thread |
 | Runtime context | `Context` | Nodes receive the store and models without global state |
 
 The graph state is small: the case ID, the current stage, the last officer
@@ -76,6 +79,16 @@ lives in the case database (`data/complaints.sqlite3`).
   with that request and returns the saved record.
 - `GET /api/cases/{id}/pipeline` returns the current stage and node history.
   The case overview shows it as a progress strip.
+
+## The case brief (v2)
+
+`brief` runs first for every new case and calls no model (`spandan/brief.py`, about 2 ms per document). It reads
+the fixed header of a Gujarat FIR (crime number, sections, complainant, accused, time and place of offence, time of
+report, registering and investigating officer, brief facts) or a chargesheet (chargesheet and FIR numbers, accused,
+witnesses, panch, muddamal, IO), keeping the exact source quote for every field. It looks up each cited section in
+the KB, builds an investigation checklist, flags contradictions (report before offence, IPC cited after 1 July 2024
+with the BNS counterpart), and records identifiers that link cases. Header lines and the closing formula get status
+`form`: they skip the models, are not pending, and the officer can send any of them for translation.
 
 ## The automatic nodes
 
@@ -170,6 +183,7 @@ quotes do not support. If nothing survives, the related evidence is shown instea
 |---|---|
 | `data/complaints.sqlite3` | Original files and hashes, passages and revisions, verification runs, claims, officer decisions, guidance and report records, evidence and custody |
 | `data/pipeline.sqlite3` | LangGraph checkpoints, one thread per case |
+| `data/model_cache.sqlite3` | v2: exact-request cache of local model answers (temperature 0, fixed seed), keyed by request and model digest |
 | `SPANDAN_KB_DIR` | Legal knowledge base: versioned JSONL tables with source locators, built by `python -m spandan.kb` |
 
 Approvals record the SHA-256 digest of the exact draft. If the evidence or the

@@ -73,10 +73,10 @@ function overviewView(data, id) {
   };
   const [title, detail, action] = options[data.next_work] || ['Open the complaint', '', caseAction('case', id, 'Read complaint')];
   const b = data.brief && data.brief.fields;
-  const title = b && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
+  const heading = b && (b.crime_number || b.chargesheet_number) ? ({fir: 'FIR ', chargesheet: 'Chargesheet '}[data.brief.kind] || '') +
     (b.chargesheet_number || b.crime_number).value + (data.brief.sections.length ? ' · ' +
       data.brief.sections.slice(0, 4).map(s => s.label).join(', ') : '') : data.title;
-  return '<div class="heading"><div><h1>' + safe(title) + '</h1><p>' +
+  return '<div class="heading"><div><h1>' + safe(heading) + '</h1><p>' +
     safe(data.registered ? 'FIR ' + data.fir_number : 'Complaint received ' + timestamp(data.received_at)) +
     '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id) + pipelineView(data.pipeline) +
     (data.registered ? '<div class="metric-grid overview-metrics">' +

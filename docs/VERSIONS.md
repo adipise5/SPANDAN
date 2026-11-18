@@ -109,9 +109,12 @@ modification time). It is also warmed in the background at start-up. *Result:* 4
 **8. Better text for the models.**
 - *Segmentation.* Short Gujarati abbreviations (પ્રા.લી., રહે., મો.સા.) no longer end a sentence: 847 → 784
   passages over the 40 documents, fragments under 60 characters 64 → 41.
-- *Unspaced documents.* 4 of 35 FIRs were typed with no spaces between words. Their Word files still put words in
-  separate runs, so v2 restores a space at run boundaries between Gujarati letters, and tells the translator when a
-  passage has no spaces.
+- *Unspaced documents (two experiments, both dropped).* 4 of 35 FIRs were typed with no spaces between words.
+  (a) Their Word files keep many words in separate runs, so we restored a space at every run boundary between
+  Gujarati letters. On the unspaced theft FIR this raised passages that cleared every check from 1 to 3 and verified
+  claims from 2 to 3, but run boundaries also fall inside words (ફરી યાદી, પો લીસ): the stored text broke and the
+  brief lost the complainant. Reverted. (b) Telling the translator "this passage has no spaces" instead gave 0
+  passes on the same FIR. Removed. Next version: respace only the copy sent to the translator, never the stored text.
 
 **9. Bug fix.** The claim graph read a `quote` field that events do not have; any passage with two claims joined
 by a clause cue stopped the case. v2 reads the quote from its offsets (`claim_graph._links`).
