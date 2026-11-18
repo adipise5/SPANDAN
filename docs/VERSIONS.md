@@ -7,6 +7,7 @@ annotated tag on its last commit:
 |---|---|---|---|
 | v1 | `v1-baseline` | `v1.0` | LangGraph case pipeline; every passage goes through translate → check → claims |
 | v2 | `v2` | `v2.0` | Instant case brief from the form, models only on the narrative, caches, batch upload, cross-case links |
+| v3 | `v3` | `v3.0` | Officer decisions beside the original: brief and English up front, fair model scheduling, FIR and chargesheet drafting, Docker only |
 
 To run an old version next to the current one:
 
@@ -204,7 +205,119 @@ officer gate and records: time to the gate, time to the first brief, passages by
 calls by role with time, and the reason for every passage held for the officer. Set `SPANDAN_CPU_ONLY=1` to
 reproduce the CPU-only workstation.
 
-## v3: chargesheet drafting
+## v3 (tag `v3.0`)
+
+Goal (from [V3_HANDOFF.md](V3_HANDOFF.md)): the officer reaches a correct, traceable decision on an unfamiliar case
+faster. The unit of machine work is a small batch of passages; the unit of officer work is one decision with the
+original evidence beside it. Same constraints: offline, LangGraph at the centre, `gemma3:4b` and `qwen3:4b` on CPU.
+v3 runs in Docker only (`docker compose up -d --build`); the native venv is kept for the unit tests.
+
+### The changes, and why
+
+**1. Header text the brief does not hold now reaches the models** (`brief.residual`). *Why:* v2 skipped a header
+passage once the brief recognised its form label, so a witness remark typed between two header rows was never
+translated. v3 subtracts the values the brief read and the form words; a passage is skipped only when the rest has
+no narration. On the 35 real FIRs this returned 29 lines to the models (184 → 155 skipped), 22 of them from one FIR
+whose whole narrative v2 skipped. Vehicles now point at the line they came from.
+
+**2. Linked cases respect access and show both source lines.** A case shared with an officer lists only linked cases
+that officer may open. Each shared identifier shows the line in both cases, and the officer records whether the
+link matters (follow up / not relevant) with a reason.
+
+**3. Fair model scheduling** (`pipeline.py`). *Why:* v2's worker finished one case before starting the next, so a
+second complaint waited behind a long first one, and an officer action on a busy case failed after 5 s ("checks are
+still running"). v3 translates 4 passages, checks one batch and extracts one batch per pass; after a batch, a case
+hands the worker to a waiting case or officer action. Each run does at least one batch before it can yield, so two
+cases cannot pass the worker back and forth without work. Officer actions wait up to 180 s and then run to their gate.
+
+**4. The officer's view of a held passage.** The brief and its English are on the case overview and in a
+**Brief and English** tab. A held passage says in plain words which check failed and shows both model translations.
+Choosing one sends it back to the checker against the original (rule checks, independent review, a fresh second
+translation and the NLI contradiction check); the source text is never replaced by English.
+
+**5. Claim review that does not dead-end.** One decision can correct several details, and a refusal names the detail
+that is not in the quote. When the models miss a sentence of a statement, the officer can add it as a checked detail:
+the statement's exact words are the quote, the act must use those words, and the negation, hearsay, suspicion and
+value checks must pass. Before v3 the only choice was "leave open", which blocked the statement's impact check.
+
+**6. FIR help.** The app pre-ticks the BNS sections on the form and the BNS counterparts of IPC sections, offers
+Use / Reject / Decide later with a reason for every suggested section, and pre-fills the officer fields (station,
+place, complainant, accused, property) from the brief and the checked claims, each with its source. The draft says
+whether it is ready, approved or registered.
+
+**7. Investigation and impact.** Attachments are named by file. A new statement's impact check on a large case
+covers every detail of the new statement and the most direct earlier events (24 in all), says what it left out,
+and is then advice only: it is not published as the section analysis and does not change the plan.
+
+**8. Section elements.** Element support now rests on the one claim both models cited (exact quote, affirmed,
+first-hand, not uncertain, entailment ≥ 0.75), not on every claim model A listed; verification that could not
+decide says so (`verification_unavailable`) instead of "missing".
+
+**9. Documents tab, chargesheet drafting (below), Docker only, `bench/bench_contention.py`.**
+
+### Reviewed by a second model
+
+The v3 diff was reviewed by Codex (`gpt-6.2-astra`, read-only). It found a scheduler livelock (two cases yielding to
+each other before doing work), that choosing a translation replaced the source (so the re-check compared English
+with English), unground officer-added acts, and partial impact results being published. All four were fixed with
+tests; see the commit "v3 step 4". Open items from that review are listed under **Still open** below.
+
+### Results: v2.1 vs v3
+
+Two real FIRs uploaded together, the long money-lending FIR (A) first and the short drunk-driving FIR (B) right
+after; same models, cold caches, a fresh data folder per version; laptop RTX 4060 (`bench/bench_contention.py`, one
+run each). Seconds from upload:
+
+| | v2.1 | v3 |
+|---|---|---|
+| B: first checked passage | 703 | **176** (−75%) |
+| B: first verified claim | 735 | **199** (−73%) |
+| B: waits for the officer | 735 | **445** (−39%) |
+| A: first checked passage | 493 | **57** (−88%) |
+| A: first verified claim | 601 | **394** (−35%) |
+| A: waits for the officer | **601** | 685 (+14%) |
+| Both done · model calls | 735 · 119 | **685 · 114** |
+| Brief, each case | 2 | 2 |
+| Passages held for the officer (A · B) | 14 · 2 | 15 · 2 |
+
+v3 gives the second case the worker between batches, so the short FIR reaches its officer about 5 minutes earlier
+and both cases show checked text within 3 minutes. The cost is the long case: it now shares the worker and reaches
+its gate 84 s later. Total work went down slightly (5 fewer model calls, mainly statement splits). The money-lending
+FIR holds one more passage than in v2.1: header text with narration now goes to the models instead of being skipped.
+
+**v3 in Docker, CPU only** (the target workstation): the fictional demo complaint (16 passages) showed its brief
+about a minute after the container started, including the one-time KB load, and reached the first officer gate after 22 minutes.
+
+**One source-backed decision, end to end** (fictional demo case, witness Rameshbhai, Gujarati line H10
+"હું તેને ફરી જોઉં તો ઓળખી શકું છું"): model A wrote "I won't be able to recognize him", a negation; the
+cross-translation check held it (the two English versions contradicted each other). The officer read both versions
+beside the original and chose version 2. The choice went back to the checker with the Gujarati as the source: rule checks,
+model B's independent review, a fresh second translation and NLI (entailment 0.99 both ways) all passed, and
+"I can recognize him again if I see him again" became checked English, then a claim, then a line of the FIR narrative.
+
+Tests: 93 scripted-model tests pass (`python -m unittest discover -s tests`, about 2.5 minutes).
+
+
+### Still open, and what needs officer or legal validation
+
+- **The legal KB is a draft.** No section checklist is expert-approved, so a police report can be saved but never
+  passes readiness ("An approved section checklist is required"), and the court stage cannot be reached. This is
+  deliberate. The BNS counterparts of IPC sections, the FIR field rules and the procedure steps all need legal review.
+- **Section elements on small models.** v3 checks the one claim both models cite; whether that releases clearly
+  supported elements on real cases has been shown on scripted models only, not yet re-measured on the 4B models.
+- **Suggestions stay suggestions.** Pre-ticked sections, pre-filled FIR fields and chargesheet fields name their
+  source; the officer confirms each. An officer-added detail rests on the officer's reading, not on a model check,
+  and is labelled "Confirmed by an officer".
+- **From the Codex review, not fixed in v3:** several officers waiting on one case are not queued individually;
+  a short Gujarati observation without a narration word can still be skipped as header; cases created under v2.1 keep
+  their old brief; FIR pre-fill is not limited to the pilot incident; the print view prints the latest version, not
+  the one on screen, and an insufficient-evidence report prints under the title "Chargesheet"; two tabs can record
+  opposite link decisions and the later one wins.
+- **Translation of narrative Gujarati by 4B models** is still the weak stage, and FIRs typed without spaces (4 of
+  the 35) are not respaced yet.
+
+
+### v3: chargesheet drafting
 
 Officers testing the case workspace had trouble finding the chargesheet and had to copy case details into the
 police report by hand. The report page now names the chargesheet and offers **Fill the draft from the case**.

@@ -284,7 +284,7 @@ class Store:
             if chosen:
                 last = result['attempts'][-1]
                 result['attempts'].append({'number': last.get('number', 0) + 1, 'checks': [], 'calls': [],
-                                           'translations': {'A': chosen}, 'frames': [],
+                                           'translations': {'A': chosen}, 'frames': {},
                                            'translation_method': 'officer_choice', 'chosen_version': review['version'],
                                            'verdict': 'review', 'reason': 'Waiting for the independent check.'})
                 result.update(verdict='review', slot='statement', question=None,

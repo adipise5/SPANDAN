@@ -434,5 +434,138 @@
    "document": "money-lending FIR (BNS 308(5), Money-Lenders Act)",
    "result": "pipeline crashed (KeyError: quote in claim_graph._links); never reached an officer gate"
   }
- ]
+ ],
+ "v3_contention": {
+  "hardware": "laptop RTX 4060, native Ollama",
+  "v2.1": {
+   "label": "v2.1 GPU contention",
+   "model_a": "gemma3:4b",
+   "model_b": "qwen3:4b",
+   "total_seconds": 735.1,
+   "total_calls": 119,
+   "model_calls": {
+    "Translation A": {
+     "n": 38,
+     "ms": 280753
+    },
+    "Frame A": {
+     "n": 24,
+     "ms": 278008
+    },
+    "Independent review": {
+     "n": 11,
+     "ms": 7079
+    },
+    "Translation B": {
+     "n": 11,
+     "ms": 24801
+    },
+    "Claim extraction": {
+     "n": 30,
+     "ms": 129645
+    },
+    "Independent claim verification": {
+     "n": 5,
+     "ms": 9503
+    }
+   },
+   "cases": [
+    {
+     "case": "A",
+     "uploaded": 0.2,
+     "brief": 2.2,
+     "first_checked_passage": 492.8,
+     "first_verified_claim": 601.2,
+     "gate": 601.2,
+     "stage": "review_text",
+     "passages": {
+      "form": 8,
+      "pass": 7,
+      "clarify": 14
+     },
+     "fir": "money lending (BNS 308)"
+    },
+    {
+     "case": "B",
+     "uploaded": 0.2,
+     "brief": 2.2,
+     "first_checked_passage": 702.6,
+     "first_verified_claim": 735.1,
+     "gate": 735.1,
+     "stage": "review_text",
+     "passages": {
+      "form": 6,
+      "clarify": 2,
+      "pass": 4
+     },
+     "fir": "drunk driving (MV Act 185)"
+    }
+   ]
+  },
+  "v3": {
+   "label": "v3 GPU contention",
+   "model_a": "gemma3:4b",
+   "model_b": "qwen3:4b",
+   "total_seconds": 684.6,
+   "total_calls": 114,
+   "model_calls": {
+    "Translation A": {
+     "n": 38,
+     "ms": 291518
+    },
+    "Frame A": {
+     "n": 21,
+     "ms": 218680
+    },
+    "Independent review": {
+     "n": 10,
+     "ms": 6801
+    },
+    "Translation B": {
+     "n": 10,
+     "ms": 22149
+    },
+    "Claim extraction": {
+     "n": 26,
+     "ms": 128282
+    },
+    "Independent claim verification": {
+     "n": 9,
+     "ms": 12394
+    }
+   },
+   "cases": [
+    {
+     "case": "A",
+     "uploaded": 0.2,
+     "brief": 2.2,
+     "first_checked_passage": 57.4,
+     "first_verified_claim": 393.5,
+     "gate": 684.5,
+     "stage": "review_text",
+     "passages": {
+      "form": 8,
+      "pass": 6,
+      "clarify": 15
+     },
+     "fir": "money lending (BNS 308)"
+    },
+    {
+     "case": "B",
+     "uploaded": 0.2,
+     "brief": 2.2,
+     "first_checked_passage": 176.3,
+     "first_verified_claim": 199.0,
+     "gate": 445.2,
+     "stage": "review_text",
+     "passages": {
+      "form": 6,
+      "clarify": 2,
+      "pass": 4
+     },
+     "fir": "drunk driving (MV Act 185)"
+    }
+   ]
+  }
+ }
 }

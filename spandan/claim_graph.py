@@ -72,9 +72,16 @@ def _added_claim(issue, run, review):
                  if len(w) > 2 and not any(q[:4] == w[:4] for q in quote_words)]
     if loose_act:
         raise ValueError('Describe what happened with words from the quote. Not in the quote: ' + ', '.join(loose_act) + '.')
-    blocking = ('Exact quote', 'Grounded fields', 'Polarity', 'Evidentiality', 'Knowledge source',
+    blocking = ('Exact quote', 'Grounded fields', 'Evidentiality', 'Knowledge source',
                 'Suspicion and opinion', 'Precision and values')
     failed = [check['name'] for check in checked if check['name'] in blocking and not check['ok']]
+    # Negation: the checker's own statement for these words says whether they affirm or deny. The "no / not" word
+    # rule alone would refuse a sentence with a negation in another clause ("offered to sell ... and had no bill").
+    index = issue.get('frame_index')
+    frame = run['frames'][index] if isinstance(index, int) and 0 <= index < len(run['frames']) else {}
+    if frame.get('polarity') and frame['polarity'] != fields['polarity'] or (
+            not frame.get('polarity') and not next(c['ok'] for c in checked if c['name'] == 'Polarity')):
+        failed.append('Polarity')
     if failed:
         loose = [name for name in ('actor', 'object', 'place', 'time', 'quantity', 'knowledge')
                  if fields.get(name) and key(fields[name]) not in key(quote)]
@@ -309,11 +316,17 @@ def build(snapshot):
             frame = run['frames'][index] if isinstance(index, int) and 0 <= index < len(run['frames']) else None
             issues.append({**issue, 'claim_ids': [], 'passage_id': run['passage_id'], 'evidence': run['evidence'],
                            'frame_evidence': frame['evidence'] if frame else None})
-        added = [_added_claim(issue, run, decisions[issue['id']]) for issue in issues[len(issues) - len(run['escalations']):]
-                 if issue['name'] == 'Frame coverage' and issue['frame_evidence']
-                 and decisions.get(issue['id'], {}).get('action') == 'add'
-                 # withdrawn: the officer left the added claim open, so the coverage issue returns
-                 and not _withdrawn(decisions.get(_id('officer_added', issue['id'])), decisions[issue['id']])]
+        added = []
+        for issue in issues[len(issues) - len(run['escalations']):]:
+            if (issue['name'] == 'Frame coverage' and issue['frame_evidence']
+                    and decisions.get(issue['id'], {}).get('action') == 'add'
+                    # withdrawn: the officer left the added claim open, so the coverage issue returns
+                    and not _withdrawn(decisions.get(_id('officer_added', issue['id'])), decisions[issue['id']])):
+                try:
+                    added.append(_added_claim(issue, run, decisions[issue['id']]))
+                except ValueError as error:
+                    # A stored addition that today's checks refuse stays an open issue; it never breaks the graph.
+                    issue['added_error'] = str(error)
         for candidate in [*run['claims'], *added]:
             choice = None if candidate.get('added_for') else decisions.get(candidate['id'])
             claim = _decision_claim(candidate, run, choice)

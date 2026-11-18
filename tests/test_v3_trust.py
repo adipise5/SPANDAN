@@ -150,6 +150,12 @@ class OfficerAddedClaimTests(unittest.TestCase):
         self.assertFalse(any(c.get('added_for') for c in again['claims']))
         self.assertTrue(any(i['id'] == self.issue['id'] for i in again['issues']))
 
+    def test_stored_addition_refused_today_never_breaks_the_graph(self):
+        from spandan.claim_graph import build
+        graph = build({**self.graph, 'decisions': [self.decision(value='murdered')]})
+        issue = next(i for i in graph['issues'] if i['id'] == self.issue['id'])
+        self.assertIn('words from the quote', issue['added_error'])
+
     def test_act_must_use_the_quote_words(self):
         from spandan.claim_graph import validate_decision
         with self.assertRaisesRegex(ValueError, 'words from the quote'):
@@ -173,7 +179,7 @@ class ChosenTranslationTests(unittest.TestCase):
             blocks = [(None, text)]
             case = store.create('w.txt', text.encode(), '', 'live', 'en', blocks, segment(blocks))
             result = {'verdict': 'clarify', 'slot': 'statement', 'question': 'q', 'reason': 'held',
-                      'attempts': [{'number': 1, 'checks': [], 'calls': [], 'frames': [],
+                      'attempts': [{'number': 1, 'checks': [], 'calls': [], 'frames': {},
                                     'translations': {'A': "I won't recognize him.", 'B': 'I can recognize him again.'}}]}
             with store.connection() as conn:
                 conn.execute("UPDATE passages SET status='clarify', result=? WHERE document_id=?", (json.dumps(result), case))
@@ -188,6 +194,7 @@ class ChosenTranslationTests(unittest.TestCase):
             attempt = json.loads(row['result'])['attempts'][-1]
             self.assertEqual(attempt['translations'], {'A': 'I can recognize him again.'})
             self.assertEqual(attempt['translation_method'], 'officer_choice')
+            self.assertIsInstance(attempt['frames'], dict)  # the checker writes frames by label
 
 
 if __name__ == '__main__':
