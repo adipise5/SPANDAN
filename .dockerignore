@@ -1,0 +1,16 @@
+.git
+.venv
+.claude
+.env
+__pycache__
+*.py[cod]
+.pytest_cache
+data
+models
+bench
+tests
+fixtures
+docs
+output/presentations
+Dockerfile
+docker-compose*.yml

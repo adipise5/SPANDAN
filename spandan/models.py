@@ -20,7 +20,8 @@ NLI_REPO = 'cross-encoder/nli-MiniLM2-L6-H768'
 NLI_REVISION = 'b95119ce93d3e065de6214e38cd4a97b0f2f2c6d'
 NLI_FILES = {'tokenizer.json': 'tokenizer.json', 'model.onnx': 'onnx/model_quint8_avx2.onnx'}
 NLI_DIR = Path(os.environ.get('SPANDAN_NLI_DIR', 'models/nli'))
-OLLAMA = 'http://127.0.0.1:11434'
+# Docker sets this to the ollama service; natively Ollama is on loopback.
+OLLAMA = os.environ.get('SPANDAN_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
 # Target workstations have no GPU. SPANDAN_CPU_ONLY=1 reproduces that on a machine that has one.
 CPU_OPTIONS = {'num_gpu': 0} if os.environ.get('SPANDAN_CPU_ONLY') == '1' else {}
 

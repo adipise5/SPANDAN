@@ -119,6 +119,36 @@ modification time). It is also warmed in the background at start-up. *Result:* 4
 **9. Bug fix.** The claim graph read a `quote` field that events do not have; any passage with two claims joined
 by a clause cue stopped the case. v2 reads the quote from its offsets (`claim_graph._links`).
 
+### Docker (added to v2 after the `v2.0` tag)
+
+**Why:** Running v2 natively means installing Python, Ollama, LibreOffice and Tesseract and running four commands, and on Windows the paths differ.
+With Docker, any machine with Docker gets the same environment with one setup command and one `up`.
+That helps when comparing versions, because each version runs the same way.
+
+**What:**
+- `Dockerfile` builds the app image. It contains Python 3.13, LibreOffice for `.doc` files, and Tesseract with eng/guj/hin plus Poppler for scans. It runs as a non-root user.
+- `docker-compose.yml` runs the app next to the official `ollama/ollama` image.
+- A `setup` profile downloads the models once.
+- `docker-compose.gpu.yml` adds an NVIDIA GPU.
+
+The code needed three small changes:
+- `SPANDAN_OLLAMA_URL` points the app at the Ollama container. The default is unchanged.
+- `SPANDAN_HOST` lets the app bind inside the container. The default is still `127.0.0.1`.
+- `setup_models` pulls through the Ollama HTTP API when the `ollama` binary is not on the PATH.
+
+**Checked:**
+- The image builds at 1.1 GB, including LibreOffice and Tesseract.
+- `setup` found the models and the stack started healthy, with both models and NLI ready.
+- A demo FIR uploaded into the container produced the brief, including the IPC-after-2024 warning, and the models processed its passages.
+- The case survived a container restart and its work resumed.
+- Once the KB had loaded, a new upload had its brief in 0.7 s, linked to the earlier case through the shared vehicle.
+- The 63 tests still pass natively.
+
+**Unchanged:**
+- The pipeline, the models and every check.
+- Offline running: the only network step is the one-off model download.
+- Loopback only: compose publishes the port on `127.0.0.1`.
+
 ### Results: v1 vs v2
 
 Same three real FIRs, same models (`gemma3:4b` writes, `qwen3:4b` checks), a fresh case and cold caches for each.

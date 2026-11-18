@@ -52,6 +52,25 @@ follow [demo/README.md](demo/README.md).
 **How it works** in the side bar draws the LangGraph pipeline from the compiled graph;
 a case's **Pipeline** tab shows where that case is and replays the nodes it ran.
 
+### Or run it in Docker
+
+[Docker](https://docs.docker.com/get-docker/) runs the app and Ollama as two containers. You don't need to install Python or Ollama.
+The first command needs the internet once to download the models (about 7 GB). After that the app works fully offline.
+
+```bash
+docker compose --profile setup run --rm setup
+```
+
+```bash
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8765/>. The port is published on the host's loopback only, so other machines on the network cannot reach the app.
+Case data, the models and the response cache are kept in Docker volumes (`spandan-data`, `spandan-models`, `ollama`) and survive restarts.
+Give Docker at least 10 GB of memory: the two 4B models and the embedder need about 7 GB together. Right after a container starts, the legal KB loads once, which takes up to about 2 minutes on CPU. After that, a brief is ready within a second of upload.
+For an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml` to both commands. On Windows this needs Docker Desktop with WSL2.
+`docker compose build --build-arg WITH_OFFICE=0` builds a smaller image without LibreOffice. That image cannot import `.doc` files.
+
 Section analysis, the FIR and later stages use the included draft KB in `kb/` (BNS, BNSS, BSA, the Gujarat
 Prohibition Act and the Motor Vehicles Act). Demo mode loads it automatically; `SPANDAN_KB_DIR` points
 elsewhere and `SPANDAN_KB_DIR=none` turns it off. Its rows are drafts pending legal review (see

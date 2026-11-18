@@ -1,9 +1,13 @@
+import logging
 import os
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
+
+# Reading the Gazette PDFs makes pypdf warn about fonts it does not need; keep real errors only.
+logging.getLogger('pypdf').setLevel(logging.ERROR)
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response

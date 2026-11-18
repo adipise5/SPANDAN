@@ -1,0 +1,58 @@
+# SPANDAN v2 in Docker: the app and a local Ollama, nothing else.
+#
+#   docker compose --profile setup run --rm setup   # once, online: pulls ~7 GB of models
+#   docker compose up -d                            # then offline: http://127.0.0.1:8765/
+#
+# NVIDIA GPU: add -f docker-compose.gpu.yml to both commands.
+
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_TAG:-0.35.1}
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_MAX_LOADED_MODELS: "3"   # writer, checker and embedder stay resident together
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  spandan:
+    build: .
+    image: spandan:v2
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${SPANDAN_PORT:-8765}:8765"   # loopback only: case data never leaves the workstation
+    environment:
+      SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
+      SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
+      SPANDAN_CPU_ONLY: ${SPANDAN_CPU_ONLY:-}
+    volumes:
+      - spandan-data:/data
+      - spandan-models:/models
+
+  # One-off: downloads the Ollama models and the NLI model. The only step that needs the internet.
+  setup:
+    build: .
+    image: spandan:v2
+    profiles: ["setup"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
+      SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
+    volumes:
+      - spandan-models:/models
+    command: ["python", "-m", "spandan.setup_models"]
+
+volumes:
+  ollama:
+  spandan-data:
+  spandan-models:

@@ -18,5 +18,7 @@ if __name__ == '__main__':
           f'\n  Legal KB: {os.environ.get("SPANDAN_KB_DIR", "not configured")}'
           '\n  (Ollama serves its own API on 11434 and may open its own chat page; that is not SPANDAN.)\n',
           flush=True)
-    uvicorn.run('spandan.app:app', host='127.0.0.1', port=port,
+    # Docker binds 0.0.0.0 inside the container; compose publishes the port on the host's loopback only.
+    host = os.environ.get('SPANDAN_HOST', '127.0.0.1')
+    uvicorn.run('spandan.app:app', host=host, port=port,
                 workers=1, proxy_headers=False, access_log=False)
