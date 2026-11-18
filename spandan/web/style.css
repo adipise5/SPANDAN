@@ -336,3 +336,31 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
 .case-brief-line { display: block; color: var(--green); font-weight: 600; }
 .status.form, .status.review { background: #eef1f6; color: #4a5570; }
 @media (max-width: 720px) { .brief-grid { grid-template-columns: 1fr; } }
+
+/* v3 chargesheet */
+.chargesheet-source { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.chargesheet-source p { margin: 4px 0; }
+.chargesheet-source ul { margin: 0 0 12px; padding-left: 1.4rem; }
+[data-report-detail] textarea { min-height: 4.5rem; }
+[data-report-detail]:has([name="value:nature_of_information"], [name="value:brief_facts"]) textarea { min-height: 10rem; }
+.chargesheet-print {
+  display: block;
+  background: #fff;
+  color: #14221d;
+  font-family: "Segoe UI", "Nirmala UI", "Noto Sans Gujarati", system-ui, sans-serif;
+  line-height: 1.5;
+}
+.chargesheet-print main { max-width: 54rem; }
+.chargesheet-print header { border-bottom: 1px solid currentColor; padding-bottom: 1rem; }
+.chargesheet-print h1 { margin: 0 0 .5rem; line-height: 1.2; font-size: 1.8rem; }
+.chargesheet-print h2 { font-size: 1.2rem; margin-bottom: .5rem; }
+.chargesheet-print h3 { font-size: 1rem; margin: .75rem 0 .15rem; }
+.chargesheet-print .chargesheet-value { margin: 0 0 .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chargesheet-print .chargesheet-status { display: inline-block; border: 2px solid; font-weight: 750; padding: .2rem .65rem; }
+.chargesheet-print .chargesheet-sections { padding-inline-start: 1.6rem; }
+.chargesheet-print .chargesheet-sections > li::marker { font-weight: 700; }
+@media print {
+  .chargesheet-print main { max-width: none; padding: 0; }
+  .chargesheet-print h2, .chargesheet-print h3 { break-after: avoid; }
+  .chargesheet-print .chargesheet-value { orphans: 2; widows: 2; }
+}

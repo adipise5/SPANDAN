@@ -203,3 +203,20 @@ Each file becomes a fresh case in a temporary folder (cold caches). The script w
 officer gate and records: time to the gate, time to the first brief, passages by status, claims by status, model
 calls by role with time, and the reason for every passage held for the officer. Set `SPANDAN_CPU_ONLY=1` to
 reproduce the CPU-only workstation.
+
+## v3: chargesheet drafting
+
+Officers testing the case workspace had trouble finding the chargesheet and had to copy case details into the
+police report by hand. The report page now names the chargesheet and offers **Fill the draft from the case**.
+
+The fill action uses the registered FIR, case brief, attached statements, and investigation records. It fills
+blank report fields, shows source references, and lists missing details as **Officer to complete**. Brief facts
+quote cleared claims with claim and passage references and keep the reporter's attribution. The officer reviews
+the suggestions and saves a version through the existing workflow.
+
+Saved drafts and approved snapshots have a numbered HTML print view with Gujarati font fallbacks. The view
+shows the report version, approval status, and SHA-256 digest. Approved reports can also be exported as JSON.
+
+Checked with the existing workflow tests and four new temporary-case tests using scripted models. They cover
+source-backed suggestions, missing information, preservation of officer text, and the draft and approved
+print views. The JavaScript was checked with `node --check`.
