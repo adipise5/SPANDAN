@@ -45,8 +45,12 @@ function supervisionView(data, id) {
   const hidden = (name, value) => '<input type="hidden" name="' + name + '" value="' + safe(value) + '">';
   const notes = (label, limit = 2000) => '<label class="field">' + label +
     '<textarea name="note" maxlength="' + limit + '" required></textarea></label>';
-  let reviewBody = draft ? '<p>' + safe('Report version ' + draft.id + ' · ' + draft.officer) + '</p>' +
-    (!draft.current ? '<p class="notice">The case has changed since this version was saved.</p>' : '') +
+  // v3: say why a saved report cannot be sent for review yet, and where to fix it.
+  let reviewBody = draft ? '<p>' + safe('Saved report by ' + draft.officer + ' · version ' + draft.id.slice(0, 8)) + '</p>' +
+    (!draft.current ? '<p class="notice">The case has changed since this version was saved. Save the report again in ' +
+      '<a href="' + report + '">Chargesheet</a>.</p>' : '') +
+    (draft.current && !draft.ready && !isApproved ? '<p class="notice">Not ready for review yet. Resolve the readiness checks in ' +
+      '<a href="' + report + '">Chargesheet</a>, save a new version, then request review here.</p>' : '') +
     supervisionPreview(draft, id) : '<p>Save a report draft to start review.</p>';
   if (review) reviewBody += '<p><strong>' + safe(reviewStates[review.state]) + '</strong> · ' +
     safe(review.reviewer) + '</p><p>' + safe(review.note) + '</p>';

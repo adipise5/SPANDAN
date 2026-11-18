@@ -1,6 +1,7 @@
 """Officer updates and evidence-linked impact review."""
 
 import json
+import os
 from datetime import date
 from pathlib import PurePath
 from typing import Literal
@@ -15,7 +16,8 @@ from .intake import MAX_UPLOAD, IntakeError, UploadLanguage, extract, segment
 from .investigation import current_plan, plan_step, plan_steps, user
 
 router = APIRouter(prefix='/api/cases/{case_id}/investigation')
-IMPACT_VERSION = 'impact-v2'
+IMPACT_LIMIT = int(os.environ.get('SPANDAN_IMPACT_LIMIT', '24'))  # claims rechecked in one impact pass
+IMPACT_VERSION = 'impact-v3'
 
 
 class Check(Input):
@@ -206,7 +208,7 @@ def run_impact_check(app, case_id, request):
     latest_claims = cleared(graph)
     claim_ids = [c['id'] for c in latest_claims.values() if c['document_id'] == update.get('document_id')]
     accepted = {s['provision']['id'] for s in (draft or {}).get('sections', [])}
-    changes, analysis, plan_changes = [], None, []
+    changes, analysis, plan_changes, scope = [], None, [], None
     status, action = 'no_legal_change', 'none'
     if body.relationship == 'different_incident':
         status, action = 'separate_incident', 'review_incident_link'
@@ -243,8 +245,20 @@ def run_impact_check(app, case_id, request):
                 anchor_event=anchor['id'], incident_claims=selected, incident_reason=body.reason), officer)
         else:
             # Demo baselines have no explicit anchor. Scope reanalysis to the baseline and the linked statement.
+            # v3: a case with several statements has more baseline claims than the CPU models can recheck in one
+            # pass. Keep every claim of the new statement and the most direct baseline events, and record what was
+            # left out, instead of refusing the check.
+            if len(selected) > IMPACT_LIMIT and len(claim_ids) < IMPACT_LIMIT:
+                new = set(claim_ids)
+                baseline_ids = [i for i in selected if i not in new]
+                rank = {c['id']: (c['kind'] != 'event', c['evidentiality'] != 'direct', c['polarity'] != 'affirmed',
+                                  c['certainty'] == 'uncertain') for c in latest_claims.values()}
+                kept = sorted(baseline_ids, key=lambda i: rank.get(i, (True,) * 4))[:IMPACT_LIMIT - len(claim_ids)]
+                scope = {'checked': IMPACT_LIMIT, 'total': len(selected),
+                         'left_out': [i for i in baseline_ids if i not in kept]}
+                selected = [i for i in selected if i in new or i in kept]
             graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in selected]}
-        if len(selected) > 24:
+        if len(selected) > IMPACT_LIMIT:
             raise HTTPException(409, 'The incident exceeds the verification limit. Review its evidence scope.')
         analysis, changes = assess_update(graph, kb, app.models, day, accepted, baseline, incident)
         unavailable = any(
@@ -281,7 +295,7 @@ def run_impact_check(app, case_id, request):
         'registration_id': registration['id'] if registration else None,
         'baseline_id': baseline['id'] if baseline else None, 'claim_ids': claim_ids, 'section_changes': changes,
         'affected_steps': related_steps(plan, update, changes, status == 'evidence_changed', accepted),
-        'suggested_steps': plan_changes, 'analysis': analysis,
+        'suggested_steps': plan_changes, 'analysis': analysis, 'scope': scope,
     })
     with store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')

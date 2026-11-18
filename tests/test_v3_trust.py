@@ -101,5 +101,45 @@ class EnglishStatusTests(unittest.TestCase):
         self.assertEqual(english_for('form', {'reason': 'Form header'}), (None, 'form'))
 
 
+class OfficerAddedClaimTests(unittest.TestCase):
+    """v3: an intake statement the models did not cover can become a checked claim on the officer's word, quoting
+    the statement exactly, so a missed sentence no longer blocks the impact check for good."""
+
+    def setUp(self):
+        from spandan.evaluate_claims import DEFAULT_CORPUS, fixture_graph, fixture_inputs, load_corpus
+        from test_claims import make_gold_runs
+        case = next(c for c in load_corpus(DEFAULT_CORPUS) if c['family'] == 'negation')
+        documents = fixture_inputs(case)
+        runs = make_gold_runs(case, documents)
+        self.gold = runs[0]['claims'][0]
+        runs[0] = {**runs[0], 'claims': [], 'escalations': [{'id': 'missing-frame-0', 'name': 'Frame coverage',
+                                                               'detail': 'An intake statement has no verified claim.',
+                                                               'frame_index': 0}]}
+        self.graph = fixture_graph(case, documents, runs)
+        self.issue = next(i for i in self.graph['issues'] if i['name'] == 'Frame coverage')
+
+    def decision(self, **detail):
+        return {'id': 'audit-add', 'target': self.issue['id'], 'action': 'add', 'officer': 'Test',
+                'reason': 'The models missed this sentence.', **detail}
+
+    def test_added_claim_quotes_the_statement_and_clears_the_issue(self):
+        from spandan.claim_graph import build, validate_decision
+        decision = self.decision(value=self.gold['act'], also={'actor': self.gold['actor'] or '',
+                                                               'polarity': self.gold['polarity']})
+        validate_decision(self.graph, self.issue['id'], decision)
+        revised = build({**self.graph, 'decisions': [decision]})
+        added = [c for c in revised['claims'] if c.get('added_for') == self.issue['id']]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0]['status'], 'officer_confirmed')
+        self.assertEqual(added[0]['quote'], self.issue['frame_evidence'])
+        self.assertTrue(added[0]['handoff'])
+        self.assertFalse(any(i['id'] == self.issue['id'] for i in revised['issues']))
+
+    def test_detail_not_in_the_words_is_refused(self):
+        from spandan.claim_graph import validate_decision
+        with self.assertRaisesRegex(ValueError, 'Not in the quote'):
+            validate_decision(self.graph, self.issue['id'], self.decision(value='took', also={'actor': 'Somebody Else'}))
+
+
 if __name__ == '__main__':
     unittest.main()

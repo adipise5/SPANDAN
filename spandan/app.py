@@ -93,14 +93,24 @@ class ClaimDecision(BaseModel):
     target: str = Field(min_length=24, max_length=24)
     officer: str = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=1, max_length=1500)
-    action: Literal['confirm', 'correct', 'unresolved', 'prefer', 'merge', 'retry']
+    action: Literal['confirm', 'correct', 'unresolved', 'prefer', 'merge', 'retry', 'add']
     other: str | None = Field(default=None, max_length=24)
     field: Literal['text', 'kind', 'actor', 'act', 'object', 'place', 'time', 'quantity', 'knowledge',
                    'evidentiality', 'polarity', 'certainty'] | None = None
     value: str | None = Field(default=None, max_length=500)
+    # v3: further details corrected in the same decision ('' clears a detail), so one correction cannot be refused
+    # because another detail of the same claim is still wrong.
+    also: dict[Literal['kind', 'actor', 'act', 'object', 'place', 'time', 'quantity', 'knowledge', 'evidentiality',
+                       'polarity', 'certainty'], str] = Field(default_factory=dict, max_length=10)
 
     @model_validator(mode='after')
     def check_action(self):
+        if self.also and self.action not in ('correct', 'add'):
+            raise ValueError('Further details can only be changed with a correction.')
+        if self.action == 'correct' and len(self.also) > 4:
+            raise ValueError('Correct at most four further details in one decision.')
+        if self.action == 'add' and not self.value:
+            raise ValueError('Say what happened in a word or two, for example "offered to sell".')
         if self.action == 'correct' and not self.field:
             raise ValueError('Select which field to correct.')
         if self.action in ('prefer', 'merge') and not self.other:

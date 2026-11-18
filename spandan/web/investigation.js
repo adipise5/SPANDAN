@@ -38,7 +38,7 @@ function statementForm(base, planId = '', stepId = '', evidence = []) {
     '</details>';
 }
 
-function updateCard(update, base, caseId) {
+function updateCard(update, base, caseId, evidence = []) {
   const impact = update.impact;
   const status = {pending_verification: 'Checking the statement', needs_claim_review: 'Needs officer review',
     cleared: 'Statement checked', attachment_only: 'Attachment'}[update.source_status] || update.source_status;
@@ -50,7 +50,10 @@ function updateCard(update, base, caseId) {
     : '<input type="hidden" name="relationship" value="attachment_only">';
   const form = ready ? investigationForm(base + '/updates/' + update.id + '/impact', 'impact', 'Check what changed',
     relationship + '<label class="field">Review reason<textarea name="reason" maxlength="2000" required></textarea></label>') : '';
-  return '<details class="fold"><summary>' + safe((update.reporter || 'Evidence attachment') + ' · ' + status) +
+  // v3: name the file and task an attachment belongs to, not just "Evidence attachment".
+  const file = evidence.find(item => item.id === update.evidence_id);
+  const label = update.reporter ? 'Statement of ' + update.reporter : file ? file.filename + ' (' + file.kind + ')' : 'Evidence attachment';
+  return '<details class="fold"><summary>' + safe(label + ' · ' + status) +
     '</summary><p>' + safe(timestamp(update.created_at) + ' · ' + update.officer) + '</p>' +
     (update.note ? '<p>' + safe(update.note) + '</p>' : '') +
     (update.document_id ? '<p><a href="#case/' + safe(update.document_id) + '">Review statement</a> · ' +
@@ -59,6 +62,9 @@ function updateCard(update, base, caseId) {
       verification_pending: 'Checks incomplete', material_change: 'Legal findings changed',
       evidence_changed: 'New evidence to consider'}[impact.status] || impact.status) + '</strong>' +
       (stale ? ' · Evidence changed since this review' : '') + '</p>' +
+      (impact.scope ? '<p class="notice">Checked ' + impact.scope.checked + ' of ' + impact.scope.total +
+        ' details: every detail of this statement and the most direct earlier events. ' + impact.scope.left_out.length +
+        ' less direct earlier details were not rechecked.</p>' : '') +
       guidanceList(impact.section_changes.map(change => safe(change.section + ' · ' + (change.before || 'not assessed') +
         ' → ' + (change.after || 'not assessed')) + guidanceList([
         ...change.elements.map(element => safe(element.id + ' · ' + (element.before || 'not assessed') +
@@ -185,10 +191,10 @@ function investigationView(data, id) {
     !data.registration ? caseAction('guidance', id, 'Open FIR') :
       data.plan && !required && !pendingUpdates.length ? caseAction('chargesheet', id, 'Open final report') : '') +
     timeline + '<section class="card"><div class="card-title"><h2>New statements and evidence</h2></div><div class="card-body">' +
-    statementForm(base) + (pendingUpdates.length ? pendingUpdates.map(update => updateCard(update, base, id)).join('') :
+    statementForm(base) + (pendingUpdates.length ? pendingUpdates.map(update => updateCard(update, base, id, data.evidence || [])).join('') :
       '<p>No updates awaiting review.</p>') +
     (reviewed.length ? '<details class="fold"><summary>Reviewed updates (' + reviewed.length + ')</summary>' +
-      reviewed.map(update => updateCard(update, base, id)).join('') + '</details>' : '') +
+      reviewed.map(update => updateCard(update, base, id, data.evidence || [])).join('') + '</details>' : '') +
     '</div></section>' + share;
 }
 

@@ -201,7 +201,10 @@ def readiness(state, rules, body):
         impact = item['impact']
         if not impact or impact['status'] == 'verification_pending' or (
                 item['kind'] == 'statement' and impact['graph_version'] != state['graph']['version']):
-            investigation.append('Check current impact for update ' + item['id'])
+            investigation.append('Check what changed for ' + (  # v3: name the update, not its id
+                'the statement of ' + item['reporter'] if item.get('reporter') else 'update ' + item['id'][:8]) +
+                (' (last check incomplete)' if impact and impact['status'] == 'verification_pending' else '') +
+                ' in Investigation.')
         elif impact['action'] in ('section_alteration_review', 'review_narrative', 'review_incident_link') and not (
                 body.impact_dispositions.get(item['id'], '').strip()):
             investigation.append('Record how the report accounts for update ' + item['id'])

@@ -21,7 +21,7 @@ const reviewErrors = {
   'The graph changed. Reload it before recording a decision.': 'The case has changed. Refresh it before saving your review.',
   'The passage changed. Reload it before recording a review.': 'This section has changed. Refresh it before saving your review.',
   'Only compatible entity types can be merged.': 'Choose two names for the same kind of thing, such as two names for one person.',
-  'The quote, grounded fields and suspicion wording must remain faithful to the source.': 'Keep the detail consistent with the original text, including any uncertainty or suspicion.'
+  'The quote, grounded fields and suspicion wording must remain faithful to the source.': 'Keep the detail consistent with the original text, including any uncertainty or suspicion.',
 };
 const languageNames = new Intl.DisplayNames(['en'], {type: 'language'});
 const documentLanguages = ['en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'ne', 'mai', 'sa', 'sd', 'kok', 'mni', 'brx', 'doi', 'ks', 'sat', 'si', 'mul'];
@@ -50,7 +50,8 @@ async function request(url, options) {
     const error = await result.json().catch(() => ({}));
     const detail = typeof error.detail === 'string' ? error.detail : error.detail?.[0]?.msg;
     const message = (detail || 'The app could not finish. Try again.').replace(/^Value error, /, '');
-    throw new Error(reviewErrors[message] || message);
+    const known = Object.keys(reviewErrors).find(text => message.startsWith(text) && message !== text);
+    throw new Error(reviewErrors[message] || (known ? reviewErrors[known] + message.slice(known.length) : message));
   }
   return result.json();
 }
@@ -128,6 +129,7 @@ async function refresh(force = false) {
       });
     }
     prepareReviewForms();
+    fillOfficerName();
     if (keep) restorePlace(keep);
     content.setAttribute('aria-busy', 'false');
     document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
@@ -455,10 +457,22 @@ content.addEventListener('toggle', async event => {
   }
 }, true);
 
+// v3: remember the officer name typed in demo mode, so every review form does not ask for it again.
+function fillOfficerName() {
+  let name = '';
+  try { name = localStorage.getItem('spandan-officer') || ''; } catch { /* storage blocked */ }
+  if (name) content.querySelectorAll('input[name="officer"]:not([type=hidden])').forEach(input => { if (!input.value) input.value = name; });
+}
+
+content.addEventListener('toggle', fillOfficerName, true);  // forms drawn later inside folds (review panels)
+content.addEventListener('focusin', event => { if (event.target.name === 'officer') fillOfficerName(); });
+
 content.addEventListener('submit', async event => {
   const form = event.target.closest('[data-form]');
   if (!form) return;
   event.preventDefault();
+  const officer = form.querySelector('input[name="officer"]:not([type=hidden])');
+  if (officer?.value) try { localStorage.setItem('spandan-officer', officer.value); } catch { /* storage blocked */ }
   const submit = form.querySelector('button[type=submit]');
   const errorOutput = form.querySelector('.form-error');
   const type = form.dataset.form;
@@ -533,6 +547,13 @@ content.addEventListener('submit', async event => {
         body.version = form.dataset.version;
         body.target = form.dataset.target;
         for (const field of ['field', 'value', 'other']) body[field] = body[field] || null;
+        if (body.action === 'correct' && body.also_field) body.also = {[body.also_field]: body.also_value || ''};
+        delete body.also_field;
+        delete body.also_value;
+        for (const name of Object.keys(body).filter(name => name.startsWith('add:'))) {  // v3: details of an added claim
+          if (body.action === 'add' && body[name]) body.also = {...(body.also || {}), [name.slice(4)]: body[name]};
+          delete body[name];
+        }
         if (body.action === 'retry') body.reason = 'Asked the app to check this section again.';
       }
       await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});

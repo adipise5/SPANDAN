@@ -410,3 +410,4 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
   .chargesheet-print h2, .chargesheet-print h3 { break-after: avoid; }
   .chargesheet-print .chargesheet-value { orphans: 2; widows: 2; }
 }
+.prefill { color: #32537b; }

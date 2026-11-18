@@ -15,6 +15,7 @@ graph position, so a restarted app continues each case where it stopped.
 
 import logging
 import operator
+import os
 import queue
 import sqlite3
 import threading
@@ -86,6 +87,16 @@ class Context:
     stopping: threading.Event
     actions: dict  # action name -> callable(case_id, request) returning a saved record
     kb: Any = None  # callable returning the KB tables, or None when no KB is loaded
+    # v3: callable(case_id) -> True when another case or an officer action is waiting for the model worker.
+    should_yield: Any = None
+
+
+# v3: how much model work one pass through translate -> check_translation -> extract_claims may do before the case
+# returns to Route. Route then hands the worker to a waiting case or officer action. Small batches cost a little more
+# total time (one more Route pass per batch) and cut how long anyone waits behind a long case.
+TRANSLATE_BATCH = int(os.environ.get('SPANDAN_TRANSLATE_BATCH', '4'))
+REVIEW_BATCHES = int(os.environ.get('SPANDAN_REVIEW_BATCHES', '1'))
+CLAIM_BATCHES = int(os.environ.get('SPANDAN_CLAIM_BATCHES', '1'))
 
 
 # ---------------------------------------------------------------- routing
@@ -233,7 +244,8 @@ def translate(state: CaseState, runtime: Runtime[Context]):
 
     A passage that clears them is saved with status 'review' for check_translation; one that fails is held."""
     ctx, counts = runtime.context, {'translated': 0, 'held': 0}
-    while not ctx.stopping.is_set() and (job := ctx.store.claim(state['case_id'])):
+    while (not ctx.stopping.is_set() and sum(counts.values()) < TRANSLATE_BATCH
+           and (job := ctx.store.claim(state['case_id']))):
         passage, peers = job
         result = _validate(ctx.validator, passage, peers)
         ctx.store.finish(passage, result)
@@ -247,8 +259,9 @@ def translate(state: CaseState, runtime: Runtime[Context]):
 def check_translation(state: CaseState, runtime: Runtime[Context]):
     """Model B (the checker) and the NLI model review every translated passage in one pass (L3, L2, second
     translation). Running all of model A's work first, then all of model B's, keeps model swaps to a minimum."""
-    ctx, checked = runtime.context, {'passed': 0, 'held': 0}
-    while not ctx.stopping.is_set() and (batch := ctx.store.claim_review(state['case_id'])):
+    ctx, checked, rounds = runtime.context, {'passed': 0, 'held': 0}, 0
+    while not ctx.stopping.is_set() and rounds < REVIEW_BATCHES and (batch := ctx.store.claim_review(state['case_id'])):
+        rounds += 1
         try:
             ctx.validator.review([result for _, result in batch])
         except Exception as error:
@@ -266,8 +279,9 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
 
 
 def extract_claims(state: CaseState, runtime: Runtime[Context]):
-    ctx, passages = runtime.context, 0
-    while not ctx.stopping.is_set() and (batch := next_batch(ctx.store, state['case_id'])):
+    ctx, passages, rounds = runtime.context, 0, 0
+    while not ctx.stopping.is_set() and rounds < CLAIM_BATCHES and (batch := next_batch(ctx.store, state['case_id'])):
+        rounds += 1
         try:
             results = ctx.extractor.process(batch)
         except Exception as error:
@@ -291,7 +305,13 @@ def next_gate(state: CaseState, runtime: Runtime[Context]):
         return END  # the app is shutting down; the case restarts from START next time
     with runtime.context.store.connection() as conn:
         conn.execute('BEGIN')
-        return route(case_summary(conn, state['case_id']))
+        target = route(case_summary(conn, state['case_id']))
+    # v3: between bounded batches, give the worker to a waiting case or officer action. The case ends this run here
+    # (as it does at shutdown) and the runner queues it again; Route rebuilds its position from the case records.
+    should_yield = runtime.context.should_yield
+    if target in MODEL_NODES and should_yield and should_yield(state['case_id']):
+        return END
+    return target
 
 
 def _action_node(name):
@@ -362,7 +382,9 @@ class Pipeline:
     def __init__(self, store, models, actions, path=None, kb=None):
         self.store = store
         self.stopping = threading.Event()
-        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb)
+        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb,
+                               should_yield=self._should_yield)
+        self.wanted = set()  # cases with an officer action waiting for the lock
         connection = sqlite3.connect(path or store.folder / 'pipeline.sqlite3', check_same_thread=False)
         self.saver = SqliteSaver(connection)
         self.graph = build().compile(checkpointer=self.saver)
@@ -412,11 +434,22 @@ class Pipeline:
             self.queued.add(case_id)
         self.queue.put(case_id)
 
-    def act(self, case_id, action, timeout=5, **detail):
-        """Run an officer-requested AI action inline and return its outcome."""
+    def act(self, case_id, action, timeout=None, **detail):
+        """Run an officer-requested AI action inline and return its outcome.
+
+        v3: the officer no longer gets "checks are still running": the model worker finishes its current bounded batch
+        and yields the case lock, so the action waits for at most one batch."""
+        timeout = float(os.environ.get('SPANDAN_ACTION_WAIT', '180')) if timeout is None else timeout
         request = {'id': uuid4().hex, 'action': action, **detail}
         lock = self.locks[case_id]
-        if not lock.acquire(timeout=timeout):
+        with self.guard:
+            self.wanted.add(case_id)
+        try:
+            acquired = lock.acquire(timeout=timeout)
+        finally:
+            with self.guard:
+                self.wanted.discard(case_id)
+        if not acquired:
             raise Busy('Checks are still running for this case. Try again when they finish.')
         try:
             self._advance(case_id)
@@ -451,6 +484,15 @@ class Pipeline:
         else:
             payload = {'case_id': case_id}  # new case, or a run that ended at shutdown
         self.graph.invoke(payload, config, context=self.context)
+
+    def _should_yield(self, case_id):
+        with self.guard:
+            return case_id in self.wanted or bool(self.queued - {case_id})
+
+    def _model_work_left(self, case_id):
+        with self.store.connection() as conn:
+            conn.execute('BEGIN')
+            return route(case_summary(conn, case_id)) in MODEL_NODES
 
     def _briefed(self, case_id):
         with self.store.connection() as conn:
@@ -487,6 +529,9 @@ class Pipeline:
             try:
                 with self.locks[case_id]:
                     self._advance(case_id)
+                    yielded = self._model_work_left(case_id)
+                if yielded and not self.stopping.is_set():
+                    self.notify(case_id)  # back of the queue: the waiting case or officer action goes first
             except Exception:
                 LOGGER.exception('Case pipeline failed for one case.')
 

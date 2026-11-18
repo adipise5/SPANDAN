@@ -193,6 +193,8 @@ def view(request: Request, case_id: str):
                     (case_id,))
                 if (review := json.loads(row['body']))['run_id'] == records['analysis']['id']
             ][:20]
+        from .fir_prefill import suggestions
+        records['fir_suggestions'] = suggestions(conn, case_id, graph)  # v3: pre-filled officer fields, with sources
     records['graph_version'] = graph['version']
     records['pending'] = graph['pending']
     records['kb_configured'] = request.app.state.kb_dir is not None

@@ -126,8 +126,8 @@ function reviewGroups(graph) {
     if (issue.decision?.action === 'prefer' || (issue.name === 'Frame coverage' &&
       batchHolds.has(groupKey(issue.evidence, issue.passage_id)))) continue;
     add({type: 'issue', id: issue.id, title: issueTitle(issue),
-      detail: issue.decision ? 'Left open by an officer' : issue.frame_evidence ?
-        excerpt(issue.frame_evidence, 130) : issueHelp(issue)},
+      detail: (issue.decision ? 'Left open by an officer' + (issue.frame_evidence ? ' · ' : '') : '') +
+        (issue.frame_evidence ? excerpt(issue.frame_evidence, 130) : issue.decision ? '' : issueHelp(issue))},
     issue.evidence, issue.passage_id);
   }
   return [...groups.values()];
@@ -323,7 +323,7 @@ function inspector(graph, selected, base) {
         safe(issue.passage_id) + ' →</a>' : '') +
       (issue?.decision ? '<p class="notice info">' + safe(issue.decision.officer + ' · ' + issue.decision.reason) + '</p>' : '') +
       (issue ? decisionForm(graph, base, issue.id, issue.claim_ids.length > 1 ? ['prefer', 'unresolved'] :
-        retryable ? ['retry', 'unresolved'] : ['unresolved'],
+        retryable ? ['retry', 'unresolved'] : issue.name === 'Frame coverage' && issue.frame_evidence ? ['add', 'unresolved'] : ['unresolved'],
         issue.claim_ids.map(id => ({id, label: claimById(id)?.text || id}))) : '');
   }
   return '<p class="subtle">This item has changed. Choose another item to review.</p>';
@@ -331,7 +331,8 @@ function inspector(graph, selected, base) {
 
 function decisionForm(graph, base, id, actions, others) {
   const labels = {confirm: 'Confirm this detail', correct: 'Change a detail', unresolved: 'Leave open for now',
-    prefer: 'Choose the account to use', merge: 'Link two names for the same person or thing', retry: 'Try again'};
+    prefer: 'Choose the account to use', merge: 'Link two names for the same person or thing', retry: 'Try again',
+    add: 'Add these words as a checked detail'};
   return '<details class="fold"><summary>' + (actions[0] === 'retry' ? 'Try again or leave open' : 'Review this item') +
     '</summary><form data-form="decision" data-url="' + base +
     '/decisions" data-version="' + safe(graph.version) + '" data-target="' + safe(id) + '">' +
@@ -344,8 +345,26 @@ function decisionForm(graph, base, id, actions, others) {
       others.map(other => '<option value="' + safe(other.id) + '">' + safe(other.label) + '</option>').join('') + '</select></label>' : '') +
     (actions.includes('correct') ? '<div class="field-grid" data-actions="correct"><label class="field">What needs to change?<select name="field" required>' +
       '<option value="">Choose a detail</option>' + Object.entries(detailField).map(([field, label]) => '<option value="' + field + '">' + label + '</option>').join('') +
-      '</select></label><label class="field">What should it say?<span data-correction-value><input name="value" maxlength="500"></span></label></div>' : '') +
-    '<label class="field" data-actions="confirm correct unresolved prefer merge">Why did you choose this?<textarea name="reason" maxlength="1500" required rows="2"></textarea></label>' +
+      '</select></label><label class="field">What should it say?<span data-correction-value><input name="value" maxlength="500"></span></label></div>' +
+      '<details class="fold" data-actions="correct"><summary>Change another detail in the same decision</summary><div class="field-grid">' +
+      '<label class="field">Detail<select name="also_field"><option value="">None</option>' +
+      Object.entries(detailField).filter(([field]) => field !== 'text').map(([field, label]) => '<option value="' + field + '">' + label + '</option>').join('') +
+      '</select></label><label class="field">New value<input name="also_value" maxlength="500" placeholder="Leave empty to clear this detail"></label></div></details>' : '') +
+    (actions.includes('add') ? '<div data-actions="add"><p class="hint">The words above become the quote. Name only what they say; ' +
+      'every detail must appear in those words.</p><div class="field-grid">' +
+      '<label class="field">What happened, in a word or two<input name="value" maxlength="80" required placeholder="for example: offered to sell"></label>' +
+      '<label class="field">Who did it<input name="add:actor" maxlength="180" placeholder="as written, for example: He"></label>' +
+      '<label class="field">To what or whom<input name="add:object" maxlength="180"></label>' +
+      '<label class="field">Where<input name="add:place" maxlength="180"></label>' +
+      '<label class="field">When<input name="add:time" maxlength="120"></label>' +
+      '<label class="field">Type of detail<select name="add:kind">' + Object.entries(kinds).map(([key, label]) =>
+        '<option value="' + safe(key) + '"' + (key === 'event' ? ' selected' : '') + '>' + safe(label) + '</option>').join('') + '</select></label>' +
+      '<label class="field">Does it say it happened?<select name="add:polarity">' + Object.entries(polarityLabels).map(([key, label]) =>
+        '<option value="' + safe(key) + '">' + safe(label) + '</option>').join('') + '</select></label>' +
+      '<label class="field">How sure is the speaker?<select name="add:certainty">' + Object.entries(certaintyLabels).map(([key, label]) =>
+        '<option value="' + safe(key) + '"' + (key === 'unspecified' ? ' selected' : '') + '>' + safe(label) + '</option>').join('') + '</select></label>' +
+      '</div></div>' : '') +
+    '<label class="field" data-actions="confirm correct unresolved prefer merge add">Why did you choose this?<textarea name="reason" maxlength="1500" required rows="2"></textarea></label>' +
     '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save review</button></form></details>';
 }
 

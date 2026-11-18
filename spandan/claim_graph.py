@@ -39,10 +39,44 @@ def _decision_claim(claim, run, review):
         raise ValueError('Use the exact checked quote when correcting claim wording. Add new testimony as a statement.')
     checked, _ = rule_checks(candidate, {'english': run['evidence']['english'], 'frames': run['frames']})
     if any(not check['ok'] for check in checked if check.get('hard')):
-        raise ValueError('The quote, grounded fields and suspicion wording must remain faithful to the source.')
+        # v3: say which detail is not in the quote, so the officer can change it in the same decision.
+        quote = key(candidate.quote)
+        loose = [name for name in ('actor', 'object', 'place', 'time', 'quantity', 'knowledge')
+                 if fields.get(name) and key(fields[name]) not in quote]
+        failed = [check['name'] for check in checked if check.get('hard') and not check['ok']]
+        raise ValueError('The quote, grounded fields and suspicion wording must remain faithful to the source.' +
+                         (' Not in the quote: ' + ', '.join(f'{name} "{fields[name]}"' for name in loose) +
+                          '. Change or clear it in the same decision.' if loose else '') +
+                         (' Checks that failed: ' + ', '.join(failed) + '.' if failed else ''))
     references = {slot: link for slot, link in claim.get('references', {}).items() if fields[slot] == claim[slot]}
     return {**claim, **fields, 'status': 'officer_confirmed', 'decision': review, 'references': references,
             'officer_checks': checked, 'original_candidate': {k: claim[k] for k in fields}}
+
+
+# v3: an officer adds the claim the models missed for one intake statement. The statement's exact words are the quote,
+# the officer names the act and details, and the same faithfulness checks as a correction apply.
+ADDED_DEFAULTS = {'kind': 'event', 'actor': None, 'object': None, 'place': None, 'time': None, 'quantity': None,
+                  'knowledge': None, 'evidentiality': 'direct', 'polarity': 'affirmed', 'certainty': 'unspecified'}
+
+
+def _added_claim(issue, run, review):
+    quote = issue['frame_evidence']
+    fields = {**ADDED_DEFAULTS, 'quote': quote, 'text': quote, 'act': review['value'],
+              **{k: (v.strip() or None) for k, v in (review.get('also') or {}).items() if k not in ('quote', 'text', 'act')}}
+    candidate = Candidate.model_validate(fields)
+    checked, _ = rule_checks(candidate, {'english': run['evidence']['english'], 'frames': run['frames']})
+    failed = [check['name'] for check in checked if check.get('hard') and not check['ok']]
+    if failed:
+        loose = [name for name in ('actor', 'object', 'place', 'time', 'quantity', 'knowledge')
+                 if fields.get(name) and key(fields[name]) not in key(quote)]
+        raise ValueError('The quote, grounded fields and suspicion wording must remain faithful to the source.' +
+                         (' Not in the quote: ' + ', '.join(f'{name} "{fields[name]}"' for name in loose) + '.' if loose else '') +
+                         ' Checks that failed: ' + ', '.join(failed) + '.')
+    start = run['evidence']['english'].find(quote)
+    return {**candidate.model_dump(), 'id': _id('officer_added', issue['id']), 'checks': checked,
+            'officer_checks': checked, 'frame_index': issue.get('frame_index'), 'references': {},
+            'quote_start': max(start, 0), 'quote_end': max(start, 0) + len(quote), 'status': 'officer_confirmed',
+            'decision': review, 'original_candidate': None, 'added_for': issue['id']}
 
 
 def _entities(snapshot, claims):
@@ -261,8 +295,11 @@ def build(snapshot):
             frame = run['frames'][index] if isinstance(index, int) and 0 <= index < len(run['frames']) else None
             issues.append({**issue, 'claim_ids': [], 'passage_id': run['passage_id'], 'evidence': run['evidence'],
                            'frame_evidence': frame['evidence'] if frame else None})
-        for candidate in run['claims']:
-            choice = decisions.get(candidate['id'])
+        added = [_added_claim(issue, run, decisions[issue['id']]) for issue in issues[len(issues) - len(run['escalations']):]
+                 if issue['name'] == 'Frame coverage' and issue['frame_evidence']
+                 and decisions.get(issue['id'], {}).get('action') == 'add']
+        for candidate in [*run['claims'], *added]:
+            choice = None if candidate.get('added_for') else decisions.get(candidate['id'])
             claim = _decision_claim(candidate, run, choice)
             claims.append({**claim, 'evidence': run['evidence'], 'passage_id': run['passage_id'],
                            'document_id': run['evidence']['document_id'], 'reporter': run['evidence']['reporter'],
@@ -355,6 +392,14 @@ def validate_decision(graph, target, detail):
             return
         if action == 'unresolved':
             return
+        if action == 'add':
+            issue = issues[target]
+            if issue['name'] != 'Frame coverage' or not issue.get('frame_evidence'):
+                raise ValueError('A claim can only be added for an intake statement the models did not cover.')
+            run = next(r for r in graph['runs'] if r['passage_id'] == issue['passage_id'] and
+                       r['evidence']['document_id'] == issue['evidence']['document_id'])
+            _added_claim(issue, run, detail)
+            return
         raise ValueError('Choose a conflicting claim or record that this issue is unresolved.')
     if not claim or action not in ('confirm', 'correct', 'unresolved'):
         raise ValueError('The selected claim is no longer available for this action.')
@@ -367,4 +412,6 @@ def validate_decision(graph, target, detail):
         if action == 'correct':
             detail['overrides'] = {field: claim[field] for field in Candidate.model_fields if claim[field] != raw[field]}
             detail['overrides'][detail['field']] = detail['value']
+            for field, value in (detail.get('also') or {}).items():
+                detail['overrides'][field] = value.strip() or None
         _decision_claim(raw, original, detail)

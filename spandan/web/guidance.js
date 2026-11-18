@@ -1,6 +1,20 @@
 'use strict';
 
-const guidanceText = (value) => safe(typeof value === 'string' ? value : JSON.stringify(value));
+// v3: show section lists and other structured FIR values as text an officer reads, not JSON.
+function guidanceText(value) {
+  if (typeof value === 'string') return safe(value);
+  if (Array.isArray(value)) return value.map(item => guidanceText(item)).join('; ');
+  if (value && value.provision) {
+    const p = value.provision, s = value.schedule;
+    return safe(p.act + ' ' + p.section + (p.subsection ? '(' + p.subsection + ')' : '') + ' · ' + p.title +
+      (s ? ' (' + [s.cognizable ? 'cognizable' : 'non-cognizable', s.bailable ? 'bailable' : 'non-bailable',
+        s.max_years ? 'up to ' + s.max_years + ' years' : null].filter(Boolean).join(', ') + ')' : '') +
+      (value.basis === 'officer_added' ? ' · used by officer' : ''));
+  }
+  if (value && typeof value === 'object') return Object.entries(value).filter(([, v]) => v !== null && v !== '')
+    .map(([k, v]) => safe(k.replace(/_/g, ' ')) + ': ' + guidanceText(v)).join(', ');
+  return safe(String(value));
+}
 const guidanceList = (items) => '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>';
 const citations = (row) => (row.sources || []).map(source =>
   safe(source.source_id + ' · ' + source.locator)).join(' / ');
@@ -159,14 +173,19 @@ function guidanceView(data, id) {
         'To use a section the checks could not settle, choose Use and give your reason.</p>' + run.findings.map(f => {
         const key = safe(f.provision.id);
         const allowed = ['possible', 'possible_with_inference'].includes(f.outcome);
-        const preset = selected.includes(f.provision.id) || (allowed && !data.review);
+        // v3: show the saved review's choice and reason, so saving the FIR fields again keeps the section decisions.
+        const review = data.review || {};
+        const id = f.provision.id;
+        const choice = selected.includes(id) || id in (review.added || {}) || (allowed && !data.review) ? 'use' :
+          id in (review.rejected || {}) ? 'reject' : 'later';
+        const reason = (review.added || {})[id] || (review.rejected || {})[id] || '';
         const [cls, label] = outcomeLabels[f.outcome] || ['queued', f.outcome];
         return '<div class="section-decision" data-allowed="' + allowed + '"><div><strong>' + safe(f.provision.id.replace(':', ' ')) +
           '</strong> ' + safe(f.provision.title) + ' <span class="status ' + cls + '">' + safe(label) + '</span></div>' +
           '<div class="decision-options">' + [['use', 'Use'], ['reject', 'Reject'], ['later', 'Decide later']].map(([value, text]) =>
             '<label><input type="radio" name="decision:' + key + '" value="' + value + '"' +
-            ((value === 'use' && preset) || (value === 'later' && !preset) ? ' checked' : '') + '> ' + text + '</label>').join('') +
-          '</div><input name="why:' + key + '" maxlength="1500" placeholder="' +
+            (value === choice ? ' checked' : '') + '> ' + text + '</label>').join('') +
+          '</div><input name="why:' + key + '" maxlength="1500" value="' + safe(reason) + '" placeholder="' +
           (allowed ? 'Reason (needed if you reject)' : 'Reason (needed to use or reject)') + '"></div>';
       }).join('') + '</div>';
       const officerFields = (run.fir_fields || []).filter(row =>
@@ -179,9 +198,15 @@ function guidanceView(data, id) {
         (pilot ? '' : '<details class="fold"><summary>Add a section the app did not suggest</summary><div class="field-grid">' +
         '<label class="field">KB section, for example BNS:115(2)<input name="added_section"></label>' +
         '<label class="field">Reason for addition<input name="added_reason" maxlength="1500"></label></div></details>') +
-        officerFields.map(row => '<label class="field">' + safe(row.field) +
-          '<input name="field:' + safe(row.id) + '" maxlength="2000" value="' +
-          safe(draft?.fields.find(f => f.rule.id === row.id)?.value || '') + '"></label>').join('')));
+        officerFields.map(row => {
+          const saved = draft?.fields.find(f => f.rule.id === row.id)?.value;
+          const hint = (data.fir_suggestions || {})[row.id];
+          const value = saved || hint?.value || '';
+          return '<label class="field">' + safe(row.field) + '<textarea name="field:' + safe(row.id) +
+            '" maxlength="2000" rows="' + (value.length > 120 ? 3 : 1) + '">' + safe(value) + '</textarea>' +
+            (!saved && hint ? '<small class="prefill">Suggested from ' + safe(hint.source) + '. Check and edit before saving.</small>' : '') +
+            '</label>';
+        }).join('')));
     }
   }
   if (draft && (currentDraft || data.registration)) {
@@ -200,8 +225,14 @@ function guidanceView(data, id) {
         '<label class="field">Registration time (local)<input name="registered_at" type="datetime-local" required></label>');
       if (!approved && approver) actions += guidanceForm(base, 'approve', 'Approve this draft', version);
     }
+    // v3: say plainly where the draft stands, so the officer knows whether to wait for approval or record registration.
+    const standing = data.registration ? '' : approved
+      ? '<p class="notice"><strong>Approved</strong> by ' + safe(data.approval.approved_by || data.approval.officer || 'the approver') +
+        '. Register the FIR in the station system, then record its number and time below.</p>'
+      : currentDraft && !draft.missing.length ? '<p class="notice">Ready for approval. An approver checks the draft before registration.</p>'
+      : '<p class="notice">Complete the items listed at the end of the draft, then save the review again.</p>';
     output += card(data.registration ? 'Registered FIR · ' + safe(data.registration.fir_number) : 'FIR working draft',
-      values + narrative + guidanceList(draft.missing.map(safe)) + actions);
+      standing + values + narrative + guidanceList(draft.missing.map(safe)) + actions);
   }
   if (data.registration && officer) {
     output += card('Registration feedback', guidanceForm(base, 'registration-feedback', 'Save note',
