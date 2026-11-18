@@ -294,17 +294,27 @@ def case_suggestions(conn, case_id, state, rules):
             return statuses.pop()
         return None
 
-    add('fir_number', registration['fir_number'], fir)
+    add('fir_number', registration.get('fir_number'), fir)
+    if 'fir_number' not in suggestions and fields.get('crime_number', {}).get('value'):
+        add('fir_number', fields['crime_number']['value'], brief_source('crime_number'))
     add('fir_date', datetime.fromisoformat(registration['registered_at']).astimezone(IST).date(), fir)
     add('sections', ', '.join(item['provision']['id'] for item in frozen['sections']), fir)
+    if 'sections' not in suggestions and brief.get('sections'):
+        add('sections', ', '.join(item['label'] for item in brief['sections']), brief_source('sections'))
     fir_fields = {field['rule']['id']: field.get('value') for field in frozen.get('fields', [])}
-    station = fir_fields.get('FIR:FIELD:1')
-    if station:
-        add('police_station', station, fir)
-    elif fields.get('police_station', {}).get('value'):
+    add('police_station', fir_fields.get('FIR:FIELD:1'), fir)
+    if 'police_station' not in suggestions and fields.get('police_station', {}).get('value'):
         add('police_station', fields['police_station']['value'], brief_source('police_station'))
 
+    party_fields = {'complainant': 'FIR:FIELD:7', 'accused': 'FIR:FIELD:8'}
     for key in ('complainant', 'accused', 'witnesses', 'panch', 'investigated_by'):
+        value = fir_fields.get(party_fields.get(key))
+        add(key, value, fir)
+        if key in suggestions:
+            add('parties', f'{key.capitalize()} · {value.strip()}', fir)
+            if key == 'accused':
+                gaps.setdefault(key, []).append('Verify current identities, ages, addresses and arrest status')
+            continue
         for person in people(key):
             value = person_text(person)
             if key == 'accused':
@@ -320,17 +330,8 @@ def case_suggestions(conn, case_id, state, rules):
                         if detail == 'arrest status':
                             gaps.setdefault('arrest_status', []).append(f"{person['name']} · arrest status")
             add(key, value, brief_source(key))
-            if key in ('complainant', 'accused'):
-                role = 'Complainant' if key == 'complainant' else 'Accused'
-                add('parties', f'{role} · {value}', brief_source(key))
-
-    for key, identifier in (('complainant', 'FIR:FIELD:7'), ('accused', 'FIR:FIELD:8')):
-        if key not in suggestions and fir_fields.get(identifier):
-            role = 'Complainant' if key == 'complainant' else 'Accused'
-            add(key, fir_fields[identifier], fir)
-            add('parties', f'{role} · {fir_fields[identifier]}', fir)
-            if key == 'accused':
-                gaps.setdefault(key, []).append('Verify current identities, ages, addresses and arrest status')
+            if key in party_fields:
+                add('parties', f'{key.capitalize()} · {value}', brief_source(key))
 
     for statement in conn.execute('SELECT document_id, reporter FROM witness_statements '
                                   'WHERE case_id=? ORDER BY rowid', (case_id,)):

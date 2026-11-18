@@ -1,3 +1,4 @@
+import json
 import tempfile
 import time
 import unittest
@@ -151,6 +152,38 @@ class ChargesheetDraftTests(unittest.TestCase):
         self.assertIn('seizure_panchnama.pdf', fields['exhibits']['value'])
         self.assertIn('Station malkhana', fields['exhibits']['value'])
         self.assertIn('custody entry 1', fields['exhibits']['sources'][0])
+
+    def test_registered_fir_details_take_precedence_over_the_brief(self):
+        self.graph()
+        frozen_fields = [
+            {'rule': {'id': 'FIR:FIELD:1'}, 'value': 'Lakeview Police Station'},
+            {'rule': {'id': 'FIR:FIELD:7'}, 'value': 'Ritu Desai'},
+            {'rule': {'id': 'FIR:FIELD:8'}, 'value': 'Accused unknown at registration'},
+        ]
+        with self.store.connection() as conn:
+            conn.execute("UPDATE guidance_records SET body=json_set(body, '$.frozen_draft.fields', json(?)) WHERE id=?",
+                         (json.dumps(frozen_fields), self.registration['id']))
+            save(conn, self.case_id, 'case_brief', {
+                'fields': {
+                    'crime_number': {'value': 'Obsolete FIR number'},
+                    'police_station': {'value': 'Old Station'},
+                    'complainant': {'value': {'name': 'Old Complainant'}},
+                    'accused': {'value': {'people': [{'name': 'Obsolete Accused', 'arrested': True}]}},
+                },
+                'sections': [{'act': 'IPC', 'section': '379', 'label': 'IPC 379'}],
+            })
+
+        fields = self.suggested()
+        expected = {
+            'fir_number': 'LKV-0187/2026', 'sections': SECTION, 'police_station': 'Lakeview Police Station',
+            'complainant': 'Ritu Desai', 'accused': 'Accused unknown at registration',
+            'parties': 'Complainant · Ritu Desai\nAccused · Accused unknown at registration',
+        }
+        for name, value in expected.items():
+            with self.subTest(field=name):
+                self.assertEqual(fields[name]['value'], value)
+                self.assertEqual(fields[name]['sources'], ['Registered FIR ' + self.registration['id']])
+        self.assertEqual(fields['arrest_status']['value'], '')
 
     def test_missing_records_leave_empty_fields_and_gaps(self):
         self.graph()
