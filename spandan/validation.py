@@ -5,7 +5,7 @@ import unicodedata
 import regex
 
 from .intake import MAX_PASSAGE, script_spans
-from .models import (PROMPT_VERSION, Frames, Language, ModelError, Review, Translation, models_available,
+from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, Review, Translation, models_available,
                      single_model)
 from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, value_anchors
 
@@ -383,7 +383,10 @@ class Validator:
             item = {'number': attempt, 'checks': [], 'calls': [], 'translations': {}, 'frames': {}}
             record['attempts'].append(item)
             try:
-                verdict, slot, reason = self._write(passage, source, context, item, record, feedback)
+                verdict, slot, reason = self._write(passage, source, context, item, record, feedback, masker)
+            except ModelOutputLimit:
+                verdict, slot, reason = 'clarify', 'length', 'The model could not finish the passage at a safe sentence boundary.'
+                _layer(item, 'Runtime', _check('Translation length', False, reason, slot))
             except ModelError as error:
                 verdict, slot, reason = 'retry', 'service', str(error)
                 _layer(item, 'Runtime', _check('Local inference', False, reason, slot))
@@ -532,7 +535,7 @@ class Validator:
                                             'record what the person actually said.')
         return 'pass', 'statement', 'Every required layer passed.'
 
-    def _write(self, passage, source, context, item, record, feedback):
+    def _write(self, passage, source, context, item, record, feedback, masker):
         if len(passage['effective_source']) > MAX_PASSAGE:
             return 'clarify', 'length', 'The passage exceeds the supported verification window.'
         if TOKEN.search(passage['effective_source']):
@@ -565,9 +568,28 @@ class Validator:
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
             data = {'id': passage['id'], 'source': source, 'language': label,
                     'language_code': language.language, 'retry_feedback': feedback}
-            translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT, data,
-                                           Translation, trace, models, 900)
-            item['translation_method'] = 'Model A'
+            try:
+                translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT, data,
+                                               Translation, trace, models, 900)
+                item['translation_method'] = 'Model A'
+            except ModelOutputLimit:
+                original = passage['effective_source']
+                boundaries = [m.end() for m in regex.finditer(r'(?<=[।!?])\s+', original)
+                              if 30 <= m.end() <= len(original) - 30]
+                if not boundaries:
+                    raise
+                split = min(boundaries, key=lambda offset: abs(offset - len(original) / 2))
+                parts = [masker.mask(original[:split]), masker.mask(original[split:])]
+                if ''.join(parts) != source:
+                    raise
+                translated = [self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT,
+                                               {**data, 'source': part}, Translation, trace, models, 900)
+                              for part in parts]
+                if any(part.id != passage['id'] for part in translated):
+                    return 'clarify', 'statement', 'A translation part could not be matched to the original passage.'
+                translation = Translation(id=passage['id'], english=' '.join(part.english for part in translated))
+                item['translation_method'] = 'Model A with sentence split after output limit'
+                item['effective_source_spans'] = [[0, split], [split, len(original)]]
 
         item['translations'] = {'A': _tidy(translation.english)}
         l0 = [_check(f'Path A · {check["name"]}', check['ok'], check['detail'], check['slot'],

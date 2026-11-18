@@ -5,7 +5,11 @@ into a reviewed FIR and police report. Local models translate, extract and
 check the evidence. A LangGraph pipeline moves each case through its stages
 and stops wherever an officer has to decide.
 
-**v2** (this branch; see [docs/VERSIONS.md](docs/VERSIONS.md) for every version, what changed and what it measured):
+**v3** adds the bilingual case view, actionable review blockers, and exact-version report printing.
+See [v3 workflow repairs](docs/V3_WORKFLOW_REPAIRS.md) for the changes, migration, and verification,
+and [version history](docs/VERSIONS.md) for earlier pipeline measurements.
+
+The fast brief introduced in v2 is still the first step:
 the moment an FIR or chargesheet arrives, a rules-only `brief` node reads its form header (crime number, sections
 with KB punishment and classification, complainant, accused, time and place, officers, vehicles), with the source
 quote for every field, an investigation checklist, consistency checks and links to other cases. The models then work

@@ -30,6 +30,10 @@ class ModelError(RuntimeError):
     pass
 
 
+class ModelOutputLimit(ModelError):
+    """The inference engine exhausted the response budget."""
+
+
 class ResponseCache:
     """Exact-request cache for local model answers (v2).
 
@@ -220,6 +224,8 @@ class LocalModels:
             response.raise_for_status()
             body = response.json()
             record['response_hash'] = digest(body.get('message', {}))
+            if body.get('done_reason') == 'length':
+                raise ModelOutputLimit(f'{role} exhausted its response budget.')
             if body.get('done') is not True or body.get('done_reason') != 'stop':
                 raise ModelError(f'{role} returned an incomplete result.')
             result = schema.model_validate_json(body['message']['content'])

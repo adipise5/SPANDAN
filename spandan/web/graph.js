@@ -245,7 +245,7 @@ function sources(graph) {
     '<form data-form="witness"><input type="hidden" name="parent_case" value="' + safe(graph.case.id) + '">' +
     '<label class="field">Witness name or reference<input name="reporter" maxlength="100" required></label>' +
     '<label class="field">Statement document or photo<input name="file" type="file" accept="' + complaintFileTypes + '" required></label>' +
-    sourceLanguageControl() +
+    sourceLanguageControl() + statementDateControl() +
     '<div class="field-grid"><label class="field">Can you ask the witness questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
     '<option value="deferred">No, follow up later</option></select></label><label class="field">Language for follow-up questions' +
     '<select name="officer_language"><option value="en">English</option><option value="hi">हिन्दी</option>' +

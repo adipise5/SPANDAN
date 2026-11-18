@@ -350,6 +350,7 @@ def build(snapshot):
     entities, entity_links = _entities(snapshot, active)
     lanes = {s['id']: {'id': s['id'], 'document_id': s['id'], 'label': s['reporter'], 'kind': s.get('kind', 'source')}
              for s in snapshot['statements']}
+    statement_dates = {s['id']: s.get('statement_date') for s in snapshot['statements']}
     for claim in active:
         if claim['kind'] not in EVENT_KINDS:
             continue
@@ -366,7 +367,8 @@ def build(snapshot):
                        'object': claim['object'], 'object_id': claim.get('object_id'), 'place': claim['place'],
                        'polarity': claim['polarity'], 'evidentiality': claim['evidentiality'],
                        'amount': claim['amounts'],
-                       'time': normalize_time(claim['time'], evidence['received_at']),
+                       'time': normalize_time(claim['time'], statement_dates.get(claim['document_id'])
+                                              if claim['evidentiality'] == 'direct' else None),
                        'english': evidence['english'], 'source_start': evidence['start'],
                        'quote_start': claim['quote_start'], 'quote_end': claim['quote_end']})
     links = _links(events)

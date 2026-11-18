@@ -105,9 +105,25 @@ def context(conn, case_id):
                      [(item['id'], item['impact']['id'] if item['impact'] else None) for item in updates]]
     if follow_up:
         version_parts.append([item['id'] for item in follow_up])
+    supplement = get_record(conn, case_id, 'report_checklist:' + registered['id']) if registered else None
+    if supplement:
+        version_parts.append(supplement['id'])
     version = digest(version_parts)
     return {'graph': graph, 'registration': registered, 'plan': plan, 'steps': steps,
-            'evidence': evidence, 'updates': updates, 'court_follow_up': follow_up, 'version': version}
+            'evidence': evidence, 'updates': updates, 'court_follow_up': follow_up, 'version': version,
+            'checklist_supplement': supplement}
+
+
+def pinned_matrix(draft, findings=None):
+    evidence = {f['provision']['id']: f for f in
+                (draft.get('section_evidence', []) if findings is None else findings)}
+    matrix = {}
+    for section in draft['sections']:
+        key = section['provision']['id']
+        checklist = {key, *section['schedule'].get('checklist_provisions', [])}
+        matrix[key] = [entry['rule'] for entry in evidence.get(key, {}).get('elements', [])
+                       if entry['rule']['provision'] in checklist]
+    return matrix
 
 
 def config(state, kb):
@@ -130,14 +146,11 @@ def config(state, kb):
         raise HTTPException(409, 'Configure one approved police-report template for this jurisdiction.')
     sections = registration['frozen_draft']['sections']
     # The filed baseline supplies the approved section list. Impact findings do not silently add sections.
-    matrix = {}
-    for section in sections:
-        key = section['provision']['id']
-        checklist = {key, *section['schedule'].get('checklist_provisions', [])}
-        # The legal section evidence saved with the FIR pins the checklist used for that offence.
-        findings = {f['provision']['id']: f for f in registration['frozen_draft'].get('section_evidence', [])}
-        matrix[key] = [entry['rule'] for entry in findings.get(key, {}).get('elements', [])
-                       if entry['rule']['provision'] in checklist]
+    matrix = pinned_matrix(registration['frozen_draft'])
+    supplement = state.get('checklist_supplement')
+    if supplement and supplement['kb_digest'] == fingerprint:
+        matrix.update({key: rows for key, rows in supplement['matrix'].items()
+                       if key in matrix and not matrix[key]})
     element_ids = {row['id'] for rows in matrix.values() for row in rows}
     requirements = [row for row in tables['procedure/evidence_requirements.jsonl']
                     if row['status'] == 'approved' and active(row, day)
@@ -148,7 +161,7 @@ def config(state, kb):
         'sections': sections, 'matrix': matrix, 'requirements': requirements}
 
 
-def readiness(state, rules, body):
+def readiness(state, rules, body, *, details=None):
     claims = cleared(state['graph'])
     all_claims = {item['id']: item for item in state['graph']['claims']}
     evidence = {item['id']: item for item in state['evidence']}
@@ -187,11 +200,11 @@ def readiness(state, rules, body):
         if step['rule']['mandatory'] and step['applicability'] != 'does_not_apply' and (
                 step['applicability'] != 'applies' or (step['latest'] or {}).get('status') != 'complete'):
             investigation.append('Resolve mandatory step: ' + step['rule']['step'])
-    if state['graph']['pending'] or any(not c['handoff'] and c.get('disposition') != 'other_account_preserved'
-                                      for c in state['graph']['claims']) or any(
-        not i.get('decision') or i['decision']['action'] == 'unresolved' for i in state['graph']['issues']
-    ):
+    evidence_blockers = report_evidence_blockers(state['graph'])
+    if evidence_blockers:
         investigation.append('Resolve outstanding intake and claim review.')
+        if details is not None:
+            details.extend(evidence_blockers)
     known_updates = {item['id'] for item in state['updates']}
     if body.impact_dispositions.keys() - known_updates:
         raise HTTPException(422, 'Impact notes must refer to case updates.')
@@ -244,11 +257,112 @@ def readiness(state, rules, body):
         row = supplied.get(key)
         if not row or (body.disposition == 'charge_sheet' and row.status != 'supported'):
             assessment.append('Resolve ' + ' / '.join(key))
+    if details is not None:
+        if not state['plan']:
+            details.append({'code': 'plan_missing', 'message': 'Create the investigation plan.',
+                            'view': 'investigation', 'target': '', 'role': 'officer'})
+        for step in state['steps']:
+            message = 'Resolve mandatory step: ' + step['rule']['step']
+            if message in investigation:
+                details.append({'code': 'investigation_step', 'message': message, 'view': 'investigation',
+                                'target': step['id'], 'role': 'officer'})
+        for item in state['updates']:
+            if not item['impact'] or item['impact']['status'] == 'verification_pending' or (
+                    item['kind'] == 'statement' and item['impact']['graph_version'] != state['graph']['version']):
+                details.append({'code': 'impact_pending', 'message': 'Check what changed after this case update.',
+                                'view': 'investigation', 'target': 'update-' + item['id'], 'role': 'officer'})
+        for field in rules['template']['report_template']['fields']:
+            message = 'Fill ' + field['label']
+            if message in package:
+                details.append({'code': 'report_field', 'message': message, 'view': 'chargesheet',
+                                'target': field['id'], 'role': 'officer'})
+        for section, rows in rules['matrix'].items():
+            if not rows:
+                details.append({'code': 'checklist_missing', 'view': 'chargesheet', 'target': 'report-checklist',
+                                'role': 'legal', 'message': f'The registered FIR has no saved checklist for {section}.'})
+        for key in sorted(expected):
+            row = supplied.get(key)
+            if not row or (body.disposition == 'charge_sheet' and row.status != 'supported'):
+                details.append({'code': 'element_review', 'view': 'chargesheet',
+                                'target': 'element-' + key[2], 'role': 'officer',
+                                'message': f'Complete the element assessment for {key[0]} ({key[1]}).'})
     return {'investigation': investigation, 'package': package, 'assessment': assessment}
+
+
+def report_evidence_blockers(graph):
+    blockers = [
+        {'code': 'service_pending' if item.get('service_pending') else 'passage_' + item['status'],
+         'view': 'case', 'document_id': item['document_id'], 'target': item['passage_id'],
+         'role': 'system' if item.get('service_pending') or item['status'] in
+         ('queued', 'review', 'running', 'claim_queue', 'ocr_pending') else 'officer',
+         'message': item['passage_id'] + (
+             ' could not finish checking. Retry when the local models are ready.' if item.get('service_pending') else
+             ' was left open. Open the passage to review the recorded decision.' if item['status'] == 'unresolved' else
+             ' still needs its text or evidence checks completed.')}
+        for item in graph['pending']
+    ]
+    for kind, items in (
+        ('claim', (c for c in graph['claims'] if not c['handoff'] and
+                   c.get('disposition') != 'other_account_preserved')),
+        ('issue', (i for i in graph['issues'] if not i.get('decision') or i['decision']['action'] == 'unresolved')),
+    ):
+        blockers.extend({'code': kind + '_review', 'view': 'graph', 'target': item['id'], 'role': 'officer',
+                         'message': item.get('name') or 'Review the account at ' + item['passage_id'] + '.'}
+                        for item in items)
+    return blockers
 
 
 def latest(conn, case_id):
     return get_record(conn, case_id, 'police_report')
+
+
+def reconcile_checklist(conn, case_id, state, rules, fingerprint):
+    registration = state['registration']
+    frozen = registration['frozen_draft']
+    missing = [key for key, rows in rules['matrix'].items() if not rows]
+    run = get_record(conn, case_id, 'analysis', frozen.get('run_id')) if frozen.get('run_id') else None
+    if not missing or not run or run.get('kb_digest') != fingerprint:
+        return {}
+    recovered = pinned_matrix(frozen, run.get('findings', []))
+    return {key: recovered[key] for key in missing if recovered[key]}
+
+
+class ChecklistReview(Input):
+    context_version: str = Field(min_length=64, max_length=64)
+    action: Literal['recover', 'request_review'] = 'recover'
+
+
+@router.post('/checklist', status_code=201)
+def save_checklist(request: Request, case_id: str, body: ChecklistReview):
+    if body.action == 'recover':
+        require_approver(request)
+    kb = release(request)
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        state = context(conn, case_id)
+        if body.context_version != state['version']:
+            raise HTTPException(409, 'The case changed. Review the current checklist before saving.')
+        rules = config(state, kb)
+        matrix = reconcile_checklist(conn, case_id, state, rules, kb[1])
+        registration = state['registration']
+        if body.action == 'request_review':
+            sections = [key for key, rows in rules['matrix'].items() if not rows]
+            if not sections:
+                raise HTTPException(409, 'The registered sections already have saved checklists.')
+            kind = 'report_checklist_review:' + registration['id']
+            existing = get_record(conn, case_id, kind)
+            if existing and existing['sections'] == sections:
+                return existing
+            return save(conn, case_id, kind, {'sections': sections, 'registration_id': registration['id'],
+                        'kb_digest': kb[1], 'officer': user(request), 'status': 'requested'})
+        if not matrix:
+            raise HTTPException(409, 'The original section analysis does not contain a recoverable checklist.')
+        previous = state['checklist_supplement'] or {}
+        return save(conn, case_id, 'report_checklist:' + registration['id'], {
+            'registration_id': registration['id'], 'kb_digest': kb[1],
+            'analysis_id': registration['frozen_draft']['run_id'], 'officer': user(request),
+            'matrix': {**previous.get('matrix', {}), **matrix},
+        })
 
 
 def case_suggestions(conn, case_id, state, rules):
@@ -256,6 +370,18 @@ def case_suggestions(conn, case_id, state, rules):
     fields = brief.get('fields', {})
     registration = state['registration']
     frozen = registration['frozen_draft']
+    incident = frozen.get('incident')
+    candidates = cleared(state['graph'])
+    if incident:
+        allowed = set(incident['claim_ids'])
+        for update in state['updates']:
+            impact = update['impact'] or {}
+            if (impact.get('relationship') == 'same_incident' and impact.get('status') != 'verification_pending'
+                    and impact.get('graph_version') == state['graph']['version']
+                    and impact.get('registration_id') == registration['id']):
+                allowed.update(impact.get('claim_ids', []))
+        candidates = {key: value for key, value in candidates.items() if key in allowed}
+    witness_documents = {claim['document_id'] for claim in candidates.values()}
     fir = 'Registered FIR ' + registration['id']
     suggestions = {}
     gaps = {}
@@ -335,11 +461,12 @@ def case_suggestions(conn, case_id, state, rules):
 
     for statement in conn.execute('SELECT document_id, reporter FROM witness_statements '
                                   'WHERE case_id=? ORDER BY rowid', (case_id,)):
-        add('witnesses', statement['reporter'], f"Witness statement {statement['document_id']}")
+        if not incident or statement['document_id'] in witness_documents:
+            add('witnesses', statement['reporter'], f"Witness statement {statement['document_id']}")
     suggestions['persons_acquainted'] = suggestions.get('witnesses', []) + suggestions.get('panch', [])
 
     seen = set()
-    for claim in cleared(state['graph']).values():
+    for claim in candidates.values():
         quote = ' '.join(claim['quote'].split())
         signature = (claim['document_id'], claim['passage_id'], quote, claim['evidentiality'], claim.get('knowledge'))
         if signature in seen:
@@ -436,13 +563,31 @@ def view(request: Request, case_id: str,
         current = latest(conn, case_id)
         approved = get_record(conn, case_id, 'police_report_approval')
         review = review_for(conn, case_id, current['id']) if current else None
-    rules, blocked = None, None
-    if state['registration']:
-        try:
-            rules = config(state, release(request))
-        except HTTPException as error:
-            blocked = error.detail
+        checklist_review = (get_record(conn, case_id, 'report_checklist_review:' + state['registration']['id'])
+                            if state['registration'] else None)
+        rules, blocked = None, None
+        recovery, blockers = {}, []
+        if state['registration']:
+            try:
+                kb = release(request)
+                rules = config(state, kb)
+                recovery = reconcile_checklist(conn, case_id, state, rules, kb[1])
+            except HTTPException as error:
+                blocked = error.detail
+        if current and rules:
+            try:
+                current_readiness = readiness(state, rules, Draft.model_validate(current['input']), details=blockers)
+            except HTTPException as error:
+                current_readiness = None
+                blocked = error.detail
+                blockers = report_evidence_blockers(state['graph'])
+        else:
+            current_readiness = None
+            blockers = report_evidence_blockers(state['graph']) if rules else []
     return {'registered': bool(state['registration']), 'rules': rules, 'blocked': blocked,
+            'blockers': blockers, 'current_readiness': current_readiness,
+            'recoverable_checklists': recovery,
+            'checklist_review': checklist_review,
             'review': review, 'pilot': bool(request.app.state.pilot),
             'context_version': state['version'], 'draft': current, 'approval': approved,
             'claims': [{k: c[k] for k in ('id', 'quote', 'document_id', 'passage_id', 'reporter', 'handoff')}
@@ -514,6 +659,7 @@ def approve(request: Request, case_id: str, body: Approval):
         prior = get_record(conn, case_id, 'police_report_approval')
         if prior and prior['draft_id'] == draft['id']:
             return prior
+        verify_annexures(conn, case_id, draft)
         review = require_review(conn, case_id, draft, bool(request.app.state.pilot))
         return save(conn, case_id, 'police_report_approval', {
             'draft_id': draft['id'], 'draft_digest': digest(draft), 'officer': user(request),
@@ -533,7 +679,7 @@ def print_report(request, case_id, version):
                 approval = None
         else:
             approval = get_record(conn, case_id, 'police_report_approval', version)
-            report = None
+            report = get_record(conn, case_id, 'police_report', version)
         if approval:
             report = approval['report']
         if not report:
@@ -557,6 +703,7 @@ def report_html(report, approval, checksum):
         return '<ul class="chargesheet-source">' + ''.join(f'<li>{escape(item)}</li>' for item in items) + '</ul>'
 
     body = report['input']
+    title = ('Insufficient evidence report' if body.get('disposition') == 'insufficient_evidence' else REPORT_TITLE)
     values = body['fields'].copy()
     references = report.get('field_sources', {}).copy()
     fir = report['fir_reference']
@@ -625,13 +772,21 @@ def report_html(report, approval, checksum):
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{REPORT_TITLE}</title><link rel="stylesheet" href="/assets/style.css"></head>'
+        f'<title>{title}</title><link rel="stylesheet" href="/assets/style.css"></head>'
         '<body class="chargesheet-print"><main><header>'
-        f'<h1>{REPORT_TITLE}</h1><p class="chargesheet-status">{status}</p>'
+        f'<h1>{title}</h1><p class="chargesheet-status">{status}</p>'
         + paragraph(f"Version {report['id']} · {report['kind'].capitalize()} report · {report['created_at']}") +
         paragraph(f"Prepared by {report['officer']}") + approval_details + paragraph(f'Digest (SHA-256) · {checksum}') +
         f'{header}</header><ol class="chargesheet-sections">{"".join(sections)}</ol></main></body></html>'
     )
+
+
+def verify_annexures(conn, case_id, report):
+    for item in report['annexure_index']:
+        row = conn.execute('SELECT original FROM investigation_evidence WHERE case_id=? AND id=?',
+                           (case_id, item['id'])).fetchone()
+        if not row or hashlib.sha256(row['original']).hexdigest() != item['sha256']:
+            raise HTTPException(409, 'An annexure failed its integrity check.')
 
 
 @router.get('/export/{approval_id}')
@@ -643,11 +798,7 @@ def export(request: Request, case_id: str, approval_id: str):
             raise HTTPException(404, 'Approved report not found.')
         if digest(approval['report']) != approval['draft_digest']:
             raise HTTPException(409, 'Report integrity check failed.')
-        for item in approval['report']['annexure_index']:
-            row = conn.execute('SELECT original FROM investigation_evidence WHERE case_id=? AND id=?',
-                               (case_id, item['id'])).fetchone()
-            if not row or hashlib.sha256(row['original']).hexdigest() != item['sha256']:
-                raise HTTPException(409, 'An annexure failed its integrity check.')
+        verify_annexures(conn, case_id, approval['report'])
         save(conn, case_id, 'police_report_export', {'approval_id': approval_id, 'officer': user(request)})
     return JSONResponse(jsonable_encoder(approval), headers={
         'Content-Disposition': 'attachment; filename="spandan-police-report.json"',

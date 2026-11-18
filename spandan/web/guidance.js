@@ -225,7 +225,8 @@ function guidanceView(data, id) {
     if (officer && (data.registration || approved)) {
       actions += '<p><a class="button secondary" href="' + base + '/export" download="spandan-fir.json">Download approved record</a></p>';
     }
-    if (currentDraft && !data.registration && !draft.missing.length) {
+    const gaps = data.report_checklist_gaps || [];
+    if (currentDraft && !data.registration && !draft.missing.length && !(data.mode === 'pilot' && gaps.length)) {
       if (approved && officer) actions += guidanceForm(base, 'register', 'Record registration',
         version + '<label class="field">FIR number<input name="fir_number" maxlength="100" required></label>' +
         '<label class="field">Registration time (local)<input name="registered_at" type="datetime-local" required></label>');
@@ -238,7 +239,9 @@ function guidanceView(data, id) {
       : currentDraft && !draft.missing.length ? '<p class="notice">Ready for approval. An approver checks the draft before registration.</p>'
       : '<p class="notice">Complete the items listed at the end of the draft, then save the review again.</p>';
     output += card(data.registration ? 'Registered FIR · ' + safe(data.registration.fir_number) : 'FIR working draft',
-      standing + values + narrative + guidanceList(draft.missing.map(safe)) + actions);
+      standing + (gaps.length ? '<p class="notice">The saved analysis has no report checklist for ' +
+        safe(gaps.join(', ')) + '. Review the section analysis before approval and registration.</p>' : '') +
+      values + narrative + guidanceList(draft.missing.map(safe)) + actions);
   }
   if (data.registration && officer) {
     output += card('Registration feedback', guidanceForm(base, 'registration-feedback', 'Save note',
@@ -263,6 +266,7 @@ async function submitGuidance(form, data) {
       body.incident_claims = data.getAll('incident_claims');
       body.incident_reason = data.get('incident_reason');
     }
+    return runCaseCommand(form, body, current.data.graph_version);
   } else if (action === 'draft') {
     body.run_id = data.get('run_id');
     body.accepted = [];

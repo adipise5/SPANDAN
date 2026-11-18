@@ -65,7 +65,7 @@ def statement(request: Request, case_id: str, file: UploadFile = File(),
               source_language: UploadLanguage = Form(''),
               officer_language: Literal['en', 'hi', 'gu'] = Form('en'),
               plan_id: str = Form('', max_length=32), step_id: str = Form('', max_length=24),
-              evidence_id: str = Form('', max_length=32)):
+              evidence_id: str = Form('', max_length=32), statement_date: date | None = Form(None)):
     store = request.app.state.store
     data = file.file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
@@ -77,7 +77,7 @@ def statement(request: Request, case_id: str, file: UploadFile = File(),
         raise HTTPException(422, 'Provide both the plan and step identifiers.')
     try:
         scanned_pages = set()
-        blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language)
+        blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language, defer_ocr=True)
         passages = segment(blocks, scanned_pages=scanned_pages)
         if not 1 <= len(passages) <= 250:
             raise IntakeError('A statement must contain between 1 and 250 passages.')
@@ -101,7 +101,8 @@ def statement(request: Request, case_id: str, file: UploadFile = File(),
         })
 
     doc_id = store.create(filename, data, '', 'deferred', officer_language, blocks, passages, case_id,
-                          reporter.strip(), source_language or None, on_create=link)
+                          reporter.strip(), source_language or None, on_create=link,
+                          statement_date=statement_date, defer_ocr=True)
     return {'document_id': doc_id}
 
 
@@ -173,7 +174,11 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
     """Ask the case pipeline to run its assess_impact node for one officer update."""
     pipeline = request.app.state.pipeline
     with request.app.state.store.connection() as conn:
-        snapshot(conn, case_id)
+        graph = snapshot(conn, case_id)
+    if 'Idempotency-Key' in request.headers:
+        from .case_commands import enqueue
+        return enqueue(request, case_id, 'check_impact', graph['version'], update_id=update_id,
+                       body=body.model_dump(), officer=user(request))
     outcome = pipeline.act(pipeline.root(case_id), 'check_impact', update_id=update_id,
                            body=body.model_dump(), officer=user(request), target=case_id)
     if 'error' in outcome:
@@ -184,11 +189,13 @@ def check_impact(request: Request, case_id: str, update_id: str, body: Check):
 
 def run_impact_check(app, case_id, request):
     """The assess_impact pipeline node: recheck the linked incident and compare it with the baseline."""
+    from .case_commands import check_current, finish
     case_id, update_id = request.get('target', case_id), request['update_id']
     body, officer, store = Check(**request['body']), request['officer'], app.store
     with store.connection() as conn:
         conn.execute('BEGIN')
         graph = snapshot(conn, case_id)
+        check_current(conn, app, request, graph['version'])
         update = get_record(conn, case_id, 'officer_update', update_id)
         registration, draft, baseline = reference(conn, case_id)
         plan = current_plan(conn, case_id)
@@ -306,6 +313,7 @@ def run_impact_check(app, case_id, request):
     with store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')
         current = snapshot(conn, case_id)
+        check_current(conn, app, request, current['version'])
         new_registration, new_draft, new_baseline = reference(conn, case_id)
         if (current['version'] != graph['version'] or new_registration != registration
                 or new_draft != draft or new_baseline != baseline or current_plan(conn, case_id) != plan):
@@ -315,9 +323,11 @@ def run_impact_check(app, case_id, request):
             'graph_version', 'registration_id', 'baseline_id', 'relationship', 'reason', 'officer', 'status', 'plan_id',
             'impact_version',
         )) and previous['status'] != 'verification_pending':
+            finish(conn, request.get('id'), {'request_id': request.get('id'), 'record_id': previous['id']})
             return previous
         saved = save(conn, case_id, 'update_impact:' + update_id, result)
         if analysis and not registration and action == 'revise_fir_draft':
             save(conn, case_id, 'analysis', {**analysis, 'officer': officer, 'mode': 'pilot' if incident else 'demo',
                                             'impact_id': saved['id']})
+        finish(conn, request.get('id'), {'request_id': request.get('id'), 'record_id': saved['id']})
         return saved

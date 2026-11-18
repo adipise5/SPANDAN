@@ -30,7 +30,7 @@ function statementForm(base, planId = '', stepId = '', evidence = []) {
       '<input type="hidden" name="step_id" value="' + safe(stepId) + '">' +
       '<label class="field">Reporter name or reference<input name="reporter" maxlength="100" required></label>' +
       '<label class="field">Statement document or photo<input type="file" name="file" accept="' + complaintFileTypes + '" required></label>' +
-      sourceLanguageControl() +
+      sourceLanguageControl() + statementDateControl() +
       (evidence.length ? '<label class="field">Related exhibit<select name="evidence_id"><option value="">No exhibit</option>' +
         evidence.map(item => '<option value="' + safe(item.id) + '">' + safe(item.filename) + '</option>').join('') +
         '</select></label>' : '') +
@@ -53,7 +53,7 @@ function updateCard(update, base, caseId, evidence = []) {
   // v3: name the file and task an attachment belongs to, not just "Evidence attachment".
   const file = evidence.find(item => item.id === update.evidence_id);
   const label = update.reporter ? 'Statement of ' + update.reporter : file ? file.filename + ' (' + file.kind + ')' : 'Evidence attachment';
-  return '<details class="fold"><summary>' + safe(label + ' · ' + status) +
+  return '<details class="fold" id="update-' + safe(update.id) + '"><summary>' + safe(label + ' · ' + status) +
     '</summary><p>' + safe(timestamp(update.created_at) + ' · ' + update.officer) + '</p>' +
     (update.note ? '<p>' + safe(update.note) + '</p>' : '') +
     (update.document_id ? '<p><a href="#case/' + safe(update.document_id) + '">Review statement</a> · ' +
@@ -209,6 +209,8 @@ async function submitInvestigation(form, data) {
   }
   if (action === 'impact') {
     body = {relationship: data.get('relationship'), reason: data.get('reason')};
+    const update = current.data.updates?.find(item => form.dataset.url.endsWith('/' + item.id + '/impact'));
+    return runCaseCommand(form, body, update?.current_graph_version);
   } else if (action === 'step') {
     body = {revision: data.get('revision') || null, status: data.get('status'), note: data.get('note'),
       assignee: data.get('assignee') || null,

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from datetime import datetime
 
 
 def main():
@@ -37,12 +38,13 @@ def main():
     from spandan import models as model_module
     from spandan.app import create_app
 
-    calls = collections.defaultdict(lambda: {'n': 0, 'ms': 0, 'errors': 0})
+    calls = collections.defaultdict(lambda: {'n': 0, 'ms': 0, 'errors': 0, 'cache_hits': 0})
     original_chat = model_module.LocalModels.chat
 
     def counted_chat(self, model, role, instruction, data, schema, trace, models, budget=700):
         start = time.monotonic()
         failed = False
+        traces_before = len(trace)
         try:
             return original_chat(self, model, role, instruction, data, schema, trace, models, budget)
         except Exception:
@@ -53,6 +55,7 @@ def main():
             entry['n'] += 1
             entry['ms'] += round(1000 * (time.monotonic() - start))
             entry['errors'] += failed
+            entry['cache_hits'] += sum(bool(item.get('cached')) for item in trace[traces_before:])
 
     model_module.LocalModels.chat = counted_chat
     try:  # validate the KB before timing (v2 caches it; v1 only reads it at section analysis)
@@ -75,6 +78,8 @@ def main():
                     continue
                 case_id = response.json()['id']
                 first_useful = None
+                reached_gate = False
+                brief, status = None, {}
                 while time.monotonic() - started < args.timeout:
                     time.sleep(2)
                     status = client.get(f'/api/cases/{case_id}/pipeline').json()
@@ -83,20 +88,34 @@ def main():
                         first_useful = time.monotonic() - started
                     if status.get('waiting') and not status.get('running'):
                         overview = client.get(f'/api/cases/{case_id}/overview').json()
-                        if not overview.get('text_queued') and not overview.get('claims_queued') \
-                                and not overview.get('text_translated'):
+                        if not any(overview.get(k) for k in ('text_queued', 'claims_queued', 'text_translated', 'ocr_pending')):
+                            reached_gate = True
                             break
                 elapsed = time.monotonic() - started
                 case = client.get(f'/api/cases/{case_id}').json()
                 graph = client.get(f'/api/cases/{case_id}/graph').json()
                 verdicts = collections.Counter(p.get('status') for p in case['passages'])
-                held = [{'id': p['id'], 'status': p['status'], 'slot': (p.get('result') or {}).get('slot'),
-                         'reason': ((p.get('result') or {}).get('reason') or '')[:160]}
+                held = [{'id': p['id'], 'status': p['status'], 'slot': (p.get('result') or {}).get('slot')}
                         for p in case['passages'] if p['status'] in ('clarify', 'unresolved', 'form')]
                 claim_status = collections.Counter(c['status'] for c in graph.get('claims', []))
+                received = datetime.fromisoformat(case['received_at'])
+                brief_body = brief.json() if brief is not None and brief.status_code == 200 else {}
+                brief_committed = brief_body.get('created_at')
+                with app.state.store.connection() as db:
+                    first_claim = db.execute('''
+                        SELECT MIN(r.created_at) FROM claim_runs r
+                        WHERE r.document_id=? AND EXISTS (
+                            SELECT 1 FROM json_each(r.result, '$.claims') c
+                            WHERE json_extract(c.value, '$.status')='verified')
+                    ''', (case_id,)).fetchone()[0]
                 result = {
-                    'file': path.name, 'seconds_to_gate': round(elapsed, 1),
-                    'seconds_to_first_brief': round(first_useful, 1) if first_useful else None,
+                    'file': path.name, 'timed_out': not reached_gate,
+                    'seconds_to_gate': round(elapsed, 3) if reached_gate else None,
+                    'seconds_to_first_brief': (round((datetime.fromisoformat(brief_committed) - received).total_seconds(), 3)
+                                               if brief_committed else None),
+                    'seconds_to_first_brief_observed': round(first_useful, 3) if first_useful is not None else None,
+                    'seconds_to_first_verified_claim': (round((datetime.fromisoformat(first_claim) - received).total_seconds(), 3)
+                                                       if first_claim else None),
                     'stage': status.get('stage'), 'passages': len(case['passages']),
                     'passage_status': dict(verdicts), 'claims': dict(claim_status),
                     'model_calls': {role: dict(v) for role, v in calls.items()},
@@ -104,10 +123,9 @@ def main():
                     'model_seconds': round(sum(v['ms'] for v in calls.values()) / 1000, 1),
                     'held': held,
                 }
-                if brief.status_code == 200:
-                    body = brief.json()
-                    result['brief_fields'] = sorted(k for k, v in body.get('fields', {}).items() if v)
-                    result['brief_sections'] = [s.get('label') for s in body.get('sections', [])]
+                if brief_body:
+                    result['brief_fields'] = sorted(k for k, v in brief_body.get('fields', {}).items() if v)
+                    result['brief_sections'] = [s.get('label') for s in brief_body.get('sections', [])]
                 results.append(result)
                 print(json.dumps(result, ensure_ascii=False), flush=True)
     out = Path(args.out)

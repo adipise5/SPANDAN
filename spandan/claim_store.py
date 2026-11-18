@@ -1,4 +1,6 @@
 import json
+
+from .claim_time import RELATIVE_DATE
 from uuid import uuid4
 
 from .rules import digest
@@ -62,14 +64,17 @@ def save_batch(store, batch, results):
 
 def case_rows(conn, case_id):
     root = conn.execute('''
-        SELECT d.id, d.filename, d.case_ref, d.received_at, 'Complainant' AS reporter, 'complainant' AS kind
-        FROM documents d WHERE d.id=? AND NOT EXISTS (SELECT 1 FROM witness_statements WHERE document_id=d.id)
+        SELECT d.id, d.filename, d.case_ref, d.received_at, s.statement_date,
+            'Complainant' AS reporter, 'complainant' AS kind
+        FROM documents d LEFT JOIN statement_dates s ON s.document_id=d.id
+        WHERE d.id=? AND NOT EXISTS (SELECT 1 FROM witness_statements WHERE document_id=d.id)
     ''', (case_id,)).fetchone()
     if root is None:
         return None
     witnesses = conn.execute('''
-        SELECT d.id, d.filename, d.case_ref, d.received_at, w.reporter, 'witness' AS kind
-        FROM witness_statements w JOIN documents d ON d.id=w.document_id WHERE w.case_id=? ORDER BY d.rowid
+        SELECT d.id, d.filename, d.case_ref, d.received_at, s.statement_date, w.reporter, 'witness' AS kind
+        FROM witness_statements w JOIN documents d ON d.id=w.document_id
+        LEFT JOIN statement_dates s ON s.document_id=d.id WHERE w.case_id=? ORDER BY d.rowid
     ''', (case_id,)).fetchall()
     passages = conn.execute('''
         SELECT p.document_id, p.id, p.status, p.revision, p.result AS intake, c.result AS extracted
@@ -91,11 +96,20 @@ def case_rows(conn, case_id):
             status = 'claim_queue'
         else:
             status = p['status']
-        pending.append({'document_id': p['document_id'], 'passage_id': p['id'],
-                        'revision': p['revision'], 'status': status})
+        item = {'document_id': p['document_id'], 'passage_id': p['id'], 'revision': p['revision'], 'status': status}
+        if status == 'clarify' and p['intake'] and json.loads(p['intake']).get('slot') == 'service':
+            item['service_pending'] = True
+        pending.append(item)
     audit = [{**json.loads(row['detail']), 'id': row['id'], 'target': row['target'], 'recorded_at': row['created_at']}
              for row in decisions]
-    version = digest([[e['id'] for e in entries], pending, [entry['id'] for entry in audit]])
+    dated = [(row['id'], row['statement_date']) for row in (root, *witnesses) if row['statement_date']]
+    version_inputs = [[e['id'] for e in entries], pending, [entry['id'] for entry in audit]]
+    if dated:
+        version_inputs.append(dated)
+    if any(RELATIVE_DATE.search(claim.get('time') or '') for entry in entries for claim in entry['claims']):
+        # Recheck legacy analyses that may have inferred a relative date from receipt time.
+        version_inputs.append('statement-date-v1')
+    version = digest(version_inputs)
     return {'case': dict(root), 'statements': [dict(row) for row in (root, *witnesses)], 'runs': entries,
             'pending': pending, 'decisions': audit, 'version': version}
 

@@ -4,7 +4,7 @@ const content = document.querySelector('#content');
 const statusIndicator = document.querySelector('#system-status');
 const toast = document.querySelector('#toast');
 const labels = {pass: 'Checked', clarify: 'Needs review', unresolved: 'Left open', running: 'Checking', queued: 'Waiting',
-  review: 'Checking', form: 'In case brief'};
+  review: 'Checking', form: 'In case brief', ocr_pending: 'Waiting for OCR'};
 const layers = {L0: 'Text and format', L1: 'Numbers and key details', L2: 'Agreement in meaning', L3: 'Match with the original'};
 const textCheckNames = {
   'Passage ID and output': 'Text is present', 'English and length': 'English text and length',
@@ -26,6 +26,7 @@ const reviewErrors = {
 const languageNames = new Intl.DisplayNames(['en'], {type: 'language'});
 const documentLanguages = ['en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'ne', 'mai', 'sa', 'sd', 'kok', 'mni', 'brx', 'doi', 'ks', 'sat', 'si', 'mul'];
 let current = {key: '', signature: '', passage: '', draft: false};
+let reportOrigin = null;
 let toastTimer;
 let workspaceSession;
 
@@ -56,6 +57,31 @@ async function request(url, options) {
   return result.json();
 }
 
+async function runCaseCommand(form, body, version) {
+  const payload = JSON.stringify(body);
+  const command = form.caseCommand?.payload === payload && form.caseCommand.version === version ? form.caseCommand :
+    {id: crypto.randomUUID().replaceAll('-', ''), payload, version};
+  form.caseCommand = command;
+  const headers = {'Content-Type': 'application/json', 'Idempotency-Key': command.id};
+  if (version) headers['If-Match'] = version;
+  const job = await request(form.dataset.url, {method: 'POST', headers, body: payload});
+  const button = form.querySelector('button[type=submit]');
+  button.textContent = 'Waiting for checks…';
+  while (form.isConnected) {
+    const status = await request(job.status_url);
+    if (status.status === 'failed') {
+      delete form.caseCommand;
+      throw new Error(status.error.detail);
+    }
+    if (status.status === 'complete') {
+      delete form.caseCommand;
+      return status;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+  return {detached: true};
+}
+
 function notify(message) {
   toast.textContent = message;
   toast.hidden = false;
@@ -65,7 +91,7 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(overview|brief|documents|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  const match = /^#(overview|brief|documents|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/([\w:.-]+))?$/.exec(hash);
   if (hash === '#pipeline') return {key: 'pipeline', view: 'pipeline', passage: ''};
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
@@ -83,6 +109,11 @@ async function refresh(force = false) {
     current.routePassage = passage;
     current.passage = passage;
     current.passageFilter = 'all';
+    current.focusTarget = passage;
+    if (view === 'graph' && /^(claim|issue)-/.test(passage)) {
+      const [type, ...id] = passage.split('-');
+      current.graphSelection = {type, id: id.join('-')};
+    }
   }
   const state = current;
   if (!force && (state.draft || view === 'quality' || (view === 'pipeline' && pipeReplay))) return;
@@ -119,12 +150,14 @@ async function refresh(force = false) {
       view === 'supervision' ? supervisionView(data, key) :
       view === 'quality' ? qualityView(data, key) : caseView(data);
     const rootId = view === 'case' ? data.parent_case || key : key;
+    const backToReport = reportOrigin?.id === rootId && reportOrigin.href === location.hash && view !== 'chargesheet' ?
+      '<p class="actions"><a href="#chargesheet/' + safe(rootId) + '/report-evidence">Back to report readiness</a></p>' : '';
     content.innerHTML = (Array.isArray(data) || key === 'pipeline' ? '' : workspaceSession.principal?.role === 'legal' ?
-      legalCaseNavigation(rootId) : caseNavigation(rootId, view)) + page;
+      legalCaseNavigation(rootId) : caseNavigation(rootId, view)) + backToReport + page;
     if (workspaceSession.principal?.role === 'legal') {
       content.querySelectorAll('form[data-form]').forEach(form => {
         const action = form.dataset.action;
-        if (!['approve', 'expert-audit', 'decision', 'filing', 'follow_up', 'step', 'applicability'].includes(action)) form.remove();
+        if (!['approve', 'checklist', 'expert-audit', 'decision', 'filing', 'follow_up', 'step', 'applicability'].includes(action)) form.remove();
         if (action === 'step') {
           form.querySelectorAll('option').forEach(option => {
             if (['in_progress', 'submitted', 'blocked', 'pending'].includes(option.value)) option.remove();
@@ -135,6 +168,21 @@ async function refresh(force = false) {
     prepareReviewForms();
     fillOfficerName();
     if (keep) restorePlace(keep);
+    if (state.focusTarget) {
+      const target = state.focusTarget;
+      const node = view === 'graph' ? document.getElementById('case-evidence') :
+        document.getElementById(target) || [...content.querySelectorAll('[data-step], [data-field-id]')]
+          .find(element => element.dataset.step === target || element.dataset.fieldId === target);
+      if (node) {
+        if (node.matches('details')) node.open = true;
+        const fold = node.parentElement.closest('details');
+        if (fold) fold.open = true;
+        node.tabIndex = -1;
+        node.focus({preventScroll: true});
+        node.scrollIntoView({block: 'start'});
+      }
+      state.focusTarget = '';
+    }
     content.setAttribute('aria-busy', 'false');
     document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
       caseStages.find(([stage]) => stage === view)?.[1] || 'Cases';
@@ -183,13 +231,18 @@ function uploadCard() {
     '<input name="file" type="file" accept="' + complaintFileTypes + '" multiple required><small>PDF, Word, TXT, JPG or PNG · Up to 10 MB each · ' +
     'select several FIRs or chargesheets to open one case each</small></label>' +
     '<label class="field">Case reference <input name="case_ref" maxlength="100" placeholder="Optional reference"></label>' +
-    sourceLanguageControl() +
+    sourceLanguageControl() + statementDateControl() +
     '<div class="field-grid"><label class="field">Can you ask the complainant questions now?<select name="mode"><option value="live">Yes, they are here</option>' +
     '<option value="deferred">No, follow up later</option></select></label>' +
     '<label class="field">Language for follow-up questions<select name="officer_language"><option value="en">English</option>' +
     '<option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option></select></label></div>' +
     '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Check complaint <span aria-hidden="true">→</span></button>' +
     '</form></div></section>';
+}
+
+function statementDateControl() {
+  return '<label class="field">Date the statement was made <input type="date" name="statement_date">' +
+    '<small>Optional. Use the date the person spoke or wrote, so the app can interpret words like “yesterday”.</small></label>';
 }
 
 function sourceLanguageControl() {
@@ -209,7 +262,8 @@ function dashboard(cases, isNew) {
     '<small>' + safe(item.case_ref || item.brief?.title ? item.filename + ' · ' : '') +
     safe(timestamp(item.received_at)) + ' · ' + item.passed + ' of ' + (item.total - (item.form || 0)) + ' narrative sections checked' +
     (item.form ? ' · ' + item.form + ' form lines in the brief' : '') + '</small></div>' +
-    (item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
+    (workLabels[item.next_work] ? '<span class="status ' + (item.pending ? 'running' : 'clarify') + '">' +
+      safe(workLabels[item.next_work]) + '</span>' : item.review || item.pending ? badge(item.review ? 'clarify' : 'running') :
       '<span class="status pass">Text checked</span>') + '</a>').join('');
   return '<div class="heading"><h1>Cases</h1><a class="button" href="#new">New complaint</a></div>' +
     '<section class="card" aria-label="Case list">' + (rows || '<div class="empty"><h2>No cases yet</h2>' +
@@ -250,13 +304,17 @@ function passageView(doc, p, base) {
   const attempt = result?.attempts?.at(-1);
   const meta = [p.page ? 'Page ' + p.page : '', result?.language && result.slot !== 'language' ?
     (p.language_override ? 'Language confirmed: ' : 'Language detected: ') + languageNames.of(result.language.language) : ''].filter(Boolean);
-  let section = '<section class="card"><div class="card-title"><h2>Section ' + safe(p.id) + ' ' + badge(p.status) + '</h2>' +
+  let section = '<section class="card" id="' + safe(p.id) + '"><div class="card-title"><h2>Section ' + safe(p.id) + ' ' + badge(p.status) + '</h2>' +
     (meta.length ? '<p>' + safe(meta.join(' · ')) + '</p>' : '') + '</div><div class="card-body">' +
     '<div class="comparison">' +
     (p.ocr && ['png', 'jpg', 'jpeg'].includes(doc.format) && workspaceSession.principal?.role !== 'legal' ?
       '<div class="text-panel"><h3>Original image</h3><a href="' + base + '/image" target="_blank" rel="noopener">' +
       '<img class="ocr-image" src="' + base + '/image" alt="Open the original complaint photo at full size"></a></div>' : '') +
-    panel(p.ocr ? 'OCR draft' : 'Original text', p.source || 'No reliable draft was found. Enter the transcription from the original file.') +
+    (p.ocr && doc.format === 'pdf' ?
+      '<div class="text-panel"><h3>Original PDF page</h3><iframe class="doc-frame" title="Original PDF page" src="/api/cases/' +
+      safe(doc.parent_case || doc.id) + '/documents/' + safe(doc.id) + '/file#page=' + safe(p.page) + '"></iframe></div>' : '') +
+    panel(p.ocr ? 'OCR draft' : 'Original text', p.source || (p.status === 'ocr_pending' ?
+      'This page is waiting for local OCR.' : 'No reliable draft was found. Enter the transcription from the original file.')) +
     (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') +
     (p.status !== 'pass' && attempt?.translations?.A && !['clarify', 'unresolved'].includes(p.status) ?
       panel('Draft English · not verified yet', attempt.translations.A) : '') + '</div>';
@@ -325,17 +383,25 @@ function problemView(p, result, attempt) {
   const failed = (attempt.checks || []).filter(check => !check.ok);
   const reasons = [...new Set(failed.map(check => {
     const name = check.name.replace(/^Path [AB] · /, '');
+    if (name === 'Protected values') {
+      const expected = check.expected || {}, observed = check.observed || {};
+      const values = [...new Set([...Object.keys(expected), ...Object.keys(observed)])]
+        .filter(token => (expected[token] || 0) !== (observed[token] || 0))
+        .map(token => result.vault?.[token] || result.glossary?.[token]).filter(Boolean);
+      if (values.length) return 'Compare these protected values in the original and the English: ' +
+        values.slice(0, 5).map(value => '“' + value + '”').join(', ') + '.';
+    }
     return checkProblems[name] || (textCheckNames[name] || name) + ' did not pass.';
   }))];
   const t = attempt.translations || {};
-  const versions = [t.A, t.B].filter(Boolean);
-  const pick = versions.length ? '<div class="comparison versions">' + versions.map((text, i) =>
+  const versions = [t.A, t.B];
+  const pick = versions.some(Boolean) ? '<div class="comparison versions">' + versions.map((text, i) => text ?
     '<div class="text-panel"><h3>English version ' + (i + 1) + ' <small>' + (i ? 'checker model' : 'writer model') + '</small></h3>' +
     '<p dir="auto">' + safe(text) + '</p><button type="button" class="button secondary" data-use-version="' + i +
-    '">This one matches the original</button></div>').join('') + '</div>' : '';
+    '">This one matches the original</button></div>' : '').join('') + '</div>' : '';
   return '<div class="notice problem"><strong>What the checks found</strong>' +
     (reasons.length ? '<ul>' + reasons.map(r => '<li>' + safe(r) + '</li>').join('') + '</ul>' : '') +
-    (versions.length ? '<p>Read the original above, then pick the English that says the same thing, or write the correct ' +
+    (versions.some(Boolean) ? '<p>Read the original above, then pick the English that says the same thing, or write the correct ' +
       'wording in the form below. Your choice is checked again before it is used.</p>' : '') + '</div>' + pick;
 }
 
@@ -368,7 +434,7 @@ function reviewForm(doc, p, base) {
     (transcription ? 'required>' + safe(p.effective_source) + '</textarea><small>Save the full wording you checked against the original.</small>' :
       // v3: always start from the current wording, so the officer edits the section instead of retyping it.
       '>' + safe(p.effective_source) + '</textarea><small>' + (p.result.slot === 'statement'
-        ? 'Edit the wording above, for example remove a title line or finish a sentence.'
+        ? 'Compare with the original. Preserve form labels and copy the wording exactly when it is already correct.'
         : 'Correct only what is wrong (for example write a number or name exactly as on the record). Keep the rest as it is.') +
       '</small>') + '</label>' +
     '<label class="field" data-actions="clarify">Language of this section<select name="language"><option value="">Keep the current language</option>' +
@@ -495,6 +561,7 @@ content.addEventListener('submit', async event => {
   const errorOutput = form.querySelector('.form-error');
   const type = form.dataset.form;
   const data = new FormData(form);
+  if (data.get('statement_date') === '') data.delete('statement_date');
   const originalButton = submit.innerHTML;
   if (type === 'upload' || type === 'witness' || form.dataset.action === 'statement') {
     submit.textContent = 'Reading document…';
@@ -514,12 +581,14 @@ content.addEventListener('submit', async event => {
       await refresh(true);
       notify('Police report record saved.');
     } else if (type === 'investigation') {
-      await submitInvestigation(form, data);
+      const result = await submitInvestigation(form, data);
+      if (result?.detached) return;
       current.draft = false;
       await refresh(true);
       notify('Investigation record saved.');
     } else if (type === 'guidance') {
       const result = await submitGuidance(form, data);
+      if (result?.detached) return;
       current.draft = false;
       await refresh(true);
       notify(result.reason || 'Guidance record saved.');
@@ -529,6 +598,17 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify('Link decision saved.');
+    } else if (type === 'brief-rebuild' || type === 'statement-date') {
+      const body = Object.fromEntries(data);
+      if (type === 'statement-date') {
+        body.statement_date = body.statement_date || null;
+        body.previous_date = body.previous_date || null;
+      }
+      await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)});
+      current.draft = false;
+      await refresh(true);
+      notify(type === 'statement-date' ? 'Statement date saved.' : 'Updated brief saved.');
     } else if (type === 'upload' && form.querySelector('input[type=file]').files.length > 1) {
       // v2: several FIRs or chargesheets at once, one case each. The brief of each is ready within a second.
       const files = [...form.querySelector('input[type=file]').files];
@@ -538,6 +618,7 @@ content.addEventListener('submit', async event => {
         const one = new FormData(form);
         one.set('file', file);
         one.set('case_ref', '');
+        one.delete('statement_date');
         submit.textContent = 'Reading ' + (made + failed.length + 1) + ' of ' + files.length + '…';
         try { await request('/api/cases', {method: 'POST', body: one}); made++; } catch (error) { failed.push(file.name + ': ' + error.message); }
       }
@@ -601,9 +682,13 @@ async function updateStatus() {
   try {
     const status = await request('/api/status');
     statusIndicator.classList.toggle('ready', status.ready);
-    statusIndicator.lastChild.textContent = status.ready ? ' Ready to check' : ' Setup needed';
-    statusIndicator.title = status.ready ? status.models.map(model => model.name).join(', ') :
-      'Run python -m spandan.setup_models and start Ollama.';
+    statusIndicator.lastChild.textContent = status.ready ? ' Ready to check' : ' Local checks unavailable';
+    statusIndicator.title = [
+      ...status.models.map(model => model.name + (model.ready ? ' ready' : ' unavailable')),
+      status.nli ? 'Meaning checker ready' : 'Meaning checker unavailable',
+      status.capabilities?.ocr ? 'OCR installed' : 'Manual transcription available',
+      status.capabilities?.kb_configured ? 'Knowledge base configured' : 'Knowledge base unconfigured',
+    ].join(' · ');
   } catch {
     statusIndicator.classList.remove('ready');
     statusIndicator.lastChild.textContent = ' App offline';
@@ -611,6 +696,10 @@ async function updateStatus() {
 }
 
 window.addEventListener('hashchange', () => refresh(true));
+content.addEventListener('click', event => {
+  const link = event.target.closest('[data-report-blocker]');
+  if (link) reportOrigin = {id: current.key, href: link.hash};
+});
 loadWorkspace();
 setInterval(refresh, 1800);
 setInterval(updateStatus, 12000);

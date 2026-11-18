@@ -194,7 +194,11 @@ def view(request: Request, case_id: str):
                 if (review := json.loads(row['body']))['run_id'] == records['analysis']['id']
             ][:20]
         from .fir_prefill import suggestions
-        records['fir_suggestions'] = suggestions(conn, case_id, graph)  # v3: pre-filled officer fields, with sources
+        incident = (records['analysis'] or {}).get('incident')
+        records['fir_suggestions'] = suggestions(conn, case_id, graph, incident, pilot=bool(request.app.state.pilot))
+        if records['draft']:
+            from .chargesheet import pinned_matrix
+            records['report_checklist_gaps'] = [key for key, rows in pinned_matrix(records['draft']).items() if not rows]
     records['graph_version'] = graph['version']
     records['pending'] = graph['pending']
     records['kb_configured'] = request.app.state.kb_dir is not None
@@ -246,7 +250,11 @@ def run(request: Request, case_id: str, body: Run):
     """Ask the case pipeline to run its analyze_sections node with the officer's incident selection."""
     pipeline = request.app.state.pipeline
     with request.app.state.store.connection() as conn:
-        snapshot(conn, case_id)
+        graph = snapshot(conn, case_id)
+    if 'Idempotency-Key' in request.headers:
+        from .case_commands import enqueue
+        return enqueue(request, case_id, 'analyze', graph['version'], body=body.model_dump(mode='json'),
+                       officer=actor(request, body.officer))
     outcome = pipeline.act(pipeline.root(case_id), 'analyze', body=body.model_dump(mode='json'),
                            officer=actor(request, body.officer), target=case_id)
     if 'error' in outcome:
@@ -257,26 +265,32 @@ def run(request: Request, case_id: str, body: Run):
 
 def run_analysis(state, case_id, request):
     """The analyze_sections pipeline node: retrieve and verify BNS sections for the selected incident."""
+    from .case_commands import check_current, finish
     case_id = request.get('target', case_id)
     body, officer, store = Run(**request['body']), request['officer'], state.store
     with store.connection() as conn:
         conn.execute('BEGIN')
         graph = snapshot(conn, case_id)
+        check_current(conn, state, request, graph['version'])
         registered = bool(get_record(conn, case_id, 'registration'))
     incident = bind_incident(graph, body, officer) if state.pilot else None
     result = analyze(graph, kb_release(state), state.models, body.offence_date,
                      body.exact_sections, body.jurisdiction, incident)
     with store.connection() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        if snapshot(conn, case_id)['version'] != graph['version']:
+        version = snapshot(conn, case_id)['version']
+        check_current(conn, state, request, version)
+        if version != graph['version']:
             raise HTTPException(409, 'Case evidence changed during analysis. Run the checks again.')
         previous = get_record(conn, case_id, 'registration')
         if previous and not registered:
             raise HTTPException(409, 'An FIR was registered during analysis.')
-        return save(conn, case_id, 'analysis', {
+        record = save(conn, case_id, 'analysis', {
             **result, 'officer': officer, 'mode': 'pilot' if incident else 'demo',
             'registered_version': previous['draft_id'] if previous else None,
         })
+        finish(conn, request.get('id'), {'request_id': request.get('id'), 'record_id': record['id']})
+        return record
 
 
 @router.post('/draft', status_code=201)
@@ -333,7 +347,8 @@ def make_draft(request: Request, case_id: str, body: Review):
                       'mode': run.get('mode', 'demo'), 'incident': run.get('incident'),
                       'kb_digest': kb_digest, 'kb_version': run['kb_version'], 'graph_version': graph['version'],
                       'section_review': review,
-                      'section_evidence': [findings[key] for key in dict.fromkeys(body.accepted)],
+                      'section_evidence': [findings[key] for key in dict.fromkeys([*body.accepted, *body.added])
+                                           if key in findings],
                       'claims': [{k: c[k] for k in ('id', 'quote', 'reporter', 'evidentiality', 'polarity',
                                   'certainty', 'kind', 'evidence', 'document_id', 'passage_id')}
                                  for c in graph['claims'] if c['id'] in {i for row in value['narrative'] for i in row['claim_ids']}]})
@@ -361,6 +376,12 @@ def approvable(conn, case_id, body, kb_digest, pilot=False):
         raise HTTPException(409, 'Resolve outstanding intake and claim reviews first.')
     if value['missing']:
         raise HTTPException(409, 'Fill the required FIR fields first.')
+    if pilot:
+        from .chargesheet import pinned_matrix
+        gaps = [key for key, rows in pinned_matrix(value).items() if not rows]
+        if gaps:
+            raise HTTPException(409, 'Save an assessed checklist for each selected section before approval: ' +
+                                ', '.join(gaps))
     return value
 
 

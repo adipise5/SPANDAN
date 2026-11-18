@@ -10,19 +10,19 @@ WORD_DATE = re.compile(rf'\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})
                        rf'({MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?)(?:[,\s]+(\d{{4}}))?\b', re.I)
 CLOCK = re.compile(r'(?<![\d:])(\d{1,2})(?::([0-5]\d))?\s*([ap])\.?m\.?\b|'
                    r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?!\d)', re.I)
+RELATIVE_DATE = re.compile(r'\b(today|yesterday|last night|this morning)\b', re.I)
 
 
-def normalize_time(raw, received_at):
+def normalize_time(raw, statement_date=None):
     if not raw:
         return None
     record = {'text': raw, 'start': None, 'end': None, 'precision': 'unresolved', 'question': None}
     text = raw.casefold()
-    received = datetime.fromisoformat(received_at).astimezone(IST)
     iso = re.search(r'\b(\d{4})-(\d{2})-(\d{2})\b', text)
     numeric = re.search(r'\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b', text)
     named = WORD_DATE.search(text)
     clock = CLOCK.search(text)
-    relative = re.search(r'\b(today|yesterday|last night|this morning)\b', text)
+    relative = RELATIVE_DATE.search(text)
     if len(list(CLOCK.finditer(text))) > 1 or re.search(r'\b(?:from|between)\b.+\b(?:to|and)\b', text):
         return {**record, 'question': 'What date and time range should this event use?'}
     if re.search(r'\b(?:utc|gmt|pst|est)\b|[+-]\d{2}:\d{2}\b', text):
@@ -41,7 +41,13 @@ def normalize_time(raw, received_at):
                 return {**record, 'question': 'Which year did the reporter mean?'}
             day = datetime(int(named[5]), MONTHS[named[2] or named[3]], int(named[1] or named[4])).date()
         elif relative:
-            day = received.date() - timedelta(days=relative[1] in ('yesterday', 'last night'))
+            if not statement_date:
+                return {**record, 'question': 'On what date did the person make this statement?'}
+            anchor = datetime.fromisoformat(statement_date)
+            if anchor.tzinfo:
+                anchor = anchor.astimezone(IST)
+            day = anchor.date() - timedelta(days=relative[1] in ('yesterday', 'last night'))
+            record['reference_date'] = anchor.date().isoformat()
         else:
             return {**record, 'precision': 'undated' if clock else 'unresolved',
                     'question': 'Which date did this happen on?' if clock else 'When did this happen?'}

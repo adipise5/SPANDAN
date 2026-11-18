@@ -7,6 +7,15 @@ const caseStages = [
   ['pipeline', 'Pipeline'],
 ];
 
+const workLabels = {
+  review_text: 'Review text', review_accounts: 'Review accounts', wait_for_checks: 'Running checks',
+  retry_checks: 'Local checks need retry',
+  review_fir: 'Review FIR', start_plan: 'Start investigation plan', work_investigation: 'Continue investigation',
+  prepare_report: 'Prepare report', check_report: 'Check report draft', correct_report: 'Correct report',
+  revisit_report_evidence: 'Report evidence needs review', supervisory_review: 'Supervisory review',
+  court_follow_up: 'Court follow-up',
+};
+
 function caseNavigation(id, view) {
   return '<nav class="case-nav" aria-label="Case navigation">' + caseStages.map(([key, label]) =>
     '<a href="#' + key + '/' + safe(id) + '"' + (key === view ? ' aria-current="page"' : '') +
@@ -53,6 +62,8 @@ function overviewView(data, id) {
       caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open first section')],
     review_accounts: ['Review accounts that need attention', 'Compare the statements and record your decision.',
       caseAction('graph', id, 'Review accounts')],
+    retry_checks: ['Retry local checks', 'Local verification could not finish. Check that the models are ready, then retry.',
+      caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open retry')],
     wait_for_checks: ['The complaint is being checked', 'New results will appear here. You can read the original complaint while you wait.',
       caseAction('case', id, 'Read complaint')],
     review_fir: ['Review sections and prepare the FIR', 'Check the suggested sections and fill any missing FIR details.',
@@ -63,6 +74,9 @@ function overviewView(data, id) {
       caseAction('investigation', id, 'Open investigation')],
     prepare_report: ['Prepare the chargesheet', 'Review how the evidence supports or contradicts each section.',
       caseAction('chargesheet', id, 'Open chargesheet')],
+    revisit_report_evidence: ['Review evidence blocking the report',
+      data.report_evidence_left_open?.length + ' items need a decision before approval.',
+      caseAction('chargesheet', id + '/report-evidence', 'See outstanding evidence')],
     correct_report: ['Review the requested corrections', 'Read the reviewer’s notes, then save a revised report.',
       caseAction('supervision', id, 'Read review notes')],
     supervisory_review: ['Open the supervisory review', 'Check the review decision and what remains before approval.',

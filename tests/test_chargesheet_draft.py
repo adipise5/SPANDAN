@@ -253,3 +253,19 @@ class ChargesheetDraftTests(unittest.TestCase):
         exported = self.client.get(self.url + '/export/' + approval['id'])
         self.assertEqual(exported.status_code, 200, exported.text)
         self.assertEqual(exported.json()['draft_digest'], approval['draft_digest'])
+
+    def test_print_pins_the_saved_draft_id(self):
+        first = self.make_draft(None)
+        with self.store.connection() as conn:
+            later = save(conn, self.case_id, 'police_report', {
+                **{k: v for k, v in first.items() if k not in ('id', 'created_at')},
+                'input': {**first['input'], 'disposition': 'insufficient_evidence', 'conclusion': 'Later revision'},
+            })
+        older = self.client.get(self.url, params={'print_version': first['id']})
+        newer = self.client.get(self.url, params={'print_version': later['id']})
+        self.assertEqual(older.status_code, 200, older.text)
+        self.assertEqual(newer.status_code, 200, newer.text)
+        self.assertIn(first['id'], older.text)
+        self.assertNotIn('Later revision', older.text)
+        self.assertIn('<h1>Insufficient evidence report</h1>', newer.text)
+        self.assertIn('Later revision', newer.text)

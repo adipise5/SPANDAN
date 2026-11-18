@@ -218,7 +218,7 @@ def _ocr(path, language, *, pdf_page=None):
     return text if _readable_ocr(text, language) else ''
 
 
-def extract(filename, data, *, scanned_pages=None, language=''):
+def extract(filename, data, *, scanned_pages=None, language='', defer_ocr=False):
     """Return extracted text blocks and their source page, if available."""
     suffix = Path(filename).suffix.lower()
     # Real files are often renamed: trust the content signature over the extension.
@@ -240,13 +240,15 @@ def extract(filename, data, *, scanned_pages=None, language=''):
                 if contents is not None and len(contents.get_data()) > 8 * 1024 * 1024:
                     raise IntakeError(f'PDF page {index} has an oversized content stream.')
                 block = page.extract_text() or ''
-                if not regex.search(r'\p{L}', block):
+                sparse = len(regex.findall(r'\p{L}', block)) < 40
+                image_page = sparse and bool(page.images.keys())
+                if image_page or not regex.search(r'\p{L}', block):
                     if scanned_pages is None:
                         raise IntakeError(f'PDF page {index} has no extractable typed text. Use a text-based PDF or Word file.')
                     scanned_pages.add(index)
                     block = ''
                 blocks.append((index, block))
-            if scanned_pages:
+            if scanned_pages and not defer_ocr:
                 with tempfile.TemporaryDirectory(prefix='spandan-scan-') as folder:
                     source = Path(folder) / 'source.pdf'
                     source.write_bytes(data)
@@ -257,11 +259,8 @@ def extract(filename, data, *, scanned_pages=None, language=''):
         elif suffix in IMAGE_SIGNATURES and scanned_pages is not None:
             if not data.startswith(IMAGE_SIGNATURES[suffix]):
                 raise IntakeError('The file contents do not match the image format.')
-            with tempfile.TemporaryDirectory(prefix='spandan-image-') as folder:
-                source = Path(folder) / ('source' + suffix)
-                source.write_bytes(data)
-                scanned_pages.add(1)
-                blocks = [(1, _ocr(source, language))]
+            scanned_pages.add(1)
+            blocks = [(1, '' if defer_ocr else ocr_page(filename, data, 1, language))]
         elif suffix == '.docx':
             blocks = [(None, _docx(data))]
         elif suffix == '.doc':
@@ -282,6 +281,14 @@ def extract(filename, data, *, scanned_pages=None, language=''):
     if regex.search(r'[\x00\ufffd\p{Co}]', joined):
         raise IntakeError('The document contains unreadable glyphs. Re-export it with an embedded Unicode text layer.')
     return blocks
+
+
+def ocr_page(filename, data, page, language):
+    suffix = Path(filename).suffix.lower()
+    with tempfile.TemporaryDirectory(prefix='spandan-ocr-') as folder:
+        source = Path(folder) / ('source' + suffix)
+        source.write_bytes(data)
+        return _ocr(source, language, pdf_page=page if suffix == '.pdf' else None)
 
 
 def normalize(text):

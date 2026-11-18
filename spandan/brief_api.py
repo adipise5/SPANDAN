@@ -16,27 +16,56 @@ from .store import encode
 router = APIRouter(prefix='/api/cases/{case_id}')
 
 
-def make_brief(store, case_id, kb=None):
+def make_brief(store, case_id, kb=None, *, preview=False, previous_id=None):
     """Build and save the brief for a case's complaint, and mark the passages it captures as form lines."""
     try:
         tables = kb() if kb else {}
     except Exception:
         tables = {}  # no KB or a KB that failed validation: the brief still reads the form
     with store.connection() as conn:
+        conn.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+        previous = get_record(conn, case_id, 'case_brief')
+        if previous_id is not None and (not previous or previous['id'] != previous_id):
+            raise HTTPException(409, 'The brief changed. Preview the current brief again.')
         doc = conn.execute('SELECT filename, source_text FROM documents WHERE id=?', (case_id,)).fetchone()
+        if doc is None:
+            raise HTTPException(404, 'Document not found.')
         passages = [dict(row) for row in conn.execute(
             'SELECT id, start, end, source, status FROM passages WHERE document_id=? ORDER BY ordinal', (case_id,))]
         brief = build_brief(doc['source_text'], doc['filename'], passages, tables)
-        skip = {pid: reason for pid, reason in brief['skip'].items()
-                if any(p['id'] == pid and p['status'] == 'queued' for p in passages)}
+        status = {p['id']: p['status'] for p in passages}
+        skip = {pid: reason for pid, reason in brief['skip'].items() if status[pid] in ('queued', 'form')}
+        reopened = [pid for pid, state in status.items() if state == 'form' and pid not in skip]
         brief['skip'] = skip
-        for pid, reason in skip.items():
-            conn.execute("UPDATE passages SET status='form', result=? WHERE document_id=? AND id=? AND status='queued'",
-                         (encode({'verdict': 'form', 'reason': reason, 'attempts': []}), case_id, pid))
         brief['field_count'] = sum(1 for key, value in brief['fields'].items()
                                    if value and key not in ('kind', 'header_end'))
         brief['links'] = link_keys(brief)
+        if preview:
+            return {'previous_id': previous['id'] if previous else None, 'reopen': reopened,
+                    'form': [pid for pid in skip if status[pid] == 'queued'], 'brief': brief}
+        for pid, reason in skip.items():
+            conn.execute("UPDATE passages SET status='form', result=? WHERE document_id=? AND id=? AND status='queued'",
+                         (encode({'verdict': 'form', 'reason': reason, 'attempts': []}), case_id, pid))
+        for pid in reopened:
+            conn.execute("UPDATE passages SET status='queued', result=NULL WHERE document_id=? AND id=? AND status='form'",
+                         (case_id, pid))
         return save(conn, case_id, 'case_brief', brief)
+
+
+class BriefRevision(BaseModel):
+    previous_id: str = Field(min_length=32, max_length=32)
+
+
+@router.get('/brief/preview')
+def preview_brief(request: Request, case_id: str):
+    state = request.app.state
+    return make_brief(state.store, case_id, state.pipeline.context.kb, preview=True)
+
+
+@router.post('/brief/rebuild', status_code=201)
+def rebuild_brief(request: Request, case_id: str, body: BriefRevision):
+    state = request.app.state
+    return make_brief(state.store, case_id, state.pipeline.context.kb, previous_id=body.previous_id)
 
 
 def _vehicle_passages(brief):
@@ -70,7 +99,7 @@ def linked_cases(conn, case_id, brief, principal=None):
             fields = other.get('fields', {})
             there = _vehicle_passages(other)
             decision = conn.execute(
-                "SELECT body, created_at FROM guidance_records WHERE case_id=? AND kind='link_decision' AND "
+                "SELECT id, body, created_at FROM guidance_records WHERE case_id=? AND kind='link_decision' AND "
                 "json_extract(body, '$.other_case')=? ORDER BY rowid DESC LIMIT 1", (case_id, row['case_id'])).fetchone()
             found[row['case_id']] = {
                 'case_id': row['case_id'], 'title': row['case_ref'] or (fields.get('crime_number') or {}).get('value')
@@ -83,7 +112,8 @@ def linked_cases(conn, case_id, brief, principal=None):
                             'quote_here': next((v['quote'] for v in brief['fields'].get('vehicles', []) if v['value'] == value), None),
                             'quote_there': next((v['quote'] for v in fields.get('vehicles', []) if v['value'] == value), None)}
                            for kind, value in sorted(shared)],
-                'decision': {**json.loads(decision['body']), 'created_at': decision['created_at']} if decision else None}
+                'decision': {**json.loads(decision['body']), 'id': decision['id'],
+                             'created_at': decision['created_at']} if decision else None}
     return list(found.values())
 
 
@@ -93,6 +123,7 @@ class LinkDecision(BaseModel):
     officer: str = Field(min_length=1, max_length=100)
     relevance: Literal['follow_up', 'not_relevant', 'undecided']
     reason: str = Field(min_length=1, max_length=1000)
+    previous_id: str | None = Field(default=None, min_length=32, max_length=32)
 
 
 @router.post('/links', status_code=201)
@@ -105,8 +136,12 @@ def decide_link(request: Request, case_id: str, body: LinkDecision):
         if principal is not None and not can_open_case(conn, body.other_case, principal):
             raise HTTPException(404, 'Linked case not found.')
         brief = get_record(conn, case_id, 'case_brief')
-        if brief is None or body.other_case not in {link['case_id'] for link in linked_cases(conn, case_id, brief, principal)}:
+        match = next((link for link in linked_cases(conn, case_id, brief or {}, principal)
+                      if link['case_id'] == body.other_case), None)
+        if not match:
             raise HTTPException(404, 'These cases do not share an identifier.')
+        if (match['decision'] or {}).get('id') != body.previous_id:
+            raise HTTPException(409, 'The link decision changed. Reopen the brief before recording another decision.')
         return save(conn, case_id, 'link_decision', {**body.model_dump(),
                     'officer': principal['id'] if principal else body.officer})
 
@@ -117,10 +152,9 @@ def get_brief(request: Request, case_id: str):
         brief = get_record(conn, case_id, 'case_brief')
         if brief is None:
             raise HTTPException(404, 'The case brief is not ready yet.')
-    if brief.get('version') != BRIEF_VERSION:
-        # v3: a brief read by older patterns is read again. Only passages still queued can become form lines, so
-        # work already done on the text is kept.
-        brief = make_brief(request.app.state.store, case_id, request.app.state.pipeline.context.kb)
+    brief['can_rebuild'] = brief.get('version') != BRIEF_VERSION
+    if brief['kind'] not in ('fir', 'chargesheet'):
+        brief['missing'] = []
     with request.app.state.store.connection() as conn:
         principal = request.state.principal if request.app.state.pilot else None
         brief['linked'] = linked_cases(conn, case_id, brief, principal)

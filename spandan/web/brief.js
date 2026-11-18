@@ -5,7 +5,7 @@
 function personLine(person) {
   if (!person) return '';
   const extra = [person.rank || '', person.age ? person.age + ' yrs' : '', person.badge ? 'badge ' + person.badge : '',
-    person.mobile ? 'mob. ' + person.mobile : '', person.wanted ? 'absconding' : ''].filter(Boolean).join(' · ');
+    person.mobile ? 'mob. ' + person.mobile : '', person.occupation, person.wanted ? 'absconding' : ''].filter(Boolean).join(' · ');
   return '<span class="person"><strong>' + safe(person.name_latin || person.name) + '</strong> <span dir="auto" lang="gu">' +
     safe(person.name) + '</span>' + (extra ? '<small>' + safe(extra) + '</small>' : '') +
     (person.address ? '<small dir="auto">' + safe(person.address) + '</small>' : '') + '</span>';
@@ -39,6 +39,7 @@ function linkedCasesView(brief, id) {
         safe(d.officer + ': ' + d.reason) + ' <small>' + safe(timestamp(d.created_at)) + '</small></p>' : '') +
       '<details class="fold"><summary>' + (d ? 'Change the decision' : 'Record whether this link matters') + '</summary>' +
       '<form data-form="link" data-url="/api/cases/' + safe(id) + '/links" data-other="' + safe(link.case_id) + '">' +
+      (d ? hiddenInput('previous_id', d.id) : '') +
       '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
         '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
       '<label class="field">Does it warrant follow-up?<select name="relevance"><option value="follow_up">Yes, follow up</option>' +
@@ -86,7 +87,9 @@ function briefView(brief, id, compact = false) {
     'source text it came from, or use its source link to open the exact line.' +
     (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') +
     (compact ? ' <a href="#brief/' + safe(id) + '">Read the whole case in English →</a>' : '') + '</p></div>' +
-    '<div class="card-body"><dl class="brief-grid">' +
+    '<div class="card-body">' + (brief.can_rebuild ? '<details class="fold"><summary>Review updated form extraction</summary>' +
+      '<button type="button" class="button secondary" data-brief-preview="' + safe(id) + '">Preview changes</button>' +
+      '<div role="status" data-brief-preview-result></div></details>' : '') + '<dl class="brief-grid">' +
     briefRow('Crime no.', safe(val('crime_number')), f.crime_number, 'crime_number') +
     briefRow('Chargesheet no.', safe(val('chargesheet_number')), f.chargesheet_number) +
     briefRow('Police station', f.police_station ? safe(f.police_station.latin) + ' <span dir="auto">' +
@@ -122,3 +125,21 @@ function briefView(brief, id, compact = false) {
       '<a href="#case/' + safe(id) + '">Open the text</a> to send any of them for translation.</p>' : '') +
     '</div></section>';
 }
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-brief-preview]');
+  if (!button) return;
+  const base = '/api/cases/' + button.dataset.briefPreview + '/brief';
+  const output = button.parentElement.querySelector('[data-brief-preview-result]');
+  try {
+    const result = await request(base + '/preview');
+    output.innerHTML = '<p>' + safe(result.brief.field_count) + ' fields in the preview. ' +
+      safe(result.reopen.length ? 'Send back for checking: ' + result.reopen.join(', ') + '.' :
+        'No previously skipped passages need to be reopened.') + '</p>' +
+      '<form data-form="brief-rebuild" data-url="' + safe(base) + '/rebuild">' +
+      hiddenInput('previous_id', result.previous_id) + '<p class="form-error" role="alert" hidden></p>' +
+      '<button class="button secondary" type="submit">Apply updated brief</button></form>';
+  } catch (error) {
+    output.textContent = error.message;
+  }
+});

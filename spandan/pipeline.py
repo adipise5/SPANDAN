@@ -31,6 +31,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from .claim_store import next_batch, save_batch
+from .case_commands import existing_outcome, finish, install as install_commands, pending
 from .claims import ClaimExtractor, failed_runs
 from .intake import MAX_PASSAGE
 from .rules import Masker
@@ -105,7 +106,7 @@ CLAIM_BATCHES = max(1, int(os.environ.get('SPANDAN_CLAIM_BATCHES', '1')))
 
 def case_summary(conn, case_id):
     """Count what is still open for a case. Used by the router and the case overview."""
-    from .chargesheet import context
+    from .chargesheet import context, report_evidence_blockers
     from .component3_api import get_record, snapshot
     from .investigation import applicability, current_plan, history
 
@@ -122,6 +123,8 @@ def case_summary(conn, case_id):
     # A passage the officer left open (with a reason) does not stop the case: it is excluded from claims, listed as
     # open on the FIR page, and in pilot mode it still blocks FIR approval (component3_api.approvable).
     text = [item for item in graph['pending'] if item['status'] == 'clarify']
+    service = [item for item in text if item.get('service_pending')]
+    text.sort(key=lambda item: item.get('service_pending', False))
     # Escalated claims and issues wait for an officer decision. Once the officer has decided (even 'unresolved', with
     # a reason) the case moves on; in pilot mode FIR approval still refuses open items (component3_api.approvable).
     claims = [item for item in graph['claims'] if item['status'] == 'escalated' and not item.get('decision')
@@ -153,12 +156,18 @@ def case_summary(conn, case_id):
         'received_at': graph['case']['received_at'], 'briefed': briefed,
         'registered': bool(registered), 'fir_number': registered['fir_number'] if registered else None,
         'has_plan': bool(plan), 'has_report': bool(draft),
+        'graph_version': graph['version'],
+        'report_evidence_left_open': (
+            [b for b in report_evidence_blockers(graph) if b['role'] != 'system']
+            if registered and not approved else []),
         'report_approved': approved, 'report_stale': stale,
         'report_review': review['state'] if review else None,
         'text_to_review': len(text), 'first_text_review': text[0] if text else None,
+        'service_to_retry': len(service),
         'claims_to_review': bool(claims or issues),
         'text_queued': sum(item['status'] in ('queued', 'running') for item in graph['pending']),
         'text_translated': sum(item['status'] == 'review' for item in graph['pending']),
+        'ocr_pending': sum(item['status'] == 'ocr_pending' for item in graph['pending']),
         'claims_queued': sum(item['status'] == 'claim_queue' for item in graph['pending']),
         'processing': len(graph['pending']) - len(text),
         'tasks_open': open_steps, 'tasks_required': required,
@@ -196,9 +205,15 @@ def route(summary):
 def next_work(summary):
     """The workspace's 'next action' card, derived from the same route the graph takes."""
     if summary['text_to_review']:
+        if summary.get('service_to_retry') == summary['text_to_review']:
+            return 'retry_checks'
         return 'review_text'
+    if summary.get('ocr_pending'):
+        return 'wait_for_checks'
     stage = route(summary)
     if stage == 'police_report':
+        if summary.get('report_evidence_left_open'):
+            return 'revisit_report_evidence'
         if not summary['has_report']:
             return 'prepare_report'
         if summary['report_review'] == 'returned' and not summary['report_stale']:
@@ -326,14 +341,19 @@ def _action_node(name):
     def node(state: CaseState, runtime: Runtime[Context]):
         request = state.get('request') or {}
         try:
-            record = runtime.context.actions[request['action']](state['case_id'], request)
-            outcome = {'request_id': request.get('id'), 'record_id': record['id']}
+            with runtime.context.store.connection() as conn:
+                outcome = existing_outcome(conn, request)
+            if outcome is None:
+                record = runtime.context.actions[request['action']](state['case_id'], request)
+                outcome = {'request_id': request.get('id'), 'record_id': record['id']}
         except Exception as error:
             status = getattr(error, 'status_code', 500)
             if status == 500:
                 LOGGER.exception('Pipeline action %s failed.', name)
             detail = getattr(error, 'detail', 'The action could not complete.')
             outcome = {'request_id': request.get('id'), 'error': {'status': status, 'detail': detail}}
+        with runtime.context.store.connection() as conn:
+            finish(conn, request.get('id'), outcome)
         return {'stage': name, 'request': None, 'outcome': outcome,
                 'log': _log(name, ok='error' not in outcome, by=request.get('officer'))}
     node.__name__ = name
@@ -389,6 +409,8 @@ class Pipeline:
 
     def __init__(self, store, models, actions, path=None, kb=None):
         self.store = store
+        with store.connection() as conn:
+            install_commands(conn)
         self.stopping = threading.Event()
         self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb,
                                should_yield=self._should_yield, worked=self._worked)
@@ -445,12 +467,14 @@ class Pipeline:
         self.queue.put(case_id)
 
     def act(self, case_id, action, timeout=None, **detail):
+        return self._act(case_id, {'id': uuid4().hex, 'action': action, **detail}, timeout)
+
+    def _act(self, case_id, request, timeout=None):
         """Run an officer-requested AI action inline and return its outcome.
 
         v3: the officer no longer gets "checks are still running": the model worker finishes its current bounded batch
         and yields the case lock, so the action waits for at most one batch."""
         timeout = float(os.environ.get('SPANDAN_ACTION_WAIT', '180')) if timeout is None else timeout
-        request = {'id': uuid4().hex, 'action': action, **detail}
         lock = self.locks[case_id]
         with self.guard:
             self.wanted[case_id] += 1
@@ -554,12 +578,31 @@ class Pipeline:
                 self.queued.discard(case_id)
             try:
                 with self.locks[case_id]:
+                    processed_scan = self.store.process_ocr_page(case_id)
                     self._advance(case_id)
                     yielded = self._model_work_left(case_id)
-                if yielded and not self.stopping.is_set():
+                if (yielded or processed_scan) and not self.stopping.is_set():
                     self.notify(case_id)  # back of the queue: the waiting case or officer action goes first
+                elif not self.stopping.is_set():
+                    self._run_command(case_id)
             except Exception:
                 LOGGER.exception('Case pipeline failed for one case.')
+
+    def _run_command(self, case_id):
+        with self.store.connection() as conn:
+            request = pending(conn, case_id)
+        if not request:
+            return
+        try:
+            outcome = self._act(case_id, request, timeout=0)
+        except Busy:
+            self.notify(case_id)
+            return
+        with self.store.connection() as conn:
+            finish(conn, request['id'], outcome)
+            more = pending(conn, case_id)
+        if more:
+            self.notify(case_id)
 
 
 # ---------------------------------------------------------------- explainer

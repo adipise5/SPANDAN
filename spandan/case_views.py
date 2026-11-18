@@ -5,11 +5,15 @@ only read what the pipeline already stored; nothing here calls a model.
 """
 
 import json
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+
+from .component3_api import Input, save
+from .investigation import user
 
 router = APIRouter(prefix='/api/cases/{case_id}')
 
@@ -24,8 +28,9 @@ def case_documents(conn, case_id):
     if root is None:
         raise HTTPException(404, 'Case not found.')
     rows = conn.execute('''
-        SELECT d.id, d.filename, d.format, d.sha256, d.received_at, length(d.original) AS size, w.reporter
+        SELECT d.id, d.filename, d.format, d.sha256, d.received_at, length(d.original) AS size, w.reporter, s.statement_date
         FROM documents d LEFT JOIN witness_statements w ON w.document_id=d.id
+        LEFT JOIN statement_dates s ON s.document_id=d.id
         WHERE d.id=? OR w.case_id=? ORDER BY (d.id != ?), d.received_at
     ''', (case_id, case_id, case_id)).fetchall()
     return [dict(row) for row in rows]
@@ -80,6 +85,34 @@ def documents(request: Request, case_id: str):
             SELECT id, filename, kind, sha256, acquired_at, source, uploaded_by, uploaded_at, length(original) AS size
             FROM investigation_evidence WHERE case_id=? ORDER BY uploaded_at''', (case_id,))]
     return {'documents': docs, 'evidence': evidence}
+
+
+class StatementDate(Input):
+    statement_date: date | None
+    previous_date: date | None
+
+
+@router.post('/documents/{document_id}/statement-date')
+def update_statement_date(request: Request, case_id: str, document_id: str, body: StatementDate):
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        doc = next((item for item in case_documents(conn, case_id) if item['id'] == document_id), None)
+        if doc is None:
+            raise HTTPException(404, 'Document not found in this case.')
+        expected = body.previous_date.isoformat() if body.previous_date else None
+        value = body.statement_date.isoformat() if body.statement_date else None
+        if doc['statement_date'] != expected:
+            raise HTTPException(409, 'The statement date changed. Reload the document before editing.')
+        if expected == value:
+            return {'statement_date': value}
+        if value:
+            conn.execute('INSERT INTO statement_dates VALUES (?, ?) ON CONFLICT(document_id) '
+                         'DO UPDATE SET statement_date=excluded.statement_date', (document_id, value))
+        else:
+            conn.execute('DELETE FROM statement_dates WHERE document_id=?', (document_id,))
+        save(conn, case_id, 'statement_date_change', {'document_id': document_id, 'previous_date': expected,
+             'statement_date': value, 'officer': user(request)})
+    return {'statement_date': value}
 
 
 @router.get('/documents/{document_id}/file')

@@ -25,11 +25,12 @@ def _person(person):
     return ', '.join(str(p) for p in parts if p)
 
 
-def suggestions(conn, case_id, graph):
+def suggestions(conn, case_id, graph, incident=None, *, pilot=False):
     """{FIR field id: {'value': str, 'source': str}} for the officer-filled FIR fields."""
     brief = get_record(conn, case_id, 'case_brief') or {}
     fields = brief.get('fields', {})
-    claims = list(cleared(graph).values())
+    allowed = set((incident or {}).get('claim_ids', []))
+    claims = [claim for key, claim in cleared(graph).items() if not pilot or key in allowed]
     root = [c for c in claims if c.get('document_id') == case_id]
     text = conn.execute('SELECT source_text FROM documents WHERE id=?', (case_id,)).fetchone()
     text = text[0] if text else ''
@@ -45,6 +46,9 @@ def suggestions(conn, case_id, graph):
     elif m := STATION.search(text):
         put('FIR:FIELD:1', f"{m[1]} Police Station" + (f", {m[2]}" if m[2] else ''), 'complaint text · "' + m[0] + '"')
 
+    if pilot:
+        # Document-wide extracted facts cannot be assigned to a selected incident.
+        fields = {}
     occurred = (fields.get('occurred') or {}).get('value') or {}
     if occurred.get('place_latin') or occurred.get('place'):
         put('FIR:FIELD:6', occurred.get('place_latin') or occurred['place'], 'case brief · place of offence')

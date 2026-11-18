@@ -77,7 +77,8 @@ def allows_case_route(role, method, tail):
         if method == 'POST':
             return tail in (['guidance', 'expert-audit'], ['guidance', 'approve'],
                             ['supervision', 'decision'], ['supervision', 'court-events'],
-                            ['chargesheet', 'approve'], ['quality', 'question'], ['quality', 'feedback']) or (
+                            ['chargesheet', 'approve'], ['chargesheet', 'checklist'],
+                            ['quality', 'question'], ['quality', 'feedback']) or (
                 len(tail) in (5, 6) and tail[:2] == ['investigation', 'plans'] and tail[3] == 'steps'
                 and (len(tail) == 5 or tail[5] == 'applicability'))
     return False

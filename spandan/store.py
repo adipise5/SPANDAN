@@ -28,6 +28,11 @@ class Conflict(ValueError):
     pass
 
 
+def transcription_result(reason):
+    return encode({'verdict': 'clarify', 'slot': 'transcription', 'attempts': [],
+                   'reason': reason, 'question': 'Compare the text with the original before continuing.'})
+
+
 class Store:
     def __init__(self, folder):
         self.folder = Path(folder).resolve()
@@ -44,6 +49,9 @@ class Store:
                 );
                 CREATE TABLE IF NOT EXISTS case_stations (
                     case_id TEXT PRIMARY KEY REFERENCES documents(id), station TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS statement_dates (
+                    document_id TEXT PRIMARY KEY REFERENCES documents(id), statement_date TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS passages (
                     document_id TEXT NOT NULL REFERENCES documents(id), id TEXT NOT NULL,
@@ -112,12 +120,14 @@ class Store:
             conn.execute("UPDATE passages SET status = 'queued' WHERE status = 'running'")
 
     def create(self, filename, data, case_ref, mode, officer_language, blocks, passages, parent=None, reporter=None,
-               source_language=None, owner=None, on_create=None):
+               source_language=None, owner=None, on_create=None, *, statement_date=None, defer_ocr=False):
         doc_id = uuid4().hex
         with self.connection() as conn:
             conn.execute('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (doc_id, case_ref, filename, Path(filename).suffix.lstrip('.').lower(), data,
                           digest(data), now(), '\n\n'.join(block for _, block in blocks), mode, officer_language))
+            if statement_date:
+                conn.execute('INSERT INTO statement_dates VALUES (?, ?)', (doc_id, statement_date.isoformat()))
             if parent:
                 conn.execute('INSERT INTO witness_statements VALUES (?, ?, ?)', (doc_id, parent, reporter))
             elif owner:
@@ -128,14 +138,63 @@ class Store:
                  ocr, status, result)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', [(doc_id, p['id'], index, p['page'], p['start'], p['end'], p['source'], p['normalized'],
-                   source_language, bool(p.get('ocr')), 'clarify' if p.get('ocr') else 'queued',
-                   encode({'verdict': 'clarify', 'slot': 'transcription', 'attempts': [],
-                           'reason': 'The source is a scan or photo and needs transcription review.',
-                           'question': 'Compare the text with the original before continuing.'}) if p.get('ocr') else None)
+                   source_language, bool(p.get('ocr')),
+                   ('ocr_pending' if defer_ocr else 'clarify') if p.get('ocr') else 'queued',
+                   transcription_result('The source is a scan or photo and needs transcription review.')
+                   if p.get('ocr') and not defer_ocr else None)
                   for index, p in enumerate(passages, 1)])
             if on_create:
                 on_create(conn, doc_id)
         return doc_id
+
+    def process_ocr_page(self, case_id):
+        from .intake import MAX_TEXT, ocr_page, segment
+
+        with self.connection() as conn:
+            job = conn.execute('''
+                SELECT p.*, d.filename, d.original FROM passages p JOIN documents d ON d.id=p.document_id
+                WHERE p.status='ocr_pending' AND (d.id=? OR d.id IN (
+                    SELECT document_id FROM witness_statements WHERE case_id=?))
+                ORDER BY d.rowid, p.ordinal LIMIT 1
+            ''', (case_id, case_id)).fetchone()
+        if not job:
+            return False
+        try:
+            text = ocr_page(job['filename'], job['original'], job['page'], job['language_override'] or '')
+        except (ValueError, OSError):
+            text = ''
+        if len(text) > MAX_TEXT:
+            text = ''
+        parts = segment([(job['page'], text or '')], scanned_pages={job['page']})
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT ordinal, revision, status FROM passages WHERE document_id=? AND id=?',
+                               (job['document_id'], job['id'])).fetchone()
+            if not row or row['status'] != 'ocr_pending' or row['revision'] != job['revision']:
+                return True
+            ids = [p['id'] for p in conn.execute('SELECT id FROM passages WHERE document_id=?', (job['document_id'],))]
+            start_id = max(int(key[1:]) for key in ids)
+            remaining = 250 - len(ids)
+            if len(parts) - 1 > remaining:
+                parts = segment([(job['page'], '')], scanned_pages={job['page']})
+            reason = ('Compare the OCR draft with the original page.' if parts[0]['source'] else
+                      'No reliable OCR draft is available. Transcribe the original page.')
+            result = transcription_result(reason)
+            first, *rest = parts
+            conn.execute("UPDATE passages SET source=?, effective_source=?, status='clarify', result=? "
+                         'WHERE document_id=? AND id=?',
+                         (first['source'], first['normalized'], result, job['document_id'], job['id']))
+            if rest:
+                conn.execute('UPDATE passages SET ordinal=ordinal+? WHERE document_id=? AND ordinal>?',
+                             (len(rest), job['document_id'], row['ordinal']))
+                conn.executemany('''
+                    INSERT INTO passages (document_id, id, ordinal, page, start, end, source, effective_source,
+                                          language_override, ocr, status, result)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'clarify', ?)
+                ''', [(job['document_id'], f'H{start_id + i:02d}', row['ordinal'] + i, job['page'],
+                       job['start'], job['end'], part['source'], part['normalized'], job['language_override'], result)
+                      for i, part in enumerate(rest, 1)])
+        return True
 
     def claim(self, case_id):
         """Take the next queued passage of a case (complaint or witness statement) for verification."""
@@ -199,7 +258,7 @@ class Store:
             rows = conn.execute('''
                 SELECT d.id, d.case_ref, d.filename, d.format, d.received_at, d.mode,
                     COUNT(*) AS total, SUM(p.status='pass') AS passed,
-                    SUM(p.status IN ('queued','running','review')) AS pending,
+                    SUM(p.status IN ('queued','running','review','ocr_pending')) AS pending,
                     SUM(p.status IN ('clarify','unresolved')) AS review, SUM(p.status='form') AS form
                 FROM documents d
                 LEFT JOIN witness_statements own ON own.document_id=d.id

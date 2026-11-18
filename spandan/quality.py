@@ -63,6 +63,8 @@ ASK_PROMPT = (
 CITATION = re.compile(r'[\[\]\s]')
 CITATION_IN_TEXT = re.compile(r'\s*\[(?:E\d+[,\s]*)+\]')
 ASK_ENTAILMENT = 0.5  # NLI probability that the cited evidence supports a sentence
+QUESTION_WORDS = frozenset('a an the is are do does did was were who what which when where why how of on '
+                           'in it this that and or to for with by any about tell me case said say'.split())
 
 
 class AnswerSentence(Response):
@@ -77,11 +79,11 @@ class CaseAnswer(Response):
 
 def ask_evidence(graph, question, limit=8):
     """The checked claims most related to the question (word overlap), as numbered evidence for the model."""
-    terms = set(tokens(question))
+    terms = set(tokens(question)) - QUESTION_WORDS
     claims = [c for c in graph['claims'] if c['handoff'] and c.get('quote')]
     overlap = {c['id']: len(terms & set(tokens(c['quote'] + ' ' + (c.get('text') or '')))) for c in claims}
     ranked = sorted(claims, key=lambda c: -overlap[c['id']])
-    chosen = [c for c in ranked if overlap[c['id']]][:limit] or ranked[:limit]
+    chosen = [c for c in ranked if overlap[c['id']]][:limit]
     return [{'id': f'E{n}', 'claim': c['id'], 'quote': c['quote'], 'reporter': c.get('reporter') or 'Complainant',
              'document_id': c['document_id'],
              'passage_id': c['passage_id'], 'polarity': c['polarity'], 'evidentiality': c['evidentiality']}
@@ -93,13 +95,14 @@ def answer_question(models, question, evidence, review):
     if not question.strip():
         return 'unavailable', ['Type a question about the case.'], []
     if not evidence:
-        return 'unavailable', ['There is no checked evidence in this case yet. Finish the complaint and claim '
-                               'review first.'], []
+        return 'unavailable', ['No checked statement in scope matches this question.'], []
     by_id = {item['id']: item for item in evidence}
     try:
         draft = models.chat(models.a, 'Case question', ASK_PROMPT,
-                            {'question': question, 'evidence': [{'id': e['id'], 'speaker': e['reporter'],
-                                                                 'text': e['quote']} for e in evidence]},
+                            {'question': question, 'evidence': [{
+                                'id': e['id'], 'speaker': e['reporter'], 'text': e['quote'],
+                                'evidentiality': e.get('evidentiality'), 'polarity': e.get('polarity'),
+                            } for e in evidence]},
                             CaseAnswer, [], models.inventory(), 600)
         sentences = []
         for sentence in draft.sentences:
@@ -317,7 +320,20 @@ def current_answer(conn, case_id, question, models=None):
     depends on the question and the evidence, not on model output, so feedback can be checked without a model."""
     graph, checks, analysis, steps, report = case_checks(conn, case_id)
     if question.topic == 'ask':
-        evidence = ask_evidence(graph, question.detail)
+        registration = get_record(conn, case_id, 'registration')
+        baseline = registration['frozen_draft'] if registration else analysis or {}
+        incident = baseline.get('incident')
+        if incident:
+            allowed = set(incident['claim_ids'])
+            for item in context(conn, case_id)['updates']:
+                impact = item['impact'] or {}
+                if (impact.get('relationship') == 'same_incident' and impact.get('status') != 'verification_pending'
+                        and impact.get('graph_version') == graph['version']):
+                    allowed.update(impact.get('claim_ids', []))
+            relevant_graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in allowed]}
+        else:
+            relevant_graph = graph
+        evidence = ask_evidence(relevant_graph, question.detail)
         fingerprint = digest([graph['version'], 'ask', question.detail, evidence])
         corrections = _corrections(conn, case_id, fingerprint)
         status, lines, sources = 'pending', [], evidence

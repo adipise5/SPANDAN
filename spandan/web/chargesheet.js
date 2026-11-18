@@ -10,6 +10,16 @@ function reportChecks(draft, stale) {
       (items.length ? guidanceList(items.map(safe)) : '') + '</details>').join('');
 }
 
+function reportBlockerList(blockers, id) {
+  if (!blockers.length) return '';
+  return '<div id="report-evidence"><h3>Actions for this report</h3><ul>' + blockers.map(blocker => {
+    const target = blocker.view === 'graph' ? blocker.code.split('_')[0] + '-' + blocker.target : blocker.target;
+    const label = {system: 'View check', legal: 'Open checklist review'}[blocker.role] || 'Open item';
+    return '<li>' + safe(blocker.message) + ' <a data-report-blocker href="#' + safe(blocker.view) + '/' +
+      safe(blocker.document_id || id) + (target ? '/' + safe(target) : '') + '">' + label + '</a></li>';
+  }).join('') + '</ul></div>';
+}
+
 function reportOptions(items, selected) {
   return items.map(([id, label]) => '<option value="' + safe(id) + '"' +
     (selected.includes(id) ? ' selected' : '') + '>' + safe(label) + '</option>').join('');
@@ -39,7 +49,7 @@ function reportDetail(field, value, entry) {
   const control = field.kind === 'text' ? reportField(label + (field.required ? ' (required for approval)' : ''),
     'value:' + field.id, value, 4000) :
     investigationField(field, value);
-  return '<div data-report-detail>' + control +
+  return '<div data-report-detail data-field-id="' + safe(field.id) + '">' + control +
     '<div class="chargesheet-source" data-report-field-notes>' + reportFieldNotes(entry) + '</div></div>';
 }
 
@@ -64,7 +74,8 @@ function reportElements(data, section, reviews = [], claims, exhibits) {
   exhibits ||= data.evidence.map(e => [e.id, e.filename + ' · ' + e.id]);
   return (data.rules.matrix[section] || []).map(rule => {
     const row = reviews.find(item => item.element === rule.id) || {};
-    return '<details class="fold" data-report-element="' + safe(rule.id) + '"><summary>' +
+    return '<details class="fold" data-field-id="element-' + safe(rule.id) +
+      '" data-report-element="' + safe(rule.id) + '"><summary>' +
       safe(rule.element) + '</summary><p>' + citations(rule) + '</p>' +
       '<label class="field">Assessment<select name="assessment">' + reportOptions([
         ['unresolved', 'Unresolved'], ['supported', 'Supported'], ['contradicted', 'Contradicted'],
@@ -85,7 +96,7 @@ function chargesheetView(data, id) {
   const printLink = (version, label) => '<a class="button secondary" target="_blank" rel="noopener" href="' +
     base + '?print_version=' + safe(version) + '">' + label + '</a>';
   if (draft || data.approval) {
-    page += '<div class="actions">' + (draft && !approved ? printLink('latest', 'Printable draft') : '') +
+    page += '<div class="actions">' + (draft && !approved ? printLink(draft.id, 'Print this draft version') : '') +
       (data.approval ? printLink(data.approval.id, 'Printable approved report') : '') +
       (data.approval && workspaceSession.principal?.role !== 'legal' ?
         '<a class="button secondary" href="' + base + '/export/' + safe(data.approval.id) +
@@ -99,17 +110,34 @@ function chargesheetView(data, id) {
   const review = data.review;
   const reviewAllowsApproval = review?.state === 'recommended' || (!data.pilot && !review);
   const evidence = data.evidence.map(e => [e.id, e.filename + ' · ' + e.kind + ' · ' + e.id]);
-  const hasBlockers = !draft || Object.values(draft.readiness).some(items => items.length);
+  const readiness = data.current_readiness || draft?.readiness;
+  const hasBlockers = !draft || Boolean(data.blocked) || Object.values(readiness).some(items => items.length);
   page += approved && !stale ? nextAction('The report is approved', '', caseAction('supervision', id, 'Open review and court')) :
     nextAction(stale ? 'Review the updated case' : !draft ? 'Prepare the report' :
       hasBlockers ? 'Resolve the items listed below' : reviewAllowsApproval ? 'Review the report for approval' :
         'Send the report for review', '',
     draft && !stale && !hasBlockers && !reviewAllowsApproval ? caseAction('supervision', id, 'Open report review') : '');
   page += '<section class="card"><div class="card-title"><h2>Readiness checks</h2></div><div class="card-body">' +
-    reportChecks(draft, stale) + (review ? '<p>Supervisory review · ' + safe(review.state + ' · ' + review.note) + '</p>' :
+    reportBlockerList(data.blockers || [], id) +
+    (Object.values(data.rules.matrix).some(rows => !rows.length) ?
+      '<div id="report-checklist"><h3>Registered section checklists</h3>' +
+      (Object.keys(data.recoverable_checklists || {}).length ?
+        '<p>The saved FIR analysis contains checklists for ' + safe(Object.keys(data.recoverable_checklists).join(', ')) + '.</p>' +
+        (data.can_approve ? investigationForm(base + '/checklist', 'checklist', 'Save checklist from original analysis',
+          '<input type="hidden" name="context_version" value="' + safe(data.context_version) + '">')
+          .replace('data-form="investigation"', 'data-form="chargesheet"') : '<p>A legal reviewer can record the recovered checklist.</p>') :
+        '<p>The original analysis has no recoverable checklist. This draft requires legal review before approval.</p>') +
+      (data.checklist_review ? '<p>Legal review requested for ' + safe(data.checklist_review.sections.join(', ')) + '.</p>' :
+        investigationForm(base + '/checklist', 'checklist', 'Request checklist review',
+          '<input type="hidden" name="checklist_action" value="request_review">' +
+          '<input type="hidden" name="context_version" value="' + safe(data.context_version) + '">')
+          .replace('data-form="investigation"', 'data-form="chargesheet"')) +
+      '</div>' : '') +
+    reportChecks(draft && {...draft, readiness}, stale) + (data.blocked ? '<p class="notice">' + safe(data.blocked) + '</p>' : '') +
+    (review ? '<p>Supervisory review · ' + safe(review.state + ' · ' + review.note) + '</p>' :
       data.pilot && draft ? '<p>Request a supervisory review before approval.</p>' : '') +
     (draft && !stale && !approved && data.can_approve && reviewAllowsApproval &&
-      Object.values(draft.readiness).every(items => !items.length) ?
+      !hasBlockers ?
       investigationForm(base + '/approve', 'approve', 'Approve this exact report',
         '<input type="hidden" name="draft_id" value="' + safe(draft.id) + '">').replace('data-form="investigation"', 'data-form="chargesheet"') : '') +
     '</div></section>';
@@ -219,6 +247,8 @@ function submitChargesheet(form, data) {
   let body;
   if (form.dataset.action === 'approve') {
     body = {draft_id: data.get('draft_id')};
+  } else if (form.dataset.action === 'checklist') {
+    body = {context_version: data.get('context_version'), action: data.get('checklist_action') || 'recover'};
   } else {
     const fields = (prefix, multiple = false) => Object.fromEntries([...new Set(data.keys())]
       .filter(key => key.startsWith(prefix) && data.get(key)?.trim())

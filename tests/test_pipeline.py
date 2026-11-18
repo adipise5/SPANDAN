@@ -24,6 +24,10 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(route({**OPEN, 'claims_queued': 1}), 'extract_claims')
         self.assertEqual(next_work({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'review_text')
         self.assertEqual(next_work({**OPEN, 'claims_queued': 1}), 'wait_for_checks')
+        service_failure = {**OPEN, 'text_to_review': 1, 'service_to_retry': 1}
+        self.assertEqual(route(service_failure), 'review_text')
+        self.assertEqual(next_work(service_failure), 'retry_checks')
+        self.assertEqual(next_work({**OPEN, 'ocr_pending': 1}), 'wait_for_checks')
 
     def test_lifecycle_order(self):
         steps = [

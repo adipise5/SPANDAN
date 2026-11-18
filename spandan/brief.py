@@ -15,7 +15,7 @@ from collections import Counter
 
 import regex
 
-BRIEF_VERSION = 'brief-v3'
+BRIEF_VERSION = 'brief-v3.1'
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
 
@@ -210,9 +210,11 @@ def _person(chunk):
     age = AGE.search(text)
     mobile = MOBILE.search(text)
     resident = regex.search(r'રહે\.?\s*[:\-]*\s*(.+?)(?=મો\.?\s*નં|$)', text)
+    occupation = regex.search(r'ધંધો\s*[:\-]*\s*([' + GU + r']+)\s*(?=રહે\b|મો\.|$)', text)
     person = {'name': name, 'name_latin': romanize(name) if name else None, 'rank': ' / '.join(ranks) or None,
               'age': int(age[1]) if age else None, 'mobile': mobile[1] if mobile else None,
-              'address': _clean(resident[1]) if resident else None}
+              'address': _clean(resident[1]) if resident else None,
+              'occupation': occupation[1] if occupation else None}
     badge = BADGE.search(text)
     if badge:
         person['badge'] = badge[1]
@@ -317,7 +319,9 @@ def extract_fields(text, filename=''):
                     people.append(person)
         elif not unknown:
             people = [_person(block)]
-        fields['accused'] = _field({'unknown': unknown, 'people': people}, m, 1, text)
+        unknown_label = regex.fullmatch(r'\s*અજાણ્ય[ોાી]\s+(?:ચોર\s+)?ઇસમ\s*', block) if unknown else None
+        fields['accused'] = _field({'unknown': unknown, 'people': people,
+                                    'unknown_label': unknown_label[0].strip() if unknown_label else None}, m, 1, text)
     if m := P['occurred'].search(head):
         chunk = m[1]
         place = PLACE.search(chunk)
@@ -411,8 +415,8 @@ def chargesheet_gaps(fields):
 
 # ---------------------------------------------------------------- triage: which passages need the models
 
-CLOSING = regex.compile(r'લખાવ્યા\s*મુજબ|વાંચી\s*સમજી|સહી\s*કરેલ|^[\s.…_\-]+$|^\s*રૂબરૂ\s*$|^\s*(?:પો\.?\s*સ્ટે\.?|પોલીસ\s*સ્ટેશન)\s*ઓફ[ીિ]'
-                     r'|સાહેદો\s*તપાસમા', regex.M)
+CLOSING = regex.compile(r'(?:[\s.…_\-]+|\s*રૂબરૂ\s*|\s*સહી\s*કરેલ[.\s]*|'
+                        r'\s*એટલી મારી ફરીયાદ હકીકત મારા લખાવ્યા મુજબની બરાબર(?: અને ખરી)? છે[.\s]*)')
 
 
 # v3: header words that are labels or form vocabulary, not facts. What is left of a header line after removing
@@ -426,9 +430,6 @@ FORM_WORDS = regex.compile(r'(?<![' + GU + r'])(?:'
     r'પી\.?\s*એસ\.?\s*આઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|'
     r'વોન્ટેડ|નાસી\s*ગયેલ|નાશી\s*ગયેલ|પકડાયેલ|બી\.?\s*એન\.?\s*એસ\.?|ઇ\.?\s*પી\.?\s*કો\.?|એમ\.?\s*વી\.?|પ્રોહ[ીિ]\S*|'
     r'જુગાર\s*[ધઘ]ારા|ગુજરાત|મોબાઇલ|મોબાઈલ|નંબર|નં\.?|રજી\.?|ગામ|તાલુકો|જિલ્લો|જીલ્લો)(?![' + GU + r'])')
-# A finite verb or first-person word: a header line that says something happened, rather than naming a field.
-NARRATION = regex.compile(r'(?:મેં|હું|અમો|મને|જોયે?લ|જોયું|જણાવે?લ|જણાવ્યું|કહે?લ|કહ્યું|હતો|હતી|હતા|કરે?લ|કર્યું|'
-                          r'ગયે?લ|ગયો|ગઇ|આવે?લ|આવ્યો|ભાગી|મારે?લ|માર્યો|લીધે?લ|લઇ|છે|હોવાનું|હોવાનુ)(?![' + GU + r'])')
 
 
 def _value_strings(value):
@@ -444,23 +445,37 @@ def _value_strings(value):
     return []
 
 
-def residual(body, fields):
+def residual(body, fields, start=None, end=None):
     """The letters of a header passage that no extracted field, label or form word accounts for."""
     text = ascii_digits(body)
     known = set()
+
+    def local(field):
+        offset = field.get('start')
+        return start is None or offset is not None and start < field.get('end', offset + 1) and offset < end
+
     for key, field in fields.items():
-        if isinstance(field, dict) and 'value' in field:
+        if isinstance(field, dict) and 'value' in field and local(field):
             known.update(_value_strings(field['value']))
             if key in ('crime_number', 'police_station'):
                 known.add(field['quote'])
+            if key in ('occurred', 'reported'):
+                for date_value in field['value']['dates']:
+                    year, month, day = date_value.split('-')
+                    for separator in ('/', '-', '.'):
+                        for d in {day, str(int(day))}:
+                            for m in {month, str(int(month))}:
+                                known.add(separator.join((d, m, year)))
+                for clock in field['value']['times']:
+                    known.add(clock.replace(':', '/'))
         elif key == 'sections':
-            known.update(s.get('quote', '') for s in field)
+            known.update(s.get('quote', '') for s in field if local(s))
         elif key == 'vehicles':
-            known.update(v['quote'] for v in field)
+            known.update(v['quote'] for v in field if local(v))
     for s in sorted((k for k in known if k and len(k.strip()) >= 2), key=len, reverse=True):
-        text = text.replace(s, ' ')
+        text = text.replace(ascii_digits(s), ' ')
     text = FORM_WORDS.sub(' ', text)
-    return regex.sub(r'\s+', ' ', regex.sub(r'[^\p{L}\p{M}\s]', ' ', text)).strip()
+    return regex.sub(r'\s+', ' ', regex.sub(r'[^\p{L}\p{M}\p{N}\s]', ' ', text)).strip()
 
 
 def triage(passages, fields):
@@ -474,12 +489,10 @@ def triage(passages, fields):
         body = p['source'] if 'source' in p else p['effective_source']
         overlaps_facts = facts and p['start'] < facts['end'] and p['end'] > facts['start']
         if end and p['end'] <= end and not overlaps_facts and fields.get('kind') == 'fir':
-            left = residual(body, fields)
-            letters = len(regex.sub(r'\s', '', left))
-            if letters >= 12 and NARRATION.search(left):
+            if residual(body, fields, p['start'], p['end']):
                 continue  # meaningful text the brief does not hold: translate and check it like the narrative
             skip[p['id']] = 'Form header: its fields are in the case brief'
-        elif CLOSING.search(body) and len(regex.sub(r'\s+', '', body)) < 160:
+        elif CLOSING.fullmatch(body):
             skip[p['id']] = 'Closing formula or signature block'
     return skip
 
@@ -611,7 +624,8 @@ def build_brief(text, filename, passages, tables):
     return {
         'version': BRIEF_VERSION, 'kind': fields['kind'], 'fields': fields, 'sections': sections,
         'checklist': checklist(fields, sections) if kind != 'chargesheet' else [],
-        'missing': chargesheet_gaps(fields) if kind == 'chargesheet' else missing(fields), 'passages': located,
+        'missing': chargesheet_gaps(fields) if kind == 'chargesheet' else missing(fields) if kind == 'fir' else [],
+        'passages': located,
         'skip': triage(passages, fields), 'consistency': checks,
     }
 

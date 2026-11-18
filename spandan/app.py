@@ -1,7 +1,9 @@
 import logging
 import os
+import shutil
 import threading
 from contextlib import asynccontextmanager, contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -12,6 +14,8 @@ logging.getLogger('pypdf').setLevel(logging.ERROR)
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+
+from .case_commands import router as command_router
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -35,7 +39,7 @@ from .investigation import install as install_investigation, router as investiga
 from .impact import router as impact_router, run_impact_check
 from .models import NLI_DIR, NLI_FILES, LocalModels, ResponseCache, models_available, single_model
 from .pilot import Pilot
-from .pipeline import Busy, Pipeline, describe as describe_pipeline
+from .pipeline import Busy, Pipeline, case_summary, describe as describe_pipeline, next_work
 from .quality import install as install_quality, router as quality_router
 from .store import Conflict, Store
 from .validation import LANGUAGES, VALIDATOR_VERSION, passed_all_layers
@@ -168,6 +172,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     app.include_router(investigation_router)
     app.include_router(impact_router)
     app.include_router(chargesheet_router)
+    app.include_router(command_router)
     app.include_router(supervision_router)
     app.include_router(workspace_router)
     app.include_router(brief_router)
@@ -264,21 +269,35 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         return {'ready': nli and configured and all(model in available for model in required),
                 'models': [{'name': model, 'ready': model in available} for model in required],
                 'nli': nli, 'single_model': single_model(models), 'validator_version': VALIDATOR_VERSION,
+                'capabilities': {'typed_intake': True, 'ocr': bool(shutil.which('tesseract')),
+                                 'pdf_rasterizer': bool(shutil.which('pdftoppm')),
+                                 'vision_model': os.environ.get('SPANDAN_OCR_MODEL') or None,
+                                 'kb_configured': request.app.state.kb_dir is not None},
                 'claim_version': CLAIMS_VERSION, 'graph_version': GRAPH_VERSION}
 
     @app.get('/api/cases')
     def cases(request: Request):
         principal = request.state.principal if request.app.state.pilot else None
-        return request.app.state.store.list(principal['id'] if principal else None,
-                                           station_scoped=bool(principal and principal['role'] == 'officer'),
-                                           station=principal['station'] if principal else None)
+        store = request.app.state.store
+        rows = store.list(principal['id'] if principal else None,
+                          station_scoped=bool(principal and principal['role'] == 'officer'),
+                          station=principal['station'] if principal else None)
+        if principal and principal['role'] not in ('officer', 'approver'):
+            return rows
+        with store.connection() as conn:
+            conn.execute('BEGIN')
+            if principal:
+                rows = [row for row in rows if can_open_case(conn, row['id'], principal)]
+            for row in rows:
+                row['next_work'] = next_work(case_summary(conn, row['id']))
+        return rows
 
     @app.post('/api/cases', status_code=202)
     def create_case(request: Request, file: UploadFile = File(), case_ref: str = Form('', max_length=100),
                     mode: Literal['live', 'deferred'] = Form('live'),
                     officer_language: Literal['en', 'hi', 'gu'] = Form('en'),
                     parent_case: str = Form('', max_length=32), reporter: str = Form('', max_length=100),
-                    source_language: UploadLanguage = Form('')):
+                    source_language: UploadLanguage = Form(''), statement_date: date | None = Form(None)):
         store = request.app.state.store
         principal = request.state.principal if request.app.state.pilot else None
         if parent_case:
@@ -302,7 +321,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             raise HTTPException(422, 'Supply a valid document filename.')
         try:
             scanned_pages = set()
-            blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language)
+            blocks = extract(filename, data, scanned_pages=scanned_pages, language=source_language, defer_ocr=True)
             passages = segment(blocks, scanned_pages=scanned_pages)
             if not passages:
                 raise IntakeError('No passages could be extracted.')
@@ -316,7 +335,8 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
 
         key = store.create(filename, data, case_ref.strip(), mode, officer_language, blocks, passages,
                            parent_case or None, reporter.strip(), source_language or None,
-                           owner=principal['id'] if principal else None, on_create=assign_station)
+                           owner=principal['id'] if principal else None, on_create=assign_station,
+                           statement_date=statement_date, defer_ocr=True)
         request.app.state.pipeline.notify(key)
         return {'id': key, 'passages': len(passages)}
 
