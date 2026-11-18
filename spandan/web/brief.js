@@ -7,7 +7,7 @@
 
 const intakeStatuses = {complaint: 'Complaint', draft_fir: 'Draft FIR', registered_fir: 'Registered FIR',
   uncertain: 'Not sure'};
-const evidenceKinds = {crime_number: 'crime_number', chargesheet_number: 'chargesheet_number',
+const briefEvidenceKinds = {crime_number: 'crime_number', chargesheet_number: 'chargesheet_number',
   police_station: 'police_station', vehicles: 'vehicle', chassis: 'chassis', engine: 'engine', mobiles: 'mobile'};
 const partStates = {
   read: ['form', 'Read from the form'], incomplete: ['clarify', 'Incomplete · check the original'],
@@ -34,7 +34,7 @@ function briefRow(label, value, field, key) {
 
 const sourceLink = (id, passage, label = 'View original line') => passage ?
   ' <a class="source-link" href="' + passageUrl(id, passage) + '">' + safe(label) + '</a>' : '';
-const quoteLine = quote => quote ? '<blockquote class="source-quote" dir="auto" lang="gu">' + safe(excerpt(quote, 240)) + '</blockquote>' : '';
+const quoteLine = quote => quote ? '<blockquote class="source-quote" dir="auto">' + safe(excerpt(quote, 240)) + '</blockquote>' : '';
 const normalizeId = value => String(value ?? '').replace(/[\s-]/g, '').toUpperCase();
 const evidenceKind = kind => String(kind || '').toLowerCase().replace(/[\s-]+/g, '_');
 
@@ -54,33 +54,34 @@ function allegationPart(source, id) {
   const problems = [a.unterminated ? 'The brief facts have no closing words, so only their first paragraph was read.' : '',
     !a.contiguous ? 'The lines that hold the brief facts are not next to each other.' : '',
     !a.complete ? 'Part of the brief facts is not covered by any line.' : ''].filter(Boolean);
-  return briefPart('Allegation', a.status, '<p dir="auto" lang="gu">' + safe(a.text) + '</p>' +
+  return briefPart('Allegation', a.status, '<p dir="auto">' + safe(a.text) + '</p>' +
     (problems.length ? '<p class="warn">' + safe(problems.join(' ')) + ' Read the lines yourself.</p>' : ''),
     (a.passages || []).map(pid => sourceLink(id, pid, 'Line ' + pid)).join(' '));
 }
 
 function windowPart(source, id) {
   const w = source.occurrence_window;
-  const range = w.start_date ? (w.end_date ? w.start_date + ' to ' + w.end_date : w.start_date) : '';
-  const clock = w.start_time ? (w.end_time ? w.start_time + '–' + w.end_time : 'at ' + w.start_time) : '';
+  const from = [w.start_date, w.start_time].filter(Boolean).join(' ');
+  const through = [w.end_date, w.end_time].filter(Boolean).join(' ');
+  const range = [from, through].filter(Boolean).join(' to ');
   const r = w.reported || {};
   const reported = [(r.dates || []).join(' to '), (r.times || []).join('–')].filter(Boolean).join(' ');
   if (w.status === 'missing') {
     return briefPart('When it occurred', 'missing', '<p class="subtle">The form gives no offence date or time.</p>' +
-      (reported ? '<p>Reported ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : ''));
+      (reported ? '<p>Received by police ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : ''));
   }
-  return briefPart('When it occurred', w.status, '<p><strong>' + safe([range, clock].filter(Boolean).join(' · ')) + '</strong></p>' +
+  return briefPart('When it occurred', w.status, '<p><strong>' + safe(range) + '</strong></p>' +
     (w.source === 'brief_facts' ? '<p class="warn">The form header gives no date. This was read from the brief facts.</p>' : '') +
     (w.issues || []).map(item => '<p class="warn">' + safe(item) + '</p>').join('') +
-    (reported ? '<p>Reported ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : '') + quoteLine(w.quote),
+    (reported ? '<p>Received by police ' + safe(reported) + sourceLink(id, r.passage) + '</p>' : '') + quoteLine(w.quote),
     sourceLink(id, w.passage));
 }
 
 function locationPart(source, id) {
   const l = source.location;
   if (l.status === 'missing') return briefPart('Where', 'missing', '<p class="subtle">The form names no place of offence or police station.</p>');
-  const place = [l.place_latin, l.distance_km ? l.distance_km + ' km from station' : '', l.beat ? l.beat + ' beat' : ''].filter(Boolean).join(' · ');
-  return briefPart('Where', 'read', (place ? '<p><strong>' + safe(place) + '</strong>' + (l.place ? ' <span dir="auto" lang="gu">' + safe(l.place) + '</span>' : '') + '</p>' : '') +
+  const place = [l.place_latin || l.place, l.distance_km ? l.distance_km + ' km from station' : '', l.beat ? l.beat + ' beat' : ''].filter(Boolean).join(' · ');
+  return briefPart('Where', 'read', (place ? '<p dir="auto"><strong>' + safe(place) + '</strong>' + (l.place_latin && l.place ? ' <span dir="auto">' + safe(l.place) + '</span>' : '') + '</p>' : '') +
     (l.police_station ? '<p>' + safe(l.police_station_latin || '') + ' <span dir="auto" lang="gu">' + safe(l.police_station) + '</span> police station' +
       sourceLink(id, l.station_passage) + '</p>' : ''), sourceLink(id, l.passage));
 }
@@ -135,7 +136,7 @@ function reasonSources(reason, id) {
 function reasonForm(reason, id, evidence, officer) {
   const resolved = reason.resolution;
   const canValue = valueActions.includes(reason.code) && reason.field;
-  const kind = evidenceKinds[reason.field] || '';
+  const kind = briefEvidenceKinds[reason.field] || '';
   const before = reason.before || [];
   const after = reason.after || [];
   const candidates = [...new Set([...after, ...before].map(e => e.value))];
@@ -194,14 +195,14 @@ function briefIdentifiers(brief, field) {
 function evidenceMismatches(brief, evidence, id) {
   if (!evidence || !Array.isArray(evidence.facts)) return [];
   const out = [];
-  for (const [field, kind] of Object.entries(evidenceKinds)) {
+  for (const [field, kind] of Object.entries(briefEvidenceKinds)) {
     const mine = briefIdentifiers(brief, field);
     if (!mine.length) continue;
     const known = new Set(mine.map(normalizeId));
     for (const fact of evidence.facts) {
       if (evidenceKind(fact.kind) !== kind || known.has(normalizeId(fact.value))) continue;
       if (fact.document_id && fact.document_id !== id) continue;  // only what was read from this complaint
-      if (['rejected', 'superseded', 'withdrawn'].includes(fact.status)) continue;
+      if (['rejected', 'stale', 'conflict', 'superseded', 'withdrawn'].includes(fact.status)) continue;
       out.push({field, kind, fact, mine});
     }
   }
@@ -230,53 +231,121 @@ function evidencePanel(brief, evidence, id) {
   if (!evidence || !Array.isArray(evidence.facts)) return '';
   const officer = workspaceSession?.principal?.id;
   const mismatches = evidenceMismatches(brief, evidence, id);
+  const failed = (evidence.issues || []).filter(issue => issue.code === 'extraction_failed');
+  const extraction = failed.length ? '<div class="notice" role="status"><p>' +
+    safe(failed[0].detail) + '</p><form data-form="evidence-retry" data-url="/api/cases/' + safe(id) +
+    '/evidence/retry"><button type="submit" class="button">Retry evidence extraction</button></form></div>' :
+    evidence.status === 'pending' ? '<p role="status">Reading and checking evidence…</p>' : '';
   const facts = evidence.facts.length ? '<details class="fold"><summary>Evidence record (' + evidence.facts.length + ' facts · revision ' +
     safe(evidence.revision) + ')</summary><div class="table-wrap"><table><thead><tr><th>Kind</th><th>Value</th><th>Source</th><th>Status</th></tr></thead><tbody>' +
     evidence.facts.map(f => '<tr><td>' + safe(String(f.kind).replace(/_/g, ' ')) + '</td><td dir="auto">' + safe(f.value) + '</td><td>' +
       (f.passage_id ? sourceLink(f.document_id || id, f.passage_id, 'Line ' + f.passage_id) : safe(f.source || '—')) +
       '</td><td><span class="status form">' + safe(String(f.status || 'unknown').replace(/_/g, ' ')) + '</span></td></tr>').join('') +
     '</tbody></table></div></details>' : '';
-  return (mismatches.length ? '<div class="notice review-panel" role="region" aria-label="Evidence differences"><strong>' + mismatches.length +
+  return extraction + factsReviewPanel(evidence, id) + (mismatches.length ? '<div class="notice review-panel" role="region" aria-label="Evidence differences"><strong>' + mismatches.length +
     ' evidence ' + (mismatches.length === 1 ? 'fact differs' : 'facts differ') + ' from the brief</strong><ul class="review-list">' +
     mismatches.map(item => mismatchView(item, id, officer)).join('') + '</ul></div>' : '') + facts;
 }
 
-async function writeEvidenceCorrection(id, change) {
-  const url = '/api/cases/' + id + '/evidence';
-  const current = await request(url);
-  const held = (current.facts || []).find(f => (change.fact && String(f.id) === change.fact) ||
-    (evidenceKind(f.kind) === change.kind && normalizeId(f.value) === normalizeId(change.previous)));
-  const payload = JSON.stringify({fact_id: held ? held.id : null, kind: change.kind, previous_value: held ? held.value : change.previous || null,
-    value: change.value, reason: change.reason, officer: change.officer, document_id: held?.document_id || id,
-    passage_id: held?.passage_id || change.passage || null, revision: current.revision});
+const openFactStatuses = new Set(['needs_review', 'conflict', 'stale', 'verified']);
+
+async function postFactDecision(id, held, change) {
+  const base = '/api/cases/' + id + '/evidence';
+  const current = await request(base);
+  const fact = (current.facts || []).find(f => String(f.id) === String(held.id));
+  if (!fact) throw new Error('The fact is no longer on the record.');
+  if (change.revision != null && current.revision !== change.revision) {
+    throw new Error('The evidence record changed. Reload and try again.');
+  }
+  if (change.version != null && fact.version !== change.version) {
+    throw new Error('This fact was updated. Reload and try again.');
+  }
+  const payload = {revision: current.revision, version: fact.version, officer: change.officer,
+    action: change.action, reason: change.reason};
+  if (change.action === 'correct') payload.value = change.value;
   let result;
   try {
-    result = await request(url + '/corrections', {method: 'POST', body: payload, headers: {'Content-Type': 'application/json',
-      'If-Match': String(current.revision), 'Idempotency-Key': crypto.randomUUID().replaceAll('-', '')}});
-    for (let tries = 0; result.status_url && tries < 60; tries++) {
-      if (result.status === 'failed') throw new Error(result.error?.detail || 'The evidence record could not save the correction.');
-      if (result.status === 'complete') break;
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      result = await request(result.status_url);
-    }
+    result = await request(base + '/facts/' + encodeURIComponent(fact.id) + '/corrections',
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
   } catch (error) {
     if (['Not Found', 'Method Not Allowed'].includes(error.message)) {
-      throw new Error('The evidence record does not accept corrections yet. Nothing was changed.');
+      throw new Error('The evidence record does not accept officer decisions yet. Nothing was changed.');
     }
     throw error;
   }
-  const out = result.result || result;
-  return {fact_id: String(out.fact?.id ?? out.fact_id ?? out.id ?? held?.id ?? change.kind + ':' + change.value).slice(0, 100),
-    revision: out.revision ?? out.fact?.revision ?? current.revision};
+  return {fact_id: String(result.id ?? fact.id).slice(0, 100), revision: result.revision ?? current.revision};
 }
+
+async function writeEvidenceCorrection(id, change) {
+  const base = '/api/cases/' + id + '/evidence';
+  const current = await request(base);
+  const held = (current.facts || []).find(f => (change.fact && String(f.id) === change.fact) ||
+    (evidenceKind(f.kind) === change.kind && normalizeId(f.value) === normalizeId(change.previous)));
+  if (!held?.id) throw new Error('The evidence record has no matching fact to correct.');
+  return postFactDecision(id, held, {revision: current.revision, version: held.version, officer: change.officer,
+    action: 'correct', reason: change.reason, value: change.value});
+}
+
+function factReviewForm(fact, id, revision, officer) {
+  const status = String(fact.status || '').replace(/_/g, ' ');
+  const conflicts = fact.conflict?.reasons?.length ? '<p class="warn">Conflict · ' +
+    safe(fact.conflict.reasons.join(', ')) + '</p>' : '';
+  return '<li id="fact-' + safe(fact.id) + '" class="review-item fact-review"><strong>' + safe(String(fact.kind).replace(/_/g, ' ')) +
+    '</strong> <span class="status clarify">' + safe(status) + '</span>' +
+    (fact.version ? ' <small>version ' + safe(fact.version) + '</small>' : '') +
+    '<p dir="auto">' + safe(fact.value) + '</p>' + quoteLine(fact.source) +
+    sourceLink(fact.document_id || id, fact.passage_id, 'View source line') + conflicts +
+    '<details class="fold" open><summary>Confirm, reject or correct</summary>' +
+    '<form data-form="brief-review" data-case="' + safe(id) + '" data-fact="' + safe(fact.id) +
+    '" data-version="' + safe(fact.version) + '" data-revision="' + safe(revision) + '">' +
+    '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+      '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+    '<label class="field">Decision<select name="fact_action" data-fact-action>' +
+    '<option value="confirm">Confirm as checked</option><option value="reject">Reject this reading</option>' +
+    '<option value="correct">Correct the value</option></select></label></div>' +
+    '<label class="field" data-fact-value hidden>Value to record<input name="value" maxlength="300" dir="auto"></label>' +
+    '<label class="field">Why?<textarea name="reason" maxlength="1500" rows="2" required></textarea></label>' +
+    '<p class="hint">Saved against evidence revision ' + safe(revision) + '. ' +
+    '<a href="/api/cases/' + safe(id) + '/evidence/facts/' + encodeURIComponent(fact.id) + '/history" target="_blank" rel="noopener">Version history</a></p>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save decision</button></form></details></li>';
+}
+
+function factsReviewPanel(evidence, id) {
+  if (!evidence?.facts?.length) return '';
+  const open = evidence.facts.filter(f => openFactStatuses.has(String(f.status || '').toLowerCase()));
+  if (!open.length) return '';
+  const officer = workspaceSession?.principal?.id;
+  return '<div class="notice review-panel" role="region" aria-label="Evidence facts to review"><strong>' + open.length +
+    ' fact' + (open.length === 1 ? '' : 's') + ' need an officer decision</strong><ul class="review-list">' +
+    open.slice(0, 8).map(f => factReviewForm(f, id, evidence.revision, officer)).join('') +
+    '</ul>' + (open.length > 8 ? '<details class="fold"><summary>Review ' + (open.length - 8) +
+      ' more facts</summary><ul class="review-list">' +
+      open.slice(8).map(f => factReviewForm(f, id, evidence.revision, officer)).join('') + '</ul></details>' : '') + '</div>';
+}
+
+document.addEventListener('change', event => {
+  const select = event.target.closest('[data-fact-action]');
+  if (!select) return;
+  const field = select.form?.querySelector('[data-fact-value]');
+  if (field) field.hidden = select.value !== 'correct';
+});
 
 // The officer decides a review item. A working value is written to the evidence record first; the brief is told only
 // after that succeeded, so a failed correction never looks like a resolved item.
 async function submitBriefReview(form, data) {
   const id = form.dataset.case;
-  const action = data.get('action');
+  const factAction = data.get('fact_action');
   const reason = String(data.get('reason') || '').trim();
   const officer = data.get('officer');
+  if (form.dataset.fact && factAction) {
+    const value = factAction === 'correct' ? String(data.get('value') || '').trim() : null;
+    if (factAction === 'correct' && !value) throw new Error('Enter the corrected value.');
+    const evidence = await postFactDecision(id, {id: form.dataset.fact}, {
+      revision: Number(form.dataset.revision), version: Number(form.dataset.version), officer, action: factAction, reason, value,
+    });
+    return {evidence};
+  }
+  const action = data.get('action');
   let value = null;
   let evidence = null;
   if (action === 'working_value') {
@@ -369,7 +438,7 @@ function briefView(brief, id, compact = false, evidence = null) {
     (!source && f.brief_facts ? '<div class="comparison">' + panel('Brief facts (original)', val('brief_facts')) +
       (brief.brief_facts_english ? panel('Brief facts (checked English)', brief.brief_facts_english, true) :
         '<div class="text-panel"><h3>Brief facts in English</h3><p>Not checked yet.</p></div>') + '</div>' : '') +
-    (sections ? '<h3 class="brief-heading">Sections cited</h3><div class="table-wrap"><table class="brief-sections"><thead><tr>' +
+    (sections ? '<h3 class="brief-heading">Section reference</h3><div class="table-wrap"><table class="brief-sections"><thead><tr>' +
       '<th>Section</th><th>Offence</th><th>Punishment</th><th>Classification</th><th>Triable by</th></tr></thead><tbody>' +
       sections + '</tbody></table></div><p class="hint">From the draft KB (pending legal review). Section analysis on the ' +
       'FIR tab checks each element against the evidence.</p>' : '') +

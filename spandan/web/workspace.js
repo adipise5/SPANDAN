@@ -33,6 +33,7 @@ function caseAction(view, id, label) {
 
 const pipelineStages = [
   ['brief', 'Case brief', 'auto'], ['translate', 'Translate', 'auto'], ['check_translation', 'Check translation', 'auto'], ['extract_claims', 'Extract claims', 'auto'],
+  ['extract_evidence', 'Extract evidence', 'auto'],
   ['review_text', 'Clarify text', 'officer'], ['review_claims', 'Review accounts', 'officer'],
   ['review_fir', 'Sections & FIR', 'officer'], ['start_plan', 'Start plan', 'officer'],
   ['investigate', 'Investigate', 'officer'], ['police_report', 'Police report', 'officer'],

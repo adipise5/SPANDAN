@@ -8,7 +8,7 @@ and its checks before anything downstream runs. The checkpointer saves the
 graph position, so a restarted app continues each case where it stopped.
 
     START -> route --next_gate()--> brief -> route                      (v2: rules-only case sheet, < 1 s)
-                                --> translate -> check_translation -> extract_claims -> route
+                                --> translate -> check_translation -> extract_claims -> extract_evidence -> route
                                 --> officer gate --interrupt/resume--> route | analyze_sections | assess_impact
     analyze_sections, assess_impact -> route
 """
@@ -57,12 +57,13 @@ AUTOMATIC = {
     'translate': 'Model A identifies the language and translates each queued passage; rules check L0 and L1',
     'check_translation': 'Model B and the NLI model check every translated passage (L2, L3, second translation)',
     'extract_claims': 'Model A extracts quoted claims; model B and NLI verify them',
+    'extract_evidence': 'Model A extracts source-backed facts; model B, NLI and rules verify them against the original',
     'analyze_sections': 'Retrieve BNS candidates from the signed KB and verify each legal element',
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
-MODEL_NODES = ['translate', 'check_translation', 'extract_claims']  # the brief worker stops before these
-GRAPH_REVISION = 3  # bump when node names change, so old checkpoints are not resumed into missing nodes
+MODEL_NODES = ['translate', 'check_translation', 'extract_claims', 'extract_evidence']
+GRAPH_REVISION = 4  # bump when node names change, so old checkpoints are not resumed into missing nodes
 # Which officer gates may start which automatic action.
 ALLOWED = {'review_fir': ('analyze', 'check_impact'), 'start_plan': ('check_impact',), 'investigate': ('check_impact',),
            'police_report': ('check_impact',)}
@@ -85,6 +86,7 @@ class Context:
     store: Any
     validator: Validator
     extractor: ClaimExtractor
+    evidence: Any
     stopping: threading.Event
     actions: dict  # action name -> callable(case_id, request) returning a saved record
     kb: Any = None  # callable returning the KB tables, or None when no KB is loaded
@@ -100,6 +102,7 @@ class Context:
 TRANSLATE_BATCH = max(1, int(os.environ.get('SPANDAN_TRANSLATE_BATCH', '4')))
 REVIEW_BATCHES = max(1, int(os.environ.get('SPANDAN_REVIEW_BATCHES', '1')))
 CLAIM_BATCHES = max(1, int(os.environ.get('SPANDAN_CLAIM_BATCHES', '1')))
+EVIDENCE_BATCHES = max(1, int(os.environ.get('SPANDAN_EVIDENCE_BATCHES', '1')))
 
 
 # ---------------------------------------------------------------- routing
@@ -122,7 +125,7 @@ def case_summary(conn, case_id):
     stale = bool(draft and not approved and draft['context_version'] != context(conn, case_id)['version'])
     # A passage the officer left open (with a reason) does not stop the case: it is excluded from claims, listed as
     # open on the FIR page, and in pilot mode it still blocks FIR approval (component3_api.approvable).
-    text = [item for item in graph['pending'] if item['status'] == 'clarify']
+    text = [item for item in graph['pending'] if item['status'] in ('clarify', 'needs_recheck')]
     service = [item for item in text if item.get('service_pending')]
     text.sort(key=lambda item: item.get('service_pending', False))
     # Escalated claims and issues wait for an officer decision. Once the officer has decided (even 'unresolved', with
@@ -151,6 +154,8 @@ def case_summary(conn, case_id):
             AND (json_extract(u.body, '$.kind')='attachment' OR json_extract(r.body, '$.graph_version')=?)
         )
     """, (case_id, graph['version'])).fetchone()[0]
+    from .evidence import ENABLED as EVIDENCE_ENABLED, work as evidence_work
+    evidence_queued = len(evidence_work(conn, case_id)) if EVIDENCE_ENABLED else 0
     return {
         'title': graph['case']['case_ref'] or graph['case']['filename'],
         'received_at': graph['case']['received_at'], 'briefed': briefed,
@@ -169,6 +174,7 @@ def case_summary(conn, case_id):
         'text_translated': sum(item['status'] == 'review' for item in graph['pending']),
         'ocr_pending': sum(item['status'] == 'ocr_pending' for item in graph['pending']),
         'claims_queued': sum(item['status'] == 'claim_queue' for item in graph['pending']),
+        'evidence_queued': evidence_queued,
         'processing': len(graph['pending']) - len(text),
         'tasks_open': open_steps, 'tasks_required': required,
         'tasks_overdue': overdue, 'updates_to_review': updates_open,
@@ -185,6 +191,8 @@ def route(summary):
         return 'check_translation'  # translated but not yet checked, for example after a restart
     if summary['claims_queued']:
         return 'extract_claims'
+    if summary.get('evidence_queued'):
+        return 'extract_evidence'
     if summary['text_to_review']:
         return 'review_text'
     if summary['claims_to_review']:
@@ -220,8 +228,8 @@ def next_work(summary):
             return 'correct_report'
         return 'check_report'
     return {'brief': 'wait_for_checks', 'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
-            'extract_claims': 'wait_for_checks', 'review_claims': 'review_accounts',
-            'investigate': 'work_investigation'}.get(stage, stage)
+            'extract_claims': 'wait_for_checks', 'extract_evidence': 'wait_for_checks',
+            'review_claims': 'review_accounts', 'investigate': 'work_investigation'}.get(stage, stage)
 
 
 # ---------------------------------------------------------------- nodes
@@ -296,6 +304,22 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
     update = {'stage': 'check_translation'}
     if any(checked.values()):
         update['log'] = _log('check_translation', **checked)
+    return update
+
+
+def extract_evidence(state: CaseState, runtime: Runtime[Context]):
+    from .evidence import ENABLED
+    ctx, processed, rounds = runtime.context, 0, 0
+    if ENABLED and ctx.evidence is not None:
+        if ctx.worked:
+            ctx.worked(state['case_id'])
+        while (not ctx.stopping.is_set() and rounds < EVIDENCE_BATCHES
+               and (n := ctx.evidence.advance(ctx.store, state['case_id'], chunks=1, stopping=ctx.stopping))):
+            rounds += 1
+            processed += n
+    update = {'stage': 'extract_evidence'}
+    if processed:
+        update['log'] = _log('extract_evidence', chunks=processed)
     return update
 
 
@@ -383,6 +407,7 @@ def build():
     graph.add_node('translate', translate)
     graph.add_node('check_translation', check_translation)
     graph.add_node('extract_claims', extract_claims)
+    graph.add_node('extract_evidence', extract_evidence)
     for name in ACTIONS.values():
         graph.add_node(name, _action_node(name))
         graph.add_edge(name, 'route')
@@ -390,11 +415,14 @@ def build():
         actions = tuple(ACTIONS[action] for action in ALLOWED.get(name, ()))
         graph.add_node(name, _gate(name), destinations=('route', *actions))
     graph.add_edge(START, 'route')
-    graph.add_conditional_edges('route', next_gate, ['brief', 'translate', 'check_translation', 'extract_claims', *GATES, END])
+    graph.add_conditional_edges('route', next_gate,
+                                 ['brief', 'translate', 'check_translation', 'extract_claims', 'extract_evidence',
+                                  *GATES, END])
     graph.add_edge('brief', 'route')
     graph.add_edge('translate', 'check_translation')
     graph.add_edge('check_translation', 'extract_claims')
-    graph.add_edge('extract_claims', 'route')
+    graph.add_edge('extract_claims', 'extract_evidence')
+    graph.add_edge('extract_evidence', 'route')
     return graph
 
 
@@ -408,11 +436,13 @@ class Pipeline:
     """Runs case graphs: in the background after uploads and officer actions, or inline for AI actions."""
 
     def __init__(self, store, models, actions, path=None, kb=None):
+        from .evidence import ENABLED, EvidenceExtractor
         self.store = store
         with store.connection() as conn:
             install_commands(conn)
         self.stopping = threading.Event()
-        self.context = Context(store, Validator(models), ClaimExtractor(models), self.stopping, actions, kb,
+        evidence = EvidenceExtractor(models) if ENABLED else None
+        self.context = Context(store, Validator(models), ClaimExtractor(models), evidence, self.stopping, actions, kb,
                                should_yield=self._should_yield, worked=self._worked)
         self.wanted = defaultdict(int)  # officer actions waiting for each case's lock
         self.batched = set()  # cases that ran a model batch in their current run (the run may then yield)
@@ -664,6 +694,23 @@ STEPS = {
               'Model B writes its own English; the NLI model must not find the two versions contradicting each other '
               'in both directions.', 'Shows both versions for the officer to settle.'),
     ],
+    'extract_evidence': [
+        _step('Queued documents', ['data'], 'evidence:work',
+              'Documents whose passages have finished translation, oldest first.'),
+        _step('Plan chunks', ['rules'], 'evidence:plan_chunks',
+              'Group verified English into overlapping chunks so a fact on a boundary is read whole.'),
+        _step('Extract facts', ['model_a'], 'evidence:EvidenceExtractor._extract',
+              'Model A reads each chunk and returns exact quotes for people, events, amounts, dates and places.'),
+        _step('Ground in quotes', ['rules'], 'evidence:ground',
+              'Every value must be a substring of its quote; placeholders and identifiers are protected.'),
+        _step('Verify against original', ['rules'], 'evidence:verify_source_facts',
+              'Identifiers, roles and registrations in a fact are checked against the original passage, not English alone.',
+              'Unsafe translations cannot seed verified facts.'),
+        _step('Verify', ['model_b', 'nli'], 'evidence:EvidenceExtractor._verify',
+              'Model B judges each grounded fact; the NLI model vetoes contradictions.'),
+        _step('Reconcile', ['rules'], 'evidence:reconcile',
+              'Overlap reads are merged; conflicting reads and cross-passage disagreements stay visible.'),
+    ],
     'extract_claims': [
         _step('Queue sections', ['data'], 'claim_store:next_batch', 'Checked sections are queued, up to 25 per run.'),
         _step('Extract claims', ['model_a'], 'claims:ClaimExtractor._attempt',
@@ -717,7 +764,7 @@ def node_models(key):
     used = {kind for step in STEPS.get(key, []) for kind in step['kinds']}
     return [kind for kind in MODEL_KINDS if kind in used]
 TITLES = {'brief': 'Case brief', 'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
-          'extract_claims': 'Extract claims',
+          'extract_claims': 'Extract claims', 'extract_evidence': 'Extract evidence',
           'analyze_sections': 'Analyse sections', 'assess_impact': 'Assess impact',
           'review_text': 'Clarify text', 'review_claims': 'Review accounts', 'review_fir': 'Sections and FIR',
           'start_plan': 'Start plan', 'investigate': 'Investigate', 'police_report': 'Police report',

@@ -183,9 +183,9 @@ def passed_all_layers(result):
     if result.get('verdict') != 'pass' or not result.get('checked_english') or not result.get('attempts'):
         return False
     last = result['attempts'][-1]
-    checks = last['checks']
-    return last['verdict'] == 'pass' and all(check['ok'] for check in checks) and REQUIRED_LAYERS.issubset(
-        {check['layer'] for check in checks}
+    checks = last.get('checks', [])
+    return last.get('verdict') == 'pass' and all(check.get('ok') for check in checks) and REQUIRED_LAYERS.issubset(
+        {check.get('layer') for check in checks}
     )
 
 

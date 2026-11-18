@@ -16,6 +16,7 @@ from .kb.io import load_table
 from .kb.schema import REGISTRY, RuleRow
 from .pilot import IDENTIFIER, password_hash
 from .store import now
+from .validation import historical_translation_issue
 
 router = APIRouter(prefix='/api')
 COOKIE = 'spandan_session'
@@ -299,7 +300,9 @@ def translation_entries(conn, case_id, *, include_statements=True):
         raw = entry.pop('result')
         result = json.loads(raw) if raw else {}
         attempts = result.get('attempts', [])
-        entry['english'] = result.get('checked_english')
+        if entry['status'] == 'pass' and historical_translation_issue(entry['effective_source'], result):
+            entry['status'] = 'needs_recheck'
+        entry['english'] = result.get('checked_english') if entry['status'] == 'pass' else None
         entry['candidates'] = attempts[-1].get('translations', {}) if attempts else {}
         entry['fingerprint'] = digest(json.dumps([entry, raw], sort_keys=True).encode()) if raw else None
         yield entry

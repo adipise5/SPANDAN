@@ -333,10 +333,17 @@ def get_brief(request: Request, case_id: str):
 
 @router.post('/passages/{passage_id}/include', status_code=202)
 def include_passage(request: Request, case_id: str, passage_id: str):
-    """The officer wants a form line translated and checked after all."""
+    """Queue a skipped form line or a legacy translation that failed renewed checks."""
     with request.app.state.store.connection() as conn:
-        updated = conn.execute("UPDATE passages SET status='queued', result=NULL WHERE document_id=? AND id=? "
-                               "AND status='form'", (case_id, passage_id)).rowcount
-    if not updated:
-        raise HTTPException(409, 'This section is not a skipped form line.')
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT status, effective_source, result FROM passages WHERE document_id=? AND id=?',
+                           (case_id, passage_id)).fetchone()
+        if row is None:
+            raise HTTPException(404, 'Section not found.')
+        stale = row['status'] == 'pass' and historical_translation_issue(
+            row['effective_source'], json.loads(row['result'] or '{}'))
+        if row['status'] != 'form' and not stale:
+            raise HTTPException(409, 'This section is already included in the current checks.')
+        conn.execute("UPDATE passages SET status='queued', result=NULL, revision=revision+? WHERE document_id=? AND id=?",
+                     (int(stale), case_id, passage_id))
     return {'status': 'queued'}

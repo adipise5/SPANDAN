@@ -29,6 +29,16 @@ TEMPLATE = {
 
 class ChargesheetModels(WorkflowModels):
     def chat(self, model, role, instruction, data, schema, trace, inventory, budget):
+        if role == 'Evidence extraction':
+            facts = []
+            for passage in data['passages']:
+                text = passage['text']
+                reported = text.startswith('Ritu told me')
+                facts.append({'passage': passage['id'], 'quote': text, 'kind': 'event', 'value': text,
+                              'role': None, 'subject': None, 'actor': 'Ritu' if reported else 'I',
+                              'act': 'told' if reported else 'see', 'target': 'a black scooter',
+                              'certainty': 'stated'})
+            return schema.model_validate({'facts': facts})
         if role == 'Claim extraction':
             passages = []
             for item in data['passages']:
@@ -76,7 +86,8 @@ class ChargesheetDraftTests(unittest.TestCase):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200, response.text)
             graph = response.json()
-            if len(graph['claims']) == expected and not graph['pending']:
+            evidence = self.client.get(self.base + '/evidence').json()
+            if len(graph['claims']) == expected and not graph['pending'] and evidence['status'] != 'pending':
                 return graph
             time.sleep(.03)
         self.fail('The fictional claim queue did not finish.')

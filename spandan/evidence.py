@@ -31,11 +31,12 @@ from .claims import action_key
 from .models import ModelError, ModelOutputLimit, Response, models_available, single_model
 from .rules import TOKEN, Masker, digest, digit_numbers, value_anchors
 from .store import Conflict, classification, encode, now
-from .validation import _fold, _locate, passed_all_layers, placeholder_problems, placeholder_roles
+from .validation import (_fold, _locate, historical_translation_issue, passed_all_layers, placeholder_problems, placeholder_roles,
+                         protective_checks)
 
 LOGGER = logging.getLogger('spandan.evidence')
 
-EVIDENCE_VERSION = 'evidence-v1'
+EVIDENCE_VERSION = 'evidence-v2'
 ENABLED = os.environ.get('SPANDAN_EVIDENCE', '1') != '0'
 CHUNK_CHARS = max(300, int(os.environ.get('SPANDAN_EVIDENCE_CHUNK', '1800')))  # characters of English per chunk
 OVERLAP_CHARS = max(0, int(os.environ.get('SPANDAN_EVIDENCE_OVERLAP', '400')))  # repeated at the start of the next
@@ -50,6 +51,10 @@ MACHINE_STATUSES = ('verified', 'needs_review')
 OFFICER_STATUSES = ('confirmed', 'corrected', 'rejected')
 IDENTIFIER_SUBTYPES = {'PHONE': 'phone', 'EMAIL': 'email', 'VEHICLE': 'vehicle_registration', 'ACCOUNT': 'account_number',
                        'ID': 'id_number', 'DOB': 'date_of_birth'}
+EXPORT_KINDS = {'vehicle_registration': 'vehicle', 'phone': 'mobile', 'email': 'email', 'account_number': 'account',
+                'id_number': 'id_number', 'date_of_birth': 'date_of_birth'}
+TRUST_BLOCKERS = ('quote_not_in_original', 'source_verification_failed', 'invented_placeholder',
+                  'damaged_placeholder', 'placeholder_not_in_quote')
 
 Kind = Literal['person', 'event', 'property', 'amount', 'date', 'time', 'place', 'relationship']
 Role = Literal['complainant', 'accused', 'suspect', 'victim', 'witness', 'officer', 'other']
@@ -85,7 +90,8 @@ class Verdicts(Response):
 
 
 EXTRACT = (
-    'Extract the material facts from these checked English passages of an Indian police document. Each passage has an '
+    'Extract the material facts from these passages of an Indian police document. They can be checked English or '
+    'original-language form fields. Copy the words as written and keep field labels attached to their values. Each passage has an '
     'id. For every fact return the id of the passage it comes from and an exact continuous quote copied from that '
     'passage, preserving case and punctuation. Kinds: person (a named or described person, with the role the passage '
     'states: complainant, accused, suspect, victim, witness or officer, otherwise null; never list a pronoun as a '
@@ -95,7 +101,8 @@ EXTRACT = (
     '"father of" or "employee of", target the second person). Never infer a role, identity, date, place or link that '
     'the quote does not state, and never swap the actor and the person acted on. Copy value, actor and target as they '
     'are written in the quote. Keep ⟦TAG1⟧-style tokens exactly as written and never invent one. Use subject for what '
-    'a date, time, place or amount describes, for example incident, theft, complaint, cash stolen. Use null for every '
+    'a date, time, place or amount describes, for example occurrence start, occurrence end, police receipt, '
+    'or cash stolen. For an interval label its start and end separately. Use null for every '
     'field that is not stated. certainty is stated unless the quote says approximately, about or around '
     '(approximate) or maybe, perhaps, I think (uncertain). One fact per item; do not combine facts. '
     'Example for passage H02 "Ramesh Patel took my bag on 12 March 2026.": '
@@ -107,7 +114,8 @@ EXTRACT = (
 )
 VERIFY = (
     'Independently judge each extracted fact against its exact quote and the passage it comes from. supported: the '
-    'quote states this fact. value_exact: the value, actor and target use only words, names and numbers that are in '
+    'quote and original-language passage both support the fact. Check actors and relationships against the original '
+    'even when the English appears internally consistent. value_exact: the value, actor and target use only words, names and numbers that are in '
     'the quote, with nothing added or changed. role_correct: the role, actor and target agree with the quote, for '
     'example the person called the accused really is the accused in the quote and the actor really did the act to '
     'the target rather than the reverse; true when the fact has no role. Reject anything inferred, any swapped actor '
@@ -204,9 +212,19 @@ def root_case(conn, any_id):
 
 
 def _state(conn, document_id):
-    rows = conn.execute('SELECT id, ordinal, revision, status FROM passages WHERE document_id=? ORDER BY ordinal',
+    rows = conn.execute('SELECT id, ordinal, revision, status, effective_source, result FROM passages '
+                        'WHERE document_id=? ORDER BY ordinal',
                         (document_id,)).fetchall()
-    passed = [[row['id'], row['revision']] for row in rows if row['status'] == 'pass']
+    passed = []
+    for row in rows:
+        if row['status'] == 'form':
+            passed.append([row['id'], row['revision'], 'form'])
+            continue
+        if row['status'] != 'pass':
+            continue
+        result = json.loads(row['result'] or '{}')
+        if passed_all_layers(result) and not historical_translation_issue(row['effective_source'], result):
+            passed.append([row['id'], row['revision']])
     return {'busy': any(row['status'] in BUSY for row in rows), 'passed': passed,
             'signature': digest([EVIDENCE_VERSION, passed]),
             'passages': {row['id']: {'ordinal': row['ordinal'], 'revision': row['revision'], 'status': row['status']}
@@ -238,18 +256,22 @@ def work(conn, case_id):
 def load_units(conn, document_id):
     """The verified passages of a document as extraction units, in reading order."""
     units = []
-    for row in conn.execute("SELECT * FROM passages WHERE document_id=? AND status='pass' ORDER BY ordinal",
+    for row in conn.execute("SELECT * FROM passages WHERE document_id=? AND status IN ('pass','form') ORDER BY ordinal",
                             (document_id,)):
-        result = json.loads(row['result'])
-        if not passed_all_layers(result):
-            continue
-        english = result['checked_english']
+        result = json.loads(row['result'] or '{}')
+        source = row['effective_source'] or row['source']
+        if row['status'] == 'form':
+            english = source
+        else:
+            if not passed_all_layers(result) or historical_translation_issue(source, result):
+                continue
+            english = result['checked_english']
         units.append({'id': row['id'], 'ordinal': row['ordinal'], 'revision': row['revision'], 'english': english,
-                      'start': row['start'], 'end': row['end'], 'page': row['page'],
+                      'source': source, 'start': row['start'], 'end': row['end'], 'page': row['page'],
                       'source_hash': (result.get('evidence') or {}).get('source_hash'),
                       # Offsets into the original text are exact only when the English is the source, character for
                       # character (an English document). Otherwise a fact is located to its passage.
-                      'exact': english == row['source']})
+                      'exact': english == source})
     return units
 
 
@@ -279,6 +301,36 @@ def plan_chunks(units, size=CHUNK_CHARS, overlap=OVERLAP_CHARS):
 
 def chunk_hash(units):
     return digest([EVIDENCE_VERSION, [[unit['id'], digest(unit['english'])] for unit in units]])
+
+
+def verify_source_facts(facts, units_by_id):
+    """Compare each fact's value and identifiers against the original passage. Marks source_verified on the fact."""
+    for fact in facts:
+        unit = units_by_id.get(fact['passage_id'])
+        if unit is None:
+            continue
+        if fact['verification'] is None:
+            fact['verification'] = {}
+        if unit['exact']:
+            fact.setdefault('verification', {})['source_verified'] = True
+            continue
+        source = unit['source']
+        located = locate(source, fact['quote'])
+        if located is None and unit.get('english') is not None:
+            # The verifier receives the original passage for a cross-language comparison.
+            fact.setdefault('verification', {})['source_verified'] = False
+            continue
+        original_span = source[located[0]:located[1]] if located else source
+        failed = [item['name'] for item in protective_checks(original_span, fact['value'])
+                  if not item['ok']]
+        if failed:
+            fact['problems'].append('source_verification_failed')
+            for name in failed:
+                fact['problems'].append(f'source_check:{name}')
+            fact.setdefault('verification', {})['source_verified'] = False
+            fact['status'] = 'needs_review'
+        else:
+            fact.setdefault('verification', {})['source_verified'] = True
 
 
 # ---------------------------------------------------------------- extraction
@@ -332,7 +384,9 @@ def ground(mentions, passages, units_by_id, masker):
             if not act or not (actor or target) or (kind == 'relationship' and not (actor and target)):
                 drop('incomplete_event')
                 continue
-            value = ' '.join(part for part in (actor, act, target) if part)
+            # The structured fields can omit negation, attribution, or uncertainty.
+            # Preserve the supported wording as the event's value.
+            value = quote
             for label, phrase in (('actor', actor), ('target', target)):
                 if phrase and not _within(phrase, quote):
                     problems.append(f'{label}_not_in_quote')
@@ -416,7 +470,7 @@ class EvidenceExtractor:
             # again for ever. A real change of the passages changes the signature, and work() then starts a new run.
             self._finish(store, run['id'], 'failed', {'error': 'The verified text changed while extraction was queued.'})
             return 1
-        masker = Masker([unit['english'] for unit in units])
+        masker = Masker([text for unit in units for text in (unit['english'], unit['source'])])
         masked = {unit['id']: masker.mask(unit['english']) for unit in units}
         inventory = self.models.inventory()
         identity = [self.models.a, inventory.get(self.models.a), self.models.b, inventory.get(self.models.b)]
@@ -485,8 +539,14 @@ class EvidenceExtractor:
             if not models_available(self.models, inventory):
                 raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
             passages = [{'id': unit['id'], 'text': masked[unit['id']]} for unit in units]
+            units_by_id = {unit['id']: unit for unit in units}
             mentions = self._extract(passages, inventory, trace)
-            facts, dropped = ground(mentions, passages, {unit['id']: unit for unit in units}, masker)
+            facts, dropped = ground(mentions, passages, units_by_id, masker)
+            verify_source_facts(facts, units_by_id)
+            for fact in facts:
+                unit = units_by_id[fact['passage_id']]
+                if not unit['exact']:
+                    fact['_masked']['original'] = masker.mask(unit['source'])
             self._verify(facts, inventory, trace)
             result.update(facts=[{k: v for k, v in fact.items() if k != '_masked'} for fact in facts], dropped=dropped)
         except ModelError as error:
@@ -524,7 +584,9 @@ class EvidenceExtractor:
             prepared = [{'id': f'F{index}', 'kind': fact['kind'], 'value': fact['_masked']['value'],
                          'role': fact['role'], 'actor': fact['_masked']['actor'], 'act': fact['_masked']['act'],
                          'target': fact['_masked']['target'], 'quote': fact['_masked']['quote'],
-                         'passage': fact['_masked']['context']} for index, fact in enumerate(group, 1)]
+                         'passage': fact['_masked']['context'],
+                         'original': fact['_masked'].get('original', fact['_masked']['context'])}
+                        for index, fact in enumerate(group, 1)]
             verdicts = self.models.chat(self.models.b, 'Evidence verification', VERIFY, {'facts': prepared}, Verdicts,
                                         trace, inventory, 1400).verdicts
             scores = self._contradictions(group)
@@ -539,6 +601,7 @@ class EvidenceExtractor:
                     fact['problems'].append('nli_contradiction')
                 fact['verification'] = {
                     'method': 'model_b', 'model': self.models.b, 'independent': independent,
+                    'source_verified': ok and (independent or fact['verification'].get('source_verified', False)),
                     'supported': verdict.supported if verdict else False,
                     'value_exact': verdict.value_exact if verdict else False,
                     'role_correct': verdict.role_correct if verdict else False,
@@ -568,7 +631,9 @@ class EvidenceExtractor:
         with store.connection() as conn:
             rows = conn.execute('SELECT result FROM evidence_chunks WHERE run_id=? ORDER BY idx', (run['id'],)).fetchall()
         results = [json.loads(row['result']) for row in rows]
+        by_id = {unit['id']: unit for unit in units}
         facts = reconcile(document['id'], units, results, identifier_facts(units, masker, masked))
+        verify_source_facts(facts, by_id)
         summary = {'chunks': len(results), 'reused_chunks': sum(bool(r.get('reused')) for r in results),
                    'facts': len(facts), 'needs_review': sum(f['status'] == 'needs_review' for f in facts),
                    'dropped': sum(len(r['dropped']) for r in results),
@@ -580,7 +645,6 @@ class EvidenceExtractor:
             conn.execute('BEGIN IMMEDIATE')
             if conn.execute('SELECT status FROM evidence_runs WHERE id=?', (run['id'],)).fetchone()['status'] != 'running':
                 return
-            by_id = {unit['id']: unit for unit in units}
             for fact in facts:
                 save_machine_fact(conn, case_id, document['id'], run['id'], fact, by_id[fact['passage_id']])
                 conn.execute('INSERT OR IGNORE INTO evidence_run_facts VALUES (?, ?)', (run['id'], fact['id']))
@@ -854,7 +918,8 @@ def case_evidence(conn, case_id):
     for row in rows:
         fact = _decode(row)
         passage = states.get(fact['document_id'], {'passages': {}})['passages'].get(fact['passage_id'])
-        current = bool(passage and passage['status'] == 'pass' and passage['revision'] == fact['passage_revision'])
+        current = bool(passage and passage['status'] in ('pass', 'form')
+                       and passage['revision'] == fact['passage_revision'])
         officer = fact['status'] in OFFICER_STATUSES
         fact['stored_status'] = fact['status']
         fact['status'] = 'stale' if not current else fact['status']
@@ -870,7 +935,7 @@ def case_evidence(conn, case_id):
     for fact in shaped:
         link = conflicts.get(fact['id'])
         status = fact['status']
-        if link and status in MACHINE_STATUSES:
+        if link and status != 'stale':
             status = 'conflict'
         view.append({
             'id': fact['id'], 'version': fact['version'], 'kind': fact['kind'], 'value': fact['value'],
@@ -1061,6 +1126,48 @@ def _apply_correction(latest, values, attributes, change):
             changes['date'] = {'from': values['date'], 'to': recomputed}
             values['date'] = recomputed
     return values, attributes, changes
+
+
+def export_kind(fact):
+    if fact['kind'] == 'identifier':
+        subtype = (fact.get('attributes') or {}).get('subtype')
+        return EXPORT_KINDS.get(subtype, 'identifier')
+    return fact['kind']
+
+
+def _trusted_for_acceptance(fact):
+    """Whether a fact from the evidence record may feed FIR, plan, report or Q&A."""
+    status = fact['status']
+    if status in ('stale', 'rejected', 'conflict'):
+        return False
+    if status in ('confirmed', 'corrected'):
+        return True
+    if status != 'verified':
+        return False
+    verification = fact.get('verification') or {}
+    if verification.get('source_verified') is False:
+        return False
+    problems = verification.get('problems') or []
+    if any(problem.split(':', 1)[0] in TRUST_BLOCKERS or problem in TRUST_BLOCKERS for problem in problems):
+        return False
+    if problems:
+        return False
+    return True
+
+
+def case_facts(conn, case_id):
+    """Facts accepted for drafting and investigation. Each row uses status 'accepted' and the component3 contract keys."""
+    case = root_case(conn, case_id) or case_id
+    view = case_evidence(conn, case)
+    rows = []
+    for fact in view['facts']:
+        if not _trusted_for_acceptance(fact):
+            continue
+        kind = export_kind(fact)
+        rows.append({'fact_id': fact['id'], 'version': fact['version'], 'role': fact['role'],
+                     'kind': kind, 'value': fact['value'], 'source': fact['source'],
+                     'document_id': fact['document_id'], 'passage_id': fact['passage_id'], 'status': 'accepted'})
+    return rows
 
 
 def retry_failed(store, case_id):

@@ -13,8 +13,9 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import Field
 
 from .claim_time import IST
-from .component3 import active, cleared, effective_fields
-from .component3_api import Input, all_records, get_record, release, require_approver, save, snapshot
+from .component3 import active, cleared, effective_fields, fact_narrative
+from .component3_api import Input, all_records, evidence_facts, get_record, release, require_approver, save, snapshot
+from .evidence import ENABLED as EVIDENCE_ENABLED, case_evidence
 from .impact import records
 from .investigation import applicability, check_values, current_plan, evidence_for_plan, history, user
 from .rules import digest
@@ -113,10 +114,19 @@ def context(conn, case_id):
                    if registered and item.get('registration_id') == registered['id']]
     if supplements:
         version_parts.append([item['id'] for item in supplements])
+    evidence_view = case_evidence(conn, case_id) if EVIDENCE_ENABLED else None
+    if evidence_view is not None:
+        version_parts.append(evidence_view['revision'])
     version = digest(version_parts)
-    return {'graph': graph, 'registration': registered, 'plan': plan, 'steps': steps,
-            'evidence': evidence, 'updates': updates, 'court_follow_up': follow_up, 'version': version,
-            'checklist_supplement': supplement, 'supplements': supplements}
+    state = {'graph': graph, 'registration': registered, 'plan': plan, 'steps': steps,
+             'evidence': evidence, 'updates': updates, 'court_follow_up': follow_up, 'version': version,
+             'checklist_supplement': supplement, 'supplements': supplements}
+    if evidence_view is not None:
+        state['evidence_review'] = draft_evidence_review(conn, case_id, state, evidence_view)
+        state['evidence_revision'] = evidence_view['revision']
+        state['evidence_status'] = evidence_view['status']
+        state['accepted_facts'] = scoped_accepted_facts(conn, case_id, state)
+    return state
 
 
 def changed_dependencies(state):
@@ -252,6 +262,21 @@ def readiness(state, rules, body, *, details=None):
         investigation.append('Resolve outstanding intake and claim review.')
         if details is not None:
             details.extend(evidence_blockers)
+    if state.get('evidence_status') in ('pending', 'failed'):
+        message = 'Finish or retry evidence extraction before approving the report.'
+        investigation.append(message)
+        if details is not None:
+            details.append({'code': 'evidence_extraction', 'view': 'brief', 'target': None, 'role': 'officer',
+                            'message': message})
+    open_facts = state.get('evidence_review') or []
+    if open_facts:
+        investigation.append('Confirm or correct accepted evidence before relying on it in the report.')
+    for fact in open_facts:
+        message = (f"Evidence fact {fact['id'][:8]} · {fact['status'].replace('_', ' ')} · "
+                   f"passage {fact['passage_id']} · document {fact['document_id']}")
+        if details is not None:
+            details.append({'code': 'evidence_fact', 'view': 'brief', 'target': 'fact-' + fact['id'],
+                            'role': 'officer', 'message': message})
     known_updates = {item['id'] for item in state['updates']}
     if body.impact_dispositions.keys() - known_updates:
         raise HTTPException(422, 'Impact notes must refer to case updates.')
@@ -334,6 +359,56 @@ def readiness(state, rules, body, *, details=None):
                                 'target': 'element-' + key[2], 'role': 'officer',
                                 'message': f'Complete the element assessment for {key[0]} ({key[1]}).'})
     return {'investigation': investigation, 'package': package, 'assessment': assessment}
+
+
+def scoped_passages(state):
+    """Document and passage pairs tied to the registered incident, or None when unrestricted."""
+    registration = state['registration']
+    if not registration:
+        return None
+    incident = registration['frozen_draft'].get('incident')
+    if not incident:
+        return None
+    allowed = set(incident['claim_ids'])
+    for update in state['updates']:
+        impact = update['impact'] or {}
+        if (impact.get('relationship') == 'same_incident' and impact.get('status') != 'verification_pending'
+                and impact.get('graph_version') == state['graph']['version']
+                and impact.get('registration_id') == registration['id']):
+            allowed.update(impact.get('claim_ids', []))
+    candidates = {key: value for key, value in cleared(state['graph']).items() if key in allowed}
+    return {(claim['document_id'], claim['passage_id']) for claim in candidates.values()}
+
+
+def scoped_accepted_facts(conn, case_id, state):
+    """Accepted evidence facts for draft report work, limited to the registered incident when one is set."""
+    facts = evidence_facts(conn, case_id)
+    if facts is None:
+        return None
+    passages = scoped_passages(state)
+    if passages is None:
+        return facts
+    return [row for row in facts if (row['document_id'], row['passage_id']) in passages]
+
+
+def draft_evidence_review(conn, case_id, state, evidence_view=None):
+    """Machine or conflict facts in scope that are not yet accepted for drafting."""
+    if not EVIDENCE_ENABLED:
+        return []
+    passages = scoped_passages(state)
+    review = []
+    view = evidence_view if evidence_view is not None else case_evidence(conn, case_id)
+    for fact in view['facts']:
+        if fact['status'] not in ('needs_review', 'conflict', 'stale'):
+            continue
+        if passages is not None and (fact['document_id'], fact['passage_id']) not in passages:
+            continue
+        review.append({
+            'id': fact['id'], 'version': fact['version'], 'kind': fact['kind'], 'value': fact['value'],
+            'status': fact['status'], 'document_id': fact['document_id'], 'passage_id': fact['passage_id'],
+            'source': fact['source'], 'conflict': fact.get('conflict'),
+        })
+    return review
 
 
 def report_evidence_blockers(graph):
@@ -522,6 +597,19 @@ def case_suggestions(conn, case_id, state, rules):
             add('witnesses', statement['reporter'], f"Witness statement {statement['document_id']}")
     suggestions['persons_acquainted'] = suggestions.get('witnesses', []) + suggestions.get('panch', [])
 
+    accepted = scoped_accepted_facts(conn, case_id, state)
+    narrative_lines = {}
+    if accepted is not None:
+        claim_sources = {(item['document_id'], item['passage_id'], ' '.join(item['quote'].split()))
+                         for item in state['graph']['claims']}
+        additional_facts = [item for item in accepted if (
+            item['document_id'], item['passage_id'], ' '.join(item['value'].split())) not in claim_sources]
+        for row in fact_narrative(additional_facts, candidates, list(candidates), state['graph'], incident):
+            passage = f"passage {row['passage_id']} · document {row['document_id']}"
+            label = f"Accepted evidence · {passage}"
+            if row['claim_ids']:
+                label = f"Claim {row['claim_ids'][0]} · {label}"
+            narrative_lines[(' '.join(row['text'].split()), label)] = None
     seen = set()
     for claim in candidates.values():
         quote = ' '.join(claim['quote'].split())
@@ -534,10 +622,11 @@ def case_suggestions(conn, case_id, state, rules):
         attribution = f"{claim['reporter']} states"
         if claim['evidentiality'] == 'reported':
             attribution = f"{claim['reporter']} reports information from {claim.get('knowledge') or 'an unspecified source'}"
-        if len(suggestions.get('brief_facts', [])) == 6:
-            gaps['brief_facts'] = ['Review additional cleared claims']
-            break
-        add('brief_facts', f'{attribution} “{quote}” [{source}].', source)
+        narrative_lines[(f'{attribution} “{quote}”', source)] = None
+    if len(narrative_lines) > 6:
+        gaps['brief_facts'] = ['Review additional cleared claims and accepted evidence']
+    for line, source in list(narrative_lines)[:6]:
+        add('brief_facts', line + f' [{source}].', source)
     suggestions['nature_of_information'] = suggestions.get('brief_facts', [])
     if 'brief_facts' in gaps:
         gaps['nature_of_information'] = gaps['brief_facts'].copy()
@@ -605,8 +694,13 @@ def suggest(request: Request, case_id: str):
         if saved.get(key, '').strip():
             provenance = current.get('field_sources', {}).get(key, {'sources': [], 'gaps': []})
             entry.update(value=saved[key], saved=True, **provenance)
-    return {'fields': suggestions, 'draft_id': current['id'] if current else None, 'context_version': state['version'],
-            'conclusion_gap': not (current or {}).get('input', {}).get('conclusion', '').strip()}
+    payload = {'fields': suggestions, 'draft_id': current['id'] if current else None, 'context_version': state['version'],
+               'conclusion_gap': not (current or {}).get('input', {}).get('conclusion', '').strip()}
+    if EVIDENCE_ENABLED:
+        payload['evidence_revision'] = state.get('evidence_revision')
+        payload['accepted_facts'] = state.get('accepted_facts') or []
+        payload['evidence_review'] = state.get('evidence_review') or []
+    return payload
 
 
 @router.get('')
@@ -641,7 +735,7 @@ def view(request: Request, case_id: str,
         else:
             current_readiness = None
             blockers = report_evidence_blockers(state['graph']) if rules else []
-    return {'registered': bool(state['registration']), 'rules': rules, 'blocked': blocked,
+    view = {'registered': bool(state['registration']), 'rules': rules, 'blocked': blocked,
             'blockers': blockers, 'current_readiness': current_readiness,
             'recoverable_checklists': recovery,
             'changed_dependencies': changed_dependencies(state),
@@ -653,6 +747,11 @@ def view(request: Request, case_id: str,
             'evidence': state['evidence'], 'updates': [{'id': item['id'], 'kind': item['kind'],
                 'action': item['impact']['action'] if item['impact'] else 'pending'} for item in state['updates']],
             'can_approve': not request.app.state.pilot or request.state.principal['role'] in ('approver', 'legal')}
+    if EVIDENCE_ENABLED:
+        view['evidence_revision'] = state.get('evidence_revision')
+        view['accepted_facts'] = state.get('accepted_facts') or []
+        view['evidence_review'] = state.get('evidence_review') or []
+    return view
 
 
 @router.post('/draft', status_code=201)

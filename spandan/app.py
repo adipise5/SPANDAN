@@ -41,8 +41,9 @@ from .models import NLI_DIR, NLI_FILES, LocalModels, ResponseCache, models_avail
 from .pilot import Pilot
 from .pipeline import Busy, Pipeline, case_summary, describe as describe_pipeline, next_work
 from .quality import install as install_quality, router as quality_router
-from .store import Conflict, Store
-from .validation import LANGUAGES, VALIDATOR_VERSION, passed_all_layers
+from .evidence_api import router as evidence_router
+from .store import Conflict, DOCUMENT_STATUSES, Store
+from .validation import LANGUAGES, VALIDATOR_VERSION, historical_translation_issue, passed_all_layers
 
 WEB = Path(__file__).parent / 'web'
 
@@ -179,6 +180,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     app.include_router(case_views_router)
     app.include_router(accounts_router)
     app.include_router(quality_router)
+    app.include_router(evidence_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
     app.mount('/assets', StaticFiles(directory=WEB, check_dir=False), name='assets')
 
@@ -299,7 +301,9 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
                     mode: Literal['live', 'deferred'] = Form('live'),
                     officer_language: Literal['en', 'hi', 'gu'] = Form('en'),
                     parent_case: str = Form('', max_length=32), reporter: str = Form('', max_length=100),
-                    source_language: UploadLanguage = Form(''), statement_date: date | None = Form(None)):
+                    source_language: UploadLanguage = Form(''),
+                    document_status: Literal['complaint', 'draft_fir', 'registered_fir', 'uncertain'] | None = Form(None),
+                    statement_date: date | None = Form(None)):
         store = request.app.state.store
         principal = request.state.principal if request.app.state.pilot else None
         if parent_case:
@@ -335,10 +339,12 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             if principal and principal['station'] and not parent_case:
                 conn.execute('INSERT INTO case_stations VALUES (?, ?)', (case_id, principal['station']))
 
+        if document_status is not None and document_status not in DOCUMENT_STATUSES:
+            raise HTTPException(422, 'Choose a supported document status.')
         key = store.create(filename, data, case_ref.strip(), mode, officer_language, blocks, passages,
                            parent_case or None, reporter.strip(), source_language or None,
                            owner=principal['id'] if principal else None, on_create=assign_station,
-                           statement_date=statement_date, defer_ocr=True)
+                           statement_date=statement_date, defer_ocr=True, document_status=document_status)
         request.app.state.pipeline.notify(key)
         return {'id': key, 'passages': len(passages)}
 
@@ -346,6 +352,10 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         case = request.app.state.store.document(case_id)
         if case is None:
             raise HTTPException(404, 'Case not found.')
+        for passage in case['passages']:
+            if passage['status'] == 'pass' and historical_translation_issue(
+                    passage['effective_source'], passage['result'] or {}):
+                passage['status'] = 'needs_recheck'
         return case
 
     @app.get('/api/cases/{case_id}')

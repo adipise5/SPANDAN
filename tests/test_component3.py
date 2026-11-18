@@ -102,7 +102,8 @@ class Component3Tests(KBTestCase):
                 self.assertEqual(client.get(base + '/overview').status_code, 200)
                 for _ in range(100):
                     graph = client.get(base + '/graph').json()
-                    if graph['claims']:
+                    facts = client.get(base + '/evidence').json()['facts']
+                    if graph['claims'] and facts:
                         break
                     time.sleep(.04)
                 claim = graph['claims'][0]
@@ -264,7 +265,9 @@ class Component3Tests(KBTestCase):
                 for _ in range(100):
                     graph = client.get(base + '/graph').json()
                     witness = next((c for c in graph['claims'] if c['document_id'] == document_id), None)
-                    if witness:
+                    evidence = client.get(base + '/evidence').json()
+                    if witness and any(fact['document_id'] == document_id for fact in evidence['facts']):
+                        graph = client.get(base + '/graph').json()
                         break
                     time.sleep(.04)
                 self.assertIsNotNone(witness)

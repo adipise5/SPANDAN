@@ -13,6 +13,7 @@ against the original, and the narrative still goes through the full translation 
 import hashlib
 import re
 from collections import Counter
+from datetime import date
 
 import regex
 
@@ -91,6 +92,14 @@ P = {
 }
 DATE = regex.compile(r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})')
 TIME = regex.compile(r'કલાક\.?\s*[\-:]?\s*(\d{1,2})\s*[/:.]\s*(\d{2})')
+CLOCK = regex.compile(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)')
+OCCURRENCE_LABEL = regex.compile(
+    r'^(?:બનાવનો સમય|date and time of occurrence|occurrence (?:window|time))' + SEP + r'([^\n]+)', regex.M | regex.I)
+RECEIPT_LABEL = regex.compile(
+    r'^(?:પોલીસ સ્ટેશનમાં માહિતી મળ્યાનો સમય|information received at (?:the )?police station|police receipt time)'
+    + SEP + r'([^\n]+)', regex.M | regex.I)
+LOCATION_LABEL = regex.compile(
+    r'^(?:બનાવનું સ્થળ|place of occurrence)' + SEP + r'([^\n]+)', regex.M | regex.I)
 AGE = regex.compile(r'ઉ\.?\s*વ\.?\s*[\-.:]*\s*(\d{1,3})')
 MOBILE = regex.compile(r'(?<!\d)([6-9]\d{9})(?!\d)')
 BADGE = regex.compile(r'બ\.?\s*નં\.?\s*[\-:]?\s*(\d{2,5})')
@@ -180,13 +189,20 @@ def _dates(text):
     found = []
     for m in DATE.finditer(text):
         day, month, year = int(m[1]), int(m[2]), int(m[3])
-        if 1 <= day <= 31 and 1 <= month <= 12 and 1990 <= year <= 2100:
-            found.append(f'{year:04}-{month:02}-{day:02}')
+        if 1990 <= year <= 2100:
+            try:
+                found.append(date(year, month, day).isoformat())
+            except ValueError:
+                continue
     return found
 
 
 def _times(text):
-    return [f'{int(h):02}:{m}' for h, m in TIME.findall(text) if int(h) < 24 and int(m) < 60]
+    found = [*TIME.finditer(text)]
+    found.extend(match for match in CLOCK.finditer(text)
+                 if not any(match.start() < prior.end() and prior.start() < match.end() for prior in found))
+    return [f'{int(match[1]):02}:{match[2]}' for match in sorted(found, key=lambda item: item.start())
+            if int(match[1]) < 24 and int(match[2]) < 60]
 
 
 # Police ranks as abbreviated on Gujarat forms, longest first.
@@ -243,7 +259,7 @@ def _letter(part):
     return ''.join(LETTER_NAMES.get(x, x) for x in regex.split(r'(?<=\d)-|-(?=\d)', part)).lower()         if part.isascii() else '-'.join(LETTER_NAMES.get(x, x).lower() for x in part.split('-'))
 
 
-def _sections(text, start=0):
+def _sections(text, start=0, original=None):
     """Acts and section numbers from a citation such as 'એમ.વી એક્ટ. ૧૮૫ તથા પ્રોહી કલમ-૬૬(૧)બી મુજબ'.
 
     The numbers must follow the act name directly (optionally 'Act', a year and 'કલમ'), so a crime number or a date
@@ -262,8 +278,10 @@ def _sections(text, start=0):
                 if tail:
                     subs.append(_letter(tail))
                 label = number + ''.join(f'({x})' for x in subs if x)
-                found.append({'act': code, 'section': str(int(number)), 'label': f'{code} {label}', 'quote': n[0],
-                              'start': start + m.start(1) + n.start()})
+                offset = start + m.start(1) + n.start()
+                quote = n[0] if original is None else original[offset:offset + len(n[0])]
+                found.append({'act': code, 'section': str(int(number)), 'label': f'{code} {label}', 'quote': quote,
+                              'start': offset})
     found.sort(key=lambda item: item['start'])
     seen, unique = set(), []
     for item in found:
@@ -304,7 +322,7 @@ def extract_fields(text, filename=''):
     if m := P['station'].search(head):
         fields['police_station'] = _field(m[1], m, 1, text, latin=romanize(m[1]))
     first = head[:(m.start() if (m := P['complainant'].search(head)) else 700)]
-    fields['sections'] = _sections(first, 0) or _sections(head, 0)
+    fields['sections'] = _sections(first, original=text) or _sections(head, original=text)
     if not fields['sections'] and filename:
         fields['sections'] = [{**s, 'quote': filename, 'from_filename': True, 'start': None}
                               for s in _sections(regex.sub(r'[\[\]]', lambda c: '(' if c[0] == '[' else ')', filename))]
@@ -331,7 +349,7 @@ def extract_fields(text, filename=''):
         unknown_label = regex.fullmatch(r'\s*અજાણ્ય[ોાી]\s+(?:ચોર\s+)?ઇસમ\s*', block) if unknown else None
         fields['accused'] = _field({'unknown': unknown, 'people': people,
                                     'unknown_label': unknown_label[0].strip() if unknown_label else None}, m, 1, text)
-    if m := P['occurred'].search(head):
+    if m := P['occurred'].search(head) or OCCURRENCE_LABEL.search(head):
         chunk = m[1]
         place = PLACE.search(chunk)
         distance = DISTANCE.search(chunk)
@@ -341,8 +359,10 @@ def extract_fields(text, filename=''):
                                      'place_latin': romanize(_clean(place[1])) if place else None,
                                      'distance_km': int(distance[1]) if distance else None,
                                      'beat': beat[1] if beat else None}, m, 1, text)
-    if m := P['reported'].search(head):
+    if m := P['reported'].search(head) or RECEIPT_LABEL.search(head):
         fields['reported'] = _field({'dates': _dates(m[1]), 'times': _times(m[1])}, m, 1, text)
+    if m := LOCATION_LABEL.search(head):
+        fields['occurrence_location'] = _field(_clean(m[1]), m, 1, text)
     for key in ('registered_by', 'investigated_by'):
         if m := P[key].search(head):
             fields[key] = _field(_person(m[1]), m, 1, text)
@@ -398,7 +418,7 @@ def chargesheet_fields(text):
             fields[key] = {'value': items if key != 'investigated_by' else items[0], 'quote': text[end:stop].strip()[:300],
                            'start': end, 'end': stop}
     fields['property'] = sorted(set(regex.findall(r'(\d{8,}/MP/\d+)', norm)))
-    fields['sections'] = _sections(norm)
+    fields['sections'] = _sections(norm, original=text)
     fields['vehicles'] = _vehicles(norm, text)
     fields['chassis'], fields['engine'] = [], []
     fields['mobiles'] = sorted(set(MOBILE.findall(norm)))
@@ -494,7 +514,7 @@ def residual(body, fields, start=None, end=None):
 FIELD_LABELS = {
     'crime_number': 'Crime number', 'chargesheet_number': 'Chargesheet number', 'police_station': 'Police station',
     'sections': 'Sections of law', 'complainant': 'Complainant', 'accused': 'Accused',
-    'occurred': 'Offence date, time and place', 'reported': 'Report date and time',
+    'occurred': 'Offence date, time and place', 'occurrence_location': 'Place of occurrence', 'reported': 'Report date and time',
     'registered_by': 'Registering officer', 'investigated_by': 'Investigating officer', 'brief_facts': 'Brief facts',
     'vehicles': 'Vehicle number', 'witnesses': 'Witnesses', 'panch': 'Panch witnesses',
 }
@@ -734,11 +754,14 @@ def source_brief(fields, passages, text, sections, coverage, norm):
                            'quote': (fields.get('reported') or {}).get('quote'),
                            'passage': _where(passages, (fields.get('reported') or {}).get('start'))}}
     station = fields.get('police_station')
-    location = {'status': 'read' if occurred.get('place') or station else 'missing', 'place': occurred.get('place'),
+    labelled_location = fields.get('occurrence_location') or {}
+    place = occurred.get('place') or labelled_location.get('value')
+    location_source = occurred_field if occurred.get('place') else labelled_location
+    location = {'status': 'read' if place or station else 'missing', 'place': place,
                 'place_latin': occurred.get('place_latin'), 'distance_km': occurred.get('distance_km'),
                 'beat': occurred.get('beat'), 'police_station': station['value'] if station else None,
                 'police_station_latin': station.get('latin') if station else None,
-                'quote': occurred_field.get('quote'), 'passage': _where(passages, occurred_field.get('start')),
+                'quote': location_source.get('quote'), 'passage': _where(passages, location_source.get('start')),
                 'station_passage': _where(passages, station.get('start')) if station else None}
     by_label = {s['label']: s for s in sections}
     citations = [{'label': s['label'], 'act': s['act'], 'section': s['section'], 'quote': s['quote'],

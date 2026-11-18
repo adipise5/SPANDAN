@@ -3,7 +3,7 @@
 const content = document.querySelector('#content');
 const statusIndicator = document.querySelector('#system-status');
 const toast = document.querySelector('#toast');
-const labels = {pass: 'Checked', clarify: 'Needs review', unresolved: 'Left open', running: 'Checking', queued: 'Waiting',
+const labels = {pass: 'Checked', clarify: 'Needs review', needs_recheck: 'Needs recheck', unresolved: 'Left open', running: 'Checking', queued: 'Waiting',
   review: 'Checking', form: 'Form line', ocr_pending: 'Waiting for OCR'};
 const layers = {L0: 'Text and format', L1: 'Numbers and key details', L2: 'Agreement in meaning', L3: 'Match with the original'};
 const textCheckNames = {
@@ -37,7 +37,7 @@ const timestamp = value => new Intl.DateTimeFormat(undefined, {dateStyle: 'mediu
 const badge = status => '<span class="status ' + safe(status) + '">' + safe(labels[status] || status) + '</span>';
 const metric = (label, value) => '<div class="metric"><span>' + safe(label) + '</span><strong>' + safe(value) + '</strong></div>';
 const passageUrl = (documentId, passageId) => '#case/' + safe(documentId) + '/' + safe(passageId);
-const needsIntake = passage => ['clarify', 'unresolved'].includes(passage.status);
+const needsIntake = passage => ['clarify', 'unresolved', 'needs_recheck'].includes(passage.status);
 const excerpt = (value, limit = 105) => {
   const text = String(value || '').replace(/\s+/g, ' ').trim();
   return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
@@ -361,6 +361,11 @@ function passageView(doc, p, base) {
   if (p.status === 'queued' || p.status === 'running') {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
   }
+  if (p.status === 'needs_recheck') {
+    section += '<div class="notice"><p>The earlier English failed the current identifier or placeholder checks.</p>' +
+      '<button type="button" class="button secondary" data-include="' + base + '/passages/' +
+      safe(p.id) + '/include">Recheck this section</button></div>';
+  }
   if ((p.status === 'clarify' || p.status === 'unresolved') && attempt) {
     section += problemView(p, result, attempt);
   }
@@ -631,6 +636,11 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify('Decision saved.');
+    } else if (type === 'evidence-retry') {
+      await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      current.draft = false;
+      await refresh(true);
+      notify('Evidence extraction queued.');
     } else if (type === 'intake-status') {
       await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({status: data.get('status'), officer: data.get('officer'), previous_id: data.get('previous_id') || null})});

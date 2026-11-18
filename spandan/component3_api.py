@@ -82,13 +82,11 @@ def all_records(conn, case_id, kind):
 
 def evidence_facts(conn, case_id):
     """Facts from the evidence module (kind, value, source, document_id, passage_id, status), or None while that
-    module is not installed. None keeps the earlier cleared-claim behaviour; an empty list means "no accepted facts"."""
-    try:
-        from . import evidence
-    except ImportError:
+    module is disabled. None keeps the earlier cleared-claim behaviour; an empty list means "no accepted facts"."""
+    from . import evidence
+    if not evidence.ENABLED:
         return None
-    provider = getattr(evidence, 'case_facts', None) or getattr(evidence, 'facts', None)
-    return list(provider(conn, case_id)) if callable(provider) else None
+    return evidence.case_facts(conn, case_id)
 
 
 def imported_form(brief, declared=None):
@@ -527,7 +525,9 @@ def make_draft(request: Request, case_id: str, body: Review):
                           brief=brief, facts=evidence_facts(conn, case_id))
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+        from .evidence import current_revision
         record = save(conn, case_id, 'draft', {**value, 'review_id': review['id'], 'run_id': run['id'],
+                      'evidence_revision': current_revision(conn, case_id),
                       'mode': run.get('mode', 'demo'), 'incident': run.get('incident'),
                       'kb_digest': kb_digest, 'kb_version': run['kb_version'], 'graph_version': graph['version'],
                       'section_review': review,
@@ -549,6 +549,11 @@ def approvable(conn, case_id, body, kb_digest, pilot=False):
             or not review or value['review_id'] != review['id']):
         raise HTTPException(409, 'Select the latest draft from the latest review.')
     assert_current(graph, value, kb_digest)
+    from .evidence import ENABLED, case_evidence, current_revision
+    if value.get('evidence_revision') != current_revision(conn, case_id):
+        raise HTTPException(409, 'The evidence changed. Prepare a new draft before approval.')
+    if ENABLED and case_evidence(conn, case_id)['status'] in ('pending', 'failed'):
+        raise HTTPException(409, 'Finish or retry evidence extraction before approving the FIR.')
     if (value.get('draft_schema') or 0) < DRAFT_SCHEMA:
         # Older drafts took the receipt time from the upload time and reduced the occurrence interval to one date.
         raise HTTPException(409, 'This draft was prepared by an earlier version and cannot be approved. '

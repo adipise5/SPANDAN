@@ -8,7 +8,7 @@ from spandan.app import create_app
 from spandan.pipeline import AUTOMATIC, GATES, build, next_work, route
 from test_claims import WorkflowModels
 
-OPEN = {'text_queued': 0, 'claims_queued': 0, 'text_to_review': 0, 'claims_to_review': False,
+OPEN = {'text_queued': 0, 'claims_queued': 0, 'evidence_queued': 0, 'text_to_review': 0, 'claims_to_review': False,
         'registered': True, 'has_plan': True, 'tasks_required': 0, 'updates_to_review': 0,
         'has_report': False, 'report_stale': False, 'report_review': None, 'report_approved': False}
 
@@ -22,6 +22,8 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(route({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'translate')
         self.assertEqual(route({**OPEN, 'text_translated': 1}), 'check_translation')
         self.assertEqual(route({**OPEN, 'claims_queued': 1}), 'extract_claims')
+        self.assertEqual(route({**OPEN, 'evidence_queued': 1}), 'extract_evidence')
+        self.assertEqual(route({**OPEN, 'claims_queued': 1, 'evidence_queued': 2}), 'extract_claims')
         self.assertEqual(next_work({**OPEN, 'text_queued': 2, 'text_to_review': 1}), 'review_text')
         self.assertEqual(next_work({**OPEN, 'claims_queued': 1}), 'wait_for_checks')
         service_failure = {**OPEN, 'text_to_review': 1, 'service_to_retry': 1}
@@ -61,6 +63,7 @@ class RouteTests(unittest.TestCase):
     def test_graph_has_every_stage(self):
         nodes = set(build().compile().get_graph().nodes)
         self.assertTrue(set(GATES) | set(AUTOMATIC) <= nodes)
+        self.assertIn('extract_evidence', nodes)
 
 
 class PipelineTests(unittest.TestCase):
@@ -78,7 +81,7 @@ class PipelineTests(unittest.TestCase):
             status = self.wait(client, case_id)
             self.assertEqual(status['stage'], 'review_claims')
             self.assertEqual([entry['node'] for entry in status['log']],
-                             ['brief', 'translate', 'check_translation', 'extract_claims'])
+                             ['brief', 'translate', 'check_translation', 'extract_claims', 'extract_evidence'])
             self.assertEqual(client.get(f'/api/cases/{case_id}/overview').json()['next_work'], 'review_accounts')
 
             # The officer confirms the escalated claim; the graph resumes and moves to the FIR gate.
@@ -94,7 +97,8 @@ class PipelineTests(unittest.TestCase):
                         data={'parent_case': case_id, 'reporter': 'Witness A'})
             status = self.wait(client, case_id, 'review_claims')
             self.assertEqual(status['stage'], 'review_claims')
-            self.assertEqual([entry['node'] for entry in status['log']][-3:], ['translate', 'check_translation', 'extract_claims'])
+            self.assertEqual([entry['node'] for entry in status['log']][-4:],
+                             ['translate', 'check_translation', 'extract_claims', 'extract_evidence'])
 
     def test_checkpoint_survives_restart(self):
         with tempfile.TemporaryDirectory() as folder:

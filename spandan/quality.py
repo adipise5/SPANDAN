@@ -8,6 +8,7 @@ from pydantic import Field
 
 from .chargesheet import context, report_evidence_blockers
 from .component3 import tokens
+from .evidence import ENABLED as EVIDENCE_ENABLED
 from .component3_api import Input, actor, get_record, snapshot
 from .investigation import current_plan, history
 from .models import ModelError, Response
@@ -77,9 +78,23 @@ class CaseAnswer(Response):
     sentences: list[AnswerSentence] = Field(default_factory=list, max_length=4)
 
 
-def ask_evidence(graph, question, limit=8):
-    """The checked claims most related to the question (word overlap), as numbered evidence for the model."""
+def ask_evidence(graph, question, limit=8, facts=None):
+    """Checked claims or accepted evidence facts most related to the question, as numbered evidence for the model."""
     terms = set(tokens(question)) - QUESTION_WORDS
+    if facts is not None:
+        ranked = []
+        for fact in facts:
+            overlap = len(terms & set(tokens(' '.join((fact['kind'], fact['value'], fact.get('source', ''))))))
+            if overlap:
+                ranked.append((overlap, fact))
+        ranked.sort(key=lambda row: -row[0])
+        chosen = [fact for _, fact in ranked[:limit]]
+        return [{'id': f'E{n}', 'fact_id': fact.get('fact_id'), 'quote': fact['value'],
+                 'reporter': (fact.get('role') or 'evidence').replace('_', ' '),
+                 'document_id': fact['document_id'], 'passage_id': fact['passage_id'],
+                 'polarity': fact.get('polarity'), 'evidentiality': fact.get('evidentiality'), 'kind': fact['kind'],
+                 'source': fact['source']}
+                for n, fact in enumerate(chosen, 1)]
     claims = [c for c in graph['claims'] if c['handoff'] and c.get('quote')]
     overlap = {c['id']: len(terms & set(tokens(c['quote'] + ' ' + (c.get('text') or '')))) for c in claims}
     ranked = sorted(claims, key=lambda c: -overlap[c['id']])
@@ -88,6 +103,13 @@ def ask_evidence(graph, question, limit=8):
              'document_id': c['document_id'],
              'passage_id': c['passage_id'], 'polarity': c['polarity'], 'evidentiality': c['evidentiality']}
             for n, c in enumerate(chosen, 1)]
+
+
+def qa_accepted_facts(conn, case_id, graph):
+    """Accepted facts for grounded answers, with stable fact ids and incident scope."""
+    if not EVIDENCE_ENABLED:
+        return None
+    return context(conn, case_id)['accepted_facts']
 
 
 def closest_quote(question, evidence):
@@ -134,6 +156,7 @@ def answer_question(models, question, evidence, review):
                 sentences.append((CITATION_IN_TEXT.sub('', sentence.text).strip(), ids))
         # The premise names the speaker, so "The complainant says ..." is judged against what was actually said.
         scores = models.entailment([(' '.join(f'The {by_id[i]["reporter"].lower()} says: {by_id[i]["quote"]}'
+                                              if by_id[i].get('claim') else by_id[i]["quote"]
                                               for i in ids), text) for text, ids in sentences])
     except ModelError:
         return 'unavailable', ['The local model is not available, so only the related evidence is shown.'], evidence
@@ -238,7 +261,7 @@ def case_checks(conn, case_id):
     return graph, check, analysis, open_steps, report
 
 
-def answer(graph, checks, analysis, steps, report, question):
+def answer(graph, checks, analysis, steps, report, question, facts=None):
     topic = question.topic
     citations = []
     review = False
@@ -278,6 +301,36 @@ def answer(graph, checks, analysis, steps, report, question):
         lines = lines or (['The current report is approved.'] if checks['report']['status'] == 'approved' else
                           ['The current draft has no readiness findings. Follow the review and approval status.'])
         citations = [{'record': report['id']}]
+    elif topic == 'evidence':
+        terms = set(tokens(question.detail))
+        if not terms:
+            return 'unavailable', ['Enter a name, item or phrase from the case to find accepted evidence.'], []
+        matches = []
+        if facts is not None:
+            for row in facts:
+                if terms <= set(tokens(row['value'] + ' ' + row.get('source', ''))):
+                    matches.append(row)
+            if not matches:
+                return 'unavailable', ['No accepted evidence fact matched all the search terms.'], []
+            lines = ['These lines are accepted evidence facts. Read each in the original passage.']
+            citations = [{'fact_id': row['fact_id'], 'quote': row['value'], 'kind': row['kind'],
+                          'document_id': row['document_id'], 'passage_id': row['passage_id'], 'source': row['source']}
+                         for row in matches[:10]]
+        else:
+            for claim in graph['claims']:
+                if not claim['handoff'] or not claim.get('quote') or not terms <= set(tokens(claim['quote'])):
+                    continue
+                matches.append(claim)
+            if not matches:
+                return 'unavailable', ['No checked passage matched all the search terms.'], []
+            lines = ['These excerpts are checked accounts from the case. Read each in context.']
+            citations = [{key: claim[key] for key in ('id', 'quote', 'document_id', 'passage_id', 'polarity', 'evidentiality')}
+                         for claim in matches[:10]]
+        if len(matches) > 10:
+            lines.append('Showing the first ten matches. Narrow the search to see a smaller set.')
+        review = checks['claims']['status'] == 'review'
+        if review:
+            lines.append('Some case evidence still needs review. Check the accounts and conflicts before drawing a conclusion.')
     else:
         terms = set(tokens(question.detail))
         if not terms:
@@ -351,22 +404,26 @@ def current_answer(conn, case_id, question, models=None):
     """Answer a question. For 'ask', pass models to generate; without them only the fingerprint is computed. It
     depends on the question and the evidence, not on model output, so feedback can be checked without a model."""
     graph, checks, analysis, steps, report = case_checks(conn, case_id)
+    qa_facts = qa_accepted_facts(conn, case_id, graph) if question.topic in ('ask', 'evidence') else None
     if question.topic == 'ask':
-        registration = get_record(conn, case_id, 'registration')
-        baseline = registration['frozen_draft'] if registration else analysis or {}
-        incident = baseline.get('incident')
-        if incident:
-            allowed = set(incident['claim_ids'])
-            for item in context(conn, case_id)['updates']:
-                impact = item['impact'] or {}
-                if (impact.get('relationship') == 'same_incident' and impact.get('status') != 'verification_pending'
-                        and impact.get('graph_version') == graph['version']):
-                    allowed.update(impact.get('claim_ids', []))
-            relevant_graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in allowed]}
+        if qa_facts is not None:
+            evidence = ask_evidence(graph, question.detail, facts=qa_facts)
         else:
-            relevant_graph = graph
-        evidence = ask_evidence(relevant_graph, question.detail)
-        fingerprint = digest([graph['version'], 'ask', question.detail, evidence])
+            registration = get_record(conn, case_id, 'registration')
+            baseline = registration['frozen_draft'] if registration else analysis or {}
+            incident = baseline.get('incident')
+            if incident:
+                allowed = set(incident['claim_ids'])
+                for item in context(conn, case_id)['updates']:
+                    impact = item['impact'] or {}
+                    if (impact.get('relationship') == 'same_incident' and impact.get('status') != 'verification_pending'
+                            and impact.get('graph_version') == graph['version']):
+                        allowed.update(impact.get('claim_ids', []))
+                relevant_graph = {**graph, 'claims': [c for c in graph['claims'] if c['id'] in allowed]}
+            else:
+                relevant_graph = graph
+            evidence = ask_evidence(relevant_graph, question.detail)
+        fingerprint = digest([graph['version'], 'ask', question.detail, evidence, qa_facts])
         corrections = _corrections(conn, case_id, fingerprint)
         status, lines, sources = 'pending', [], evidence
         if models is not None:
@@ -374,14 +431,18 @@ def current_answer(conn, case_id, question, models=None):
             status, lines, sources = answer_question(models, question.detail, evidence,
                                                      checks['claims']['status'] == 'review')
             waiting = sum(1 for c in graph['claims'] if not c['handoff'])
-            if waiting:
+            if waiting and qa_facts is None:
                 lines.append(f'{waiting} statement(s) still await review in Accounts and timeline and are not used '
                              'until an officer confirms them.')
+            if qa_facts is not None:
+                open_facts = len(context(conn, case_id).get('evidence_review') or [])
+                if open_facts:
+                    lines.append(f'{open_facts} evidence fact(s) in scope still need an officer decision before relying on them.')
         if corrections:
             status = 'needs_review'
         return {'status': status, 'lines': lines, 'sources': sources, 'fingerprint': fingerprint,
                 'corrections': corrections, 'routes': timeline_routes(graph, case_id)}
-    status, lines, sources = answer(graph, checks, analysis, steps, report, question)
+    status, lines, sources = answer(graph, checks, analysis, steps, report, question, facts=qa_facts)
     fingerprint = digest([graph['version'], question.topic, question.detail, checks, lines, sources,
                           analysis['id'] if analysis else None, report['id'] if report else None])
     corrections = [dict(row) for row in conn.execute("""

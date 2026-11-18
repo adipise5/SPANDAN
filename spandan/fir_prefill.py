@@ -52,6 +52,8 @@ def suggestions(conn, case_id, graph, incident=None, *, pilot=False):
     occurred = (fields.get('occurred') or {}).get('value') or {}
     if occurred.get('place_latin') or occurred.get('place'):
         put('FIR:FIELD:6', occurred.get('place_latin') or occurred['place'], 'case brief · place of offence')
+    elif (labelled_location := fields.get('occurrence_location')) and labelled_location.get('value'):
+        put('FIR:FIELD:6', labelled_location['value'], 'case brief · place of occurrence')
     places = [c for c in root if c.get('place') and c['polarity'] == 'affirmed' and c['kind'] == 'event']
     if places:
         put('FIR:FIELD:6', places[0]['place'], f"claim {places[0]['passage_id']} · {places[0]['reporter']}")

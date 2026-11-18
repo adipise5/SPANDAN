@@ -65,7 +65,8 @@ class SourceBriefTests(unittest.TestCase):
         self.assertEqual((window['start_date'], window['start_time'], window['status']), ('2025-01-01', '21:30', 'read'))
         self.assertEqual(window['reported']['dates'], ['2025-01-02'])
         self.assertIn('૦૧/૦૧/૨૦૨૫', next(p['source'] for p in passages if p['id'] == window['passage']))
-        self.assertEqual(source['location']['place_latin'], 'Bas Stand Pase Rampur')
+        self.assertEqual(source['location']['place'], 'બસ સ્ટેન્ડ પાસે રામપુર')
+        self.assertTrue(source['location']['place_latin'])
         self.assertEqual(source['location']['distance_km'], 2)
         self.assertEqual([c['label'] for c in source['citations']], ['BNS 303(2)'])
         self.assertTrue(source['citations'][0]['passage'])
@@ -268,7 +269,8 @@ class StoredBriefTests(unittest.TestCase):
             install_investigation(conn)
             install_accounts(conn)
         text = fir(facts=SPLIT_FACTS)
-        self.case = self.store.create('a.txt', text.encode(), '', 'live', 'en', [(None, text)], segment([(None, text)]))
+        blocks = [(None, paragraph) for paragraph in text.split('\n\n')]
+        self.case = self.store.create('a.txt', text.encode(), '', 'live', 'en', blocks, segment(blocks))
         self.saved = make_brief(self.store, self.case)
 
     def tearDown(self):

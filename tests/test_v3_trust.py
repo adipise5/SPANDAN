@@ -100,7 +100,10 @@ class LinkedCaseTests(unittest.TestCase):
 
 class EnglishStatusTests(unittest.TestCase):
     def test_only_passed_passages_count_as_checked(self):
-        self.assertEqual(english_for('pass', {'checked_english': 'He ran.'}), ('He ran.', 'checked'))
+        from spandan.validation import VALIDATOR_VERSION
+        self.assertEqual(english_for('pass', {'checked_english': 'He ran.', 'validator_version': VALIDATOR_VERSION}),
+                         ('He ran.', 'checked'))
+        self.assertEqual(english_for('pass', {'checked_english': 'He ran.'}), ('He ran.', 'draft'))
         self.assertEqual(english_for('clarify', {'attempts': [{'translations': {'A': 'Draft.'}}]}), ('Draft.', 'draft'))
         self.assertEqual(english_for('queued', None), (None, 'waiting'))
         self.assertEqual(english_for('form', {'reason': 'Form header'}), (None, 'form'))

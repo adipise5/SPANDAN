@@ -127,6 +127,19 @@ class ClaimsTests(unittest.TestCase):
 
 class WorkflowModels(FixedModels):
     def chat(self, model, role, instruction, data, schema, trace, inventory, budget):
+        if role == 'Evidence extraction':
+            return schema.model_validate({'facts': [
+                {'passage': item['id'], 'quote': item['text'], 'kind': 'event', 'value': item['text'],
+                 'role': None, 'subject': None, 'actor': 'I', 'act': 'see', 'target': 'a red car',
+                 'certainty': 'stated'}
+                for item in data['passages']
+            ]})
+        if role == 'Evidence verification':
+            return schema.model_validate({'verdicts': [
+                {'id': item['id'], 'supported': True, 'value_exact': True, 'role_correct': True,
+                 'reason': 'Synthetic verifier fixture.'}
+                for item in data['facts']
+            ]})
         if role == 'Claim extraction':
             def fields(item):
                 quote = item['english']

@@ -111,10 +111,6 @@ def case_rows(conn, case_id):
     version_inputs = [[e['id'] for e in entries], pending, [entry['id'] for entry in audit]]
     if dated:
         version_inputs.append(dated)
-    evidence_revision = conn.execute('SELECT MAX(revision) FROM evidence_revisions WHERE case_id=?',
-                                     (case_id,)).fetchone()[0]
-    if evidence_revision:
-        version_inputs.append(['evidence', evidence_revision])
     if any(RELATIVE_DATE.search(claim.get('time') or '') for entry in entries for claim in entry['claims']):
         # Recheck legacy analyses that may have inferred a relative date from receipt time.
         version_inputs.append('statement-date-v1')
