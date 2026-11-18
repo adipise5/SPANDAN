@@ -6,6 +6,30 @@ const citations = (row) => (row.sources || []).map(source =>
   safe(source.source_id + ' · ' + source.locator)).join(' / ');
 const officerInput = '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>';
 
+const outcomeLabels = {
+  possible: ['pass', 'Supported'], possible_with_inference: ['pass', 'Supported, with inference'],
+  question_to_resolve: ['clarify', 'Needs a question answered'], withheld: ['unresolved', 'Not suggested'],
+};
+const elementLabels = {reported: '✓ supported', inferred: '≈ inferred', missing: '? missing', contradicted: '✗ contradicted',
+  verification_unavailable: '? not verified'};
+
+// v3: the BNS sections the app can suggest before any search: those cited on the form, and the BNS counterparts of
+// IPC sections cited for an offence after 1 July 2024.
+function suggestedSections(brief) {
+  const out = [];
+  for (const s of brief?.sections || []) {
+    if (s.act === 'BNS') out.push({section: s.section, why: 'cited on the form'});
+    const mapped = /corresponds to BNS ([0-9A-Za-z()]+)/.exec(s.warning || '');
+    if (s.act === 'IPC' && mapped) out.push({section: mapped[1], why: s.label + ' on the form; BNS applies after 1 July 2024'});
+  }
+  return out.filter((item, i) => out.findIndex(o => o.section === item.section) === i);
+}
+
+function citedOnForm(brief, finding) {
+  return suggestedSections(brief).some(item => finding.provision.id === 'BNS:' + item.section ||
+    finding.provision.section === item.section.split('(')[0] && finding.provision.id.endsWith(item.section));
+}
+
 function guidanceForm(base, action, title, fields) {
   const principal = current.data?.principal;
   return '<form data-form="guidance" data-action="' + action + '" data-url="' + base + '/' + action + '">' +
@@ -49,14 +73,27 @@ function guidanceView(data, id) {
       '"> ' + safe(c.quote) + '</label><br>').join('') + '</fieldset>' +
     '<label class="field">Why do these claims concern the same incident?' +
     '<textarea name="incident_reason" maxlength="2000" required></textarea></label>' : '';
+  const suggested = suggestedSections(data.brief);
+  const briefDate = ((data.brief?.fields?.occurred?.value?.dates) || [])[0] || '';
+  const sectionChoices = suggested.length ? '<fieldset class="suggested-sections"><legend>Sections to check</legend>' +
+    suggested.map(item => '<label class="section-choice"><input type="checkbox" name="suggested" value="' + safe(item.section) +
+      '" checked><span><strong>BNS ' + safe(item.section) + '</strong> <small>' + safe(item.why) + '</small></span></label>').join('') +
+    '</fieldset>' : '<p class="hint">No BNS section was found on the form. The app will suggest sections from the checked facts.</p>';
+  const special = (data.brief?.sections || []).filter(s => !['BNS', 'IPC'].includes(s.act));
   const analysisForm = card(data.registration ? 'Review new evidence' : 'Check applicable sections',
-    guidanceForm(base, 'analyze', 'Check sections', '<div class="field-grid">' +
-      '<label class="field">Confirmed offence date, if known<input type="date" name="offence_date" value="' +
-      safe(run?.law_gate?.date_basis === 'officer_confirmed' ? run.law_gate.offence_date : '') + '"></label>' +
+    '<p>The app checks the sections ticked below <strong>and</strong> searches the legal knowledge base for other sections ' +
+    'that fit the checked facts. You confirm each suggestion afterwards; nothing is added to the FIR without you.</p>' +
+    guidanceForm(base, 'analyze', 'Check sections', sectionChoices +
+      (special.length ? '<p class="hint">Special laws on the form (' + safe(special.map(s => s.label).join(', ')) +
+        ') are listed in the case brief with their checklists; this check covers BNS sections.</p>' : '') +
+      '<div class="field-grid">' +
+      '<label class="field">Offence date<input type="date" name="offence_date" value="' +
+      safe(run?.law_gate?.date_basis === 'officer_confirmed' ? run.law_gate.offence_date : briefDate) + '">' +
+      (briefDate ? '<small>Read from the form. Change it if the form is wrong.</small>' : '<small>Leave blank to use the dates in the statements.</small>') + '</label>' +
       '<label class="field">Station jurisdiction<select name="jurisdiction"><option value="unknown">Unconfirmed</option>' +
       '<option value="inside">Inside</option><option value="outside">Outside</option></select></label></div>' +
-      '<details class="fold"><summary>Check specific sections</summary><label class="field">BNS sections, separated by commas' +
-      '<input name="exact_sections"></label></details>' + incident));
+      '<details class="fold"><summary>Add another BNS section</summary><label class="field">BNS sections, separated by commas' +
+      '<input name="exact_sections" placeholder="for example 115(2), 309(4)"></label></details>' + incident));
   if (officer) output += freshRun || data.registration ?
     '<details class="fold"><summary>Run section checks again</summary>' + analysisForm + '</details>' : analysisForm;
   if (run) {
@@ -78,10 +115,17 @@ function guidanceView(data, id) {
         schedule.bailable ? 'Bailable' : 'Non-bailable',
         'Compoundable: ' + schedule.compoundable, 'Court: ' + schedule.triable_by,
       ].map(safe).join(' · ') + ' · ' + citations(schedule) : '';
-      return '<details class="fold"><summary>' + safe(f.provision.id + ' · ' + f.provision.title + ' · ' +
-        f.outcome.replaceAll('_', ' ')) + '</summary><p>' + safe(f.reason) + '</p><p>' + details + '</p><p>' +
+      const supported = f.elements.filter(e => ['reported', 'inferred'].includes(e.status)).length;
+      const [cls, label] = outcomeLabels[f.outcome] || ['queued', f.outcome.replaceAll('_', ' ')];
+      return '<details class="fold finding"><summary><strong>' + safe(f.provision.id.replace(':', ' ')) + '</strong> · ' +
+        safe(f.provision.title) + ' <span class="status ' + cls + '">' + safe(label) + '</span> <small>' + supported + ' of ' +
+        f.elements.length + ' elements supported by checked statements' + (citedOnForm(data.brief, f) ? ' · cited on the form' : '') +
+        '</small></summary><p>' + safe(f.reason) + '</p>' +
+        (f.questions?.length ? '<div class="notice"><strong>To settle before using this section</strong><ul>' +
+          f.questions.slice(0, 4).map(q => '<li>' + safe(q) + '</li>').join('') + '</ul></div>' : '') + '<p>' + details + '</p><p>' +
         (f.tier === 'A' ? 'Expert-approved checklist' : 'Checklist not yet expert-reviewed') + '</p>' +
-        guidanceList(f.elements.map(element => safe(element.status + ' · ' + element.rule.element) +
+        guidanceList(f.elements.map(element => '<span class="element ' + safe(element.status) + '">' +
+          safe(elementLabels[element.status] || element.status) + '</span> ' + safe(element.rule.element) +
           ' · ' + citations(element.rule) + guidanceList((element.evidence || []).map(ref =>
             '<a href="' + passageUrl(ref.document_id, ref.passage_id) + '">' +
             safe(ref.claim_id + ' · ' + ref.quote) + '</a>')))) +
@@ -111,15 +155,20 @@ function guidanceView(data, id) {
     }
     if (officer && freshRun && gate.status === 'in_scope' && !data.registration) {
       const selected = data.review?.accepted || [];
-      const decisions = run.findings.map(f => {
+      const decisions = '<div class="section-decisions"><p class="hint">Sections the checks support are pre-selected. ' +
+        'To use a section the checks could not settle, choose Use and give your reason.</p>' + run.findings.map(f => {
         const key = safe(f.provision.id);
         const allowed = ['possible', 'possible_with_inference'].includes(f.outcome);
-        return '<div class="field-grid"><label class="field">' + key +
-          (allowed ? '<input type="checkbox" name="accepted" value="' + key + '"' +
-            (selected.includes(f.provision.id) ? ' checked' : '') + '>' : '') +
-          '</label><label class="field">Rejection reason, if rejected<input name="reject:' + key +
-          '" maxlength="1500"></label></div>';
-      }).join('');
+        const preset = selected.includes(f.provision.id) || (allowed && !data.review);
+        const [cls, label] = outcomeLabels[f.outcome] || ['queued', f.outcome];
+        return '<div class="section-decision" data-allowed="' + allowed + '"><div><strong>' + safe(f.provision.id.replace(':', ' ')) +
+          '</strong> ' + safe(f.provision.title) + ' <span class="status ' + cls + '">' + safe(label) + '</span></div>' +
+          '<div class="decision-options">' + [['use', 'Use'], ['reject', 'Reject'], ['later', 'Decide later']].map(([value, text]) =>
+            '<label><input type="radio" name="decision:' + key + '" value="' + value + '"' +
+            ((value === 'use' && preset) || (value === 'later' && !preset) ? ' checked' : '') + '> ' + text + '</label>').join('') +
+          '</div><input name="why:' + key + '" maxlength="1500" placeholder="' +
+          (allowed ? 'Reason (needed if you reject)' : 'Reason (needed to use or reject)') + '"></div>';
+      }).join('') + '</div>';
       const officerFields = (run.fir_fields || []).filter(row =>
         !['approved_sections', 'offence_date', 'received_at', 'narrative'].includes(row.filled_from));
       const templateNote = run.template_approved === false
@@ -127,8 +176,9 @@ function guidanceView(data, id) {
           'have not been legally approved. Use the draft for review and practice only.</p>' : '';
       output += card('Officer review and FIR fields', templateNote + guidanceForm(base, 'draft', 'Save review and prepare draft',
         '<input type="hidden" name="run_id" value="' + safe(run.id) + '">' + decisions +
-        (pilot ? '' : '<div class="field-grid"><label class="field">Add a KB section<input name="added_section"></label>' +
-        '<label class="field">Reason for addition<input name="added_reason" maxlength="1500"></label></div>') +
+        (pilot ? '' : '<details class="fold"><summary>Add a section the app did not suggest</summary><div class="field-grid">' +
+        '<label class="field">KB section, for example BNS:115(2)<input name="added_section"></label>' +
+        '<label class="field">Reason for addition<input name="added_reason" maxlength="1500"></label></div></details>') +
         officerFields.map(row => '<label class="field">' + safe(row.field) +
           '<input name="field:' + safe(row.id) + '" maxlength="2000" value="' +
           safe(draft?.fields.find(f => f.rule.id === row.id)?.value || '') + '"></label>').join('')));
@@ -169,7 +219,8 @@ async function submitGuidance(form, data) {
   if (action === 'analyze') {
     body.offence_date = data.get('offence_date') || null;
     body.jurisdiction = data.get('jurisdiction');
-    body.exact_sections = data.get('exact_sections').split(',').map(s => s.trim()).filter(Boolean);
+    body.exact_sections = [...new Set([...data.getAll('suggested'),
+      ...(data.get('exact_sections') || '').split(',').map(s => s.trim().replace(/^BNS[:\s]*/i, '')).filter(Boolean)])].slice(0, 20);
     if (data.has('anchor_event')) {
       body.anchor_event = data.get('anchor_event');
       body.incident_claims = data.getAll('incident_claims');
@@ -177,11 +228,20 @@ async function submitGuidance(form, data) {
     }
   } else if (action === 'draft') {
     body.run_id = data.get('run_id');
-    body.accepted = data.getAll('accepted');
+    body.accepted = [];
+    body.added = {};
+    body.rejected = {};
+    for (const [name, choice] of data) {
+      if (!name.startsWith('decision:')) continue;
+      const key = name.slice(9);
+      const why = (data.get('why:' + key) || '').trim();
+      const allowed = form.querySelector('[name="' + CSS.escape(name) + '"]').closest('.section-decision').dataset.allowed === 'true';
+      if (choice === 'use' && allowed) body.accepted.push(key);
+      else if (choice === 'use') body.added[key] = why;
+      else if (choice === 'reject') body.rejected[key] = why;
+    }
     const added = data.get('added_section')?.trim();
-    body.added = added ? {[added]: data.get('added_reason')} : {};
-    body.rejected = Object.fromEntries([...data].filter(([key, value]) => key.startsWith('reject:') && value.trim())
-      .map(([key, value]) => [key.slice(7), value]));
+    if (added) body.added[added] = data.get('added_reason');
     body.fields = Object.fromEntries([...data].filter(([key]) => key.startsWith('field:'))
       .map(([key, value]) => [key.slice(6), value]));
   } else if (action === 'expert-audit') {

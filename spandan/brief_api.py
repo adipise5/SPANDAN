@@ -2,7 +2,12 @@
 
 import json
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from .accounts import can_open_case
 
 from .brief import build_brief, link_keys
 from .component3_api import get_record, save
@@ -34,8 +39,16 @@ def make_brief(store, case_id, kb=None):
         return save(conn, case_id, 'case_brief', brief)
 
 
-def linked_cases(conn, case_id, brief):
-    """Other cases that share a vehicle, chassis, engine or mobile number, or a person's name."""
+def _vehicle_passages(brief):
+    return {v['value']: v.get('passage') for v in brief.get('fields', {}).get('vehicles', [])}
+
+
+def linked_cases(conn, case_id, brief, principal=None):
+    """Other cases that share a vehicle, chassis, engine or mobile number, or a person's name.
+
+    v3: in pilot mode only cases the viewer may open are matched, counted or described (a shared identifier must
+    not disclose a restricted case). Each shared vehicle carries the passage it is written in, in both cases, and the
+    officer's latest relevance decision for the pair."""
     mine = {tuple(key) for key in brief.get('links', [])}
     if not mine:
         return []
@@ -45,18 +58,57 @@ def linked_cases(conn, case_id, brief):
         WHERE b.kind='case_brief' AND b.case_id != ? AND b.rowid IN (
             SELECT MAX(rowid) FROM guidance_records WHERE kind='case_brief' GROUP BY case_id)
     ''', (case_id,)).fetchall()
+    here = _vehicle_passages(brief)
     for row in rows:
+        if principal is not None and not can_open_case(conn, row['case_id'], principal):
+            continue  # filtered before anything about the other case is read into the answer
         other = json.loads(row['body'])
         shared = mine & {tuple(key) for key in other.get('links', [])}
         # A complainant who is a police officer appears in many cases; a shared officer name alone is not a link.
         shared = {(kind, value) for kind, value in shared if kind != 'complainant_name'}
         if shared:
             fields = other.get('fields', {})
+            there = _vehicle_passages(other)
+            decision = conn.execute(
+                "SELECT body, created_at FROM guidance_records WHERE case_id=? AND kind='link_decision' AND "
+                "json_extract(body, '$.other_case')=? ORDER BY rowid DESC LIMIT 1", (case_id, row['case_id'])).fetchone()
             found[row['case_id']] = {
                 'case_id': row['case_id'], 'title': row['case_ref'] or (fields.get('crime_number') or {}).get('value')
                 or row['filename'], 'sections': [s['label'] for s in other.get('sections', [])],
-                'shared': [{'kind': kind, 'value': value} for kind, value in sorted(shared)]}
+                'shared': [{'kind': kind, 'value': value,
+                            'match': 'exact normalised identifier' if kind in ('vehicle', 'chassis', 'engine', 'mobile')
+                            else 'same written name',
+                            'here': here.get(value) if kind == 'vehicle' else None,
+                            'there': there.get(value) if kind == 'vehicle' else None,
+                            'quote_here': next((v['quote'] for v in brief['fields'].get('vehicles', []) if v['value'] == value), None),
+                            'quote_there': next((v['quote'] for v in fields.get('vehicles', []) if v['value'] == value), None)}
+                           for kind, value in sorted(shared)],
+                'decision': {**json.loads(decision['body']), 'created_at': decision['created_at']} if decision else None}
     return list(found.values())
+
+
+class LinkDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    other_case: str = Field(min_length=32, max_length=32)
+    officer: str = Field(min_length=1, max_length=100)
+    relevance: Literal['follow_up', 'not_relevant', 'undecided']
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+@router.post('/links', status_code=201)
+def decide_link(request: Request, case_id: str, body: LinkDecision):
+    """v3: the officer records whether a shared identifier warrants follow-up. A match proves the identifier is the
+    same, not who used it; the decision and its reason stay attributable and can be changed later."""
+    principal = request.state.principal if request.app.state.pilot else None
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if principal is not None and not can_open_case(conn, body.other_case, principal):
+            raise HTTPException(404, 'Linked case not found.')
+        brief = get_record(conn, case_id, 'case_brief')
+        if brief is None or body.other_case not in {link['case_id'] for link in linked_cases(conn, case_id, brief, principal)}:
+            raise HTTPException(404, 'These cases do not share an identifier.')
+        return save(conn, case_id, 'link_decision', {**body.model_dump(),
+                    'officer': principal['id'] if principal else body.officer})
 
 
 @router.get('/brief')
@@ -65,7 +117,8 @@ def get_brief(request: Request, case_id: str):
         brief = get_record(conn, case_id, 'case_brief')
         if brief is None:
             raise HTTPException(404, 'The case brief is not ready yet.')
-        brief['linked'] = linked_cases(conn, case_id, brief)
+        principal = request.state.principal if request.app.state.pilot else None
+        brief['linked'] = linked_cases(conn, case_id, brief, principal)
         # The brief facts in checked English, once that passage has cleared every check.
         facts_passage = brief.get('passages', {}).get('brief_facts')
         if facts_passage:

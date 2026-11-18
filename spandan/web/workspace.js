@@ -1,9 +1,10 @@
 'use strict';
 
 const caseStages = [
-  ['overview', 'Overview'], ['case', 'Complaint text'], ['graph', 'Accounts and timeline'],
-  ['guidance', 'FIR'], ['investigation', 'Investigation'], ['chargesheet', 'Final report'],
-  ['supervision', 'Review and court'], ['quality', 'Checks and questions'], ['pipeline', 'Pipeline'],
+  ['overview', 'Overview'], ['brief', 'Brief and English'], ['documents', 'Documents'], ['case', 'Complaint text'],
+  ['graph', 'Accounts and timeline'], ['guidance', 'FIR'], ['investigation', 'Investigation'],
+  ['chargesheet', 'Chargesheet'], ['supervision', 'Review and court'], ['quality', 'Checks and questions'],
+  ['pipeline', 'Pipeline'],
 ];
 
 function caseNavigation(id, view) {
@@ -60,8 +61,8 @@ function overviewView(data, id) {
       caseAction('investigation', id, 'Open investigation')],
     work_investigation: ['Continue the investigation', 'Open a task to record work, add evidence, or review a new statement.',
       caseAction('investigation', id, 'Open investigation')],
-    prepare_report: ['Prepare the final report', 'Review how the evidence supports or contradicts each section.',
-      caseAction('chargesheet', id, 'Prepare report')],
+    prepare_report: ['Prepare the chargesheet', 'Review how the evidence supports or contradicts each section.',
+      caseAction('chargesheet', id, 'Open chargesheet')],
     correct_report: ['Review the requested corrections', 'Read the reviewer’s notes, then save a revised report.',
       caseAction('supervision', id, 'Read review notes')],
     supervisory_review: ['Open the supervisory review', 'Check the review decision and what remains before approval.',
@@ -78,7 +79,7 @@ function overviewView(data, id) {
       data.brief.sections.slice(0, 4).map(s => s.label).join(', ') : '') : data.title;
   return '<div class="heading"><div><h1>' + safe(heading) + '</h1><p>' +
     safe(data.registered ? 'FIR ' + data.fir_number : 'Complaint received ' + timestamp(data.received_at)) +
-    '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id) + pipelineView(data.pipeline) +
+    '</p></div></div>' + nextAction(title, detail, action) + briefView(data.brief, id, true) + pipelineView(data.pipeline) +
     (data.registered ? '<div class="metric-grid overview-metrics">' +
       metric('Open investigation tasks', data.tasks_open) + metric('Overdue tasks', data.tasks_overdue) +
       metric('Updates to review', data.updates_to_review) + '</div>' : '');

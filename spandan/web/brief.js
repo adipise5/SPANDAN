@@ -11,15 +11,49 @@ function personLine(person) {
     (person.address ? '<small dir="auto">' + safe(person.address) + '</small>' : '') + '</span>';
 }
 
-function briefRow(label, value, field) {
+let briefSourceLink = () => '';
+
+function briefRow(label, value, field, key) {
   if (!value) return '';
   return '<div class="brief-row"><dt>' + safe(label) + '</dt><dd' +
-    (field && field.quote ? ' title="Source: ' + safe(field.quote) + '"' : '') + '>' + value + '</dd></div>';
+    (field && field.quote ? ' title="Source: ' + safe(field.quote) + '"' : '') + '>' + value + briefSourceLink(key) + '</dd></div>';
 }
 
-function briefView(brief, id) {
+function linkedCasesView(brief, id) {
+  if (!brief.linked || !brief.linked.length) return '';
+  const officer = workspaceSession?.principal?.id;
+  const labels = {follow_up: 'Follow up', not_relevant: 'Not relevant', undecided: 'Not decided yet'};
+  return '<section class="linked"><h3 class="brief-heading">Linked cases</h3>' + brief.linked.map(link => {
+    const shared = link.shared.map(s => '<li><strong>' + safe(s.kind.replace('_', ' ') + ' ' + s.value) + '</strong> · ' + safe(s.match) +
+      (s.kind === 'vehicle' ? '<div class="link-sources">' +
+        '<div><small>In this case</small><p dir="auto">' + safe(s.quote_here || '') + '</p>' +
+        (s.here ? '<a class="button secondary" href="' + passageUrl(id, s.here) + '">View original line</a>' : '') + '</div>' +
+        '<div><small>In ' + safe(link.title) + '</small><p dir="auto">' + safe(s.quote_there || '') + '</p>' +
+        (s.there ? '<a class="button secondary" href="' + passageUrl(link.case_id, s.there) + '">View original line</a>' : '') + '</div></div>' : '') +
+      '</li>').join('');
+    const d = link.decision;
+    return '<div class="notice info link-card"><p><a href="#overview/' + safe(link.case_id) + '"><strong>' + safe(link.title) + '</strong></a> · ' +
+      safe(link.sections.join(', ')) + '</p><ul>' + shared + '</ul>' +
+      '<p class="hint">A shared registration or phone number shows the identifier matches. It does not show who was using it.</p>' +
+      (d ? '<p><span class="status ' + (d.relevance === 'follow_up' ? 'clarify' : 'pass') + '">' + safe(labels[d.relevance]) + '</span> ' +
+        safe(d.officer + ': ' + d.reason) + ' <small>' + safe(timestamp(d.created_at)) + '</small></p>' : '') +
+      '<details class="fold"><summary>' + (d ? 'Change the decision' : 'Record whether this link matters') + '</summary>' +
+      '<form data-form="link" data-url="/api/cases/' + safe(id) + '/links" data-other="' + safe(link.case_id) + '">' +
+      '<div class="field-grid">' + (officer ? hiddenInput('officer', officer) :
+        '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>') +
+      '<label class="field">Does it warrant follow-up?<select name="relevance"><option value="follow_up">Yes, follow up</option>' +
+      '<option value="not_relevant">No, not relevant</option><option value="undecided">Not decided yet</option></select></label></div>' +
+      '<label class="field">Why?<textarea name="reason" maxlength="1000" rows="2" required></textarea></label>' +
+      '<p class="form-error" role="alert" hidden></p><button class="button" type="submit">Save decision</button></form></details></div>';
+  }).join('') + '</section>';
+}
+
+function briefView(brief, id, compact = false) {
   if (!brief) return '';
   const f = brief.fields;
+  const located = brief.passages || {};
+  briefSourceLink = key => key && located[key] ? ' <a class="source-link" href="' + passageUrl(id, located[key]) +
+    '" title="Open the line this was read from">source</a>' : '';
   const val = key => f[key] ? f[key].value : undefined;
   const occurred = val('occurred') || {};
   const reported = val('reported') || {};
@@ -36,7 +70,9 @@ function briefView(brief, id) {
     safe(s.punishment ? (s.punishment.length > 160 ? s.punishment.slice(0, 157) + '…' : s.punishment) : '—') +
     '</td><td>' + (s.cognizable === undefined ? '—' : (s.cognizable ? 'Cognizable' : 'Non-cognizable') + ' · ' +
       (s.bailable ? 'Bailable' : 'Non-bailable')) + '</td><td>' + safe(s.triable_by || '—') + '</td></tr>').join('');
-  const property = [...(f.vehicles || []).map(v => 'Vehicle ' + v.value), ...(f.chassis || []).map(v => 'Chassis ' + v),
+  const vehicleLinks = (f.vehicles || []).map(v => safe('Vehicle ' + v.value) + (v.passage ? ' <a class="source-link" href="' +
+    passageUrl(id, v.passage) + '">source</a>' : '')).join(' · ');
+  const property = [...(f.chassis || []).map(v => 'Chassis ' + v),
     ...(f.engine || []).map(v => 'Engine ' + v),
     ...(f.amounts || []).slice(0, 4).map(a => '₹' + Number(a.rupees).toLocaleString('en-IN')),
     ...(f.property || []).map(v => 'Muddamal ' + v)];
@@ -47,22 +83,24 @@ function briefView(brief, id) {
   const skipped = Object.keys(brief.skip || {}).length;
   return '<section class="card brief" aria-label="Case brief"><div class="card-title"><h2>Case brief <span class="status pass">' +
     safe(kind) + '</span></h2><p>Read from the form by rules in under a second, before any model runs. Hover a value to see the ' +
-    'source text it came from.' + (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') + '</p></div>' +
+    'source text it came from, or use its source link to open the exact line.' +
+    (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') +
+    (compact ? ' <a href="#brief/' + safe(id) + '">Read the whole case in English →</a>' : '') + '</p></div>' +
     '<div class="card-body"><dl class="brief-grid">' +
-    briefRow('Crime no.', safe(val('crime_number')), f.crime_number) +
+    briefRow('Crime no.', safe(val('crime_number')), f.crime_number, 'crime_number') +
     briefRow('Chargesheet no.', safe(val('chargesheet_number')), f.chargesheet_number) +
     briefRow('Police station', f.police_station ? safe(f.police_station.latin) + ' <span dir="auto">' +
-      safe(val('police_station')) + '</span>' : '', f.police_station) +
+      safe(val('police_station')) + '</span>' : '', f.police_station, 'police_station') +
     briefRow('Offence', safe([when(occurred), occurred.place_latin, occurred.distance_km ? occurred.distance_km +
-      ' km from station' : '', occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')), f.occurred) +
-    briefRow('Reported', safe(when(reported)), f.reported) +
-    briefRow('Complainant', list('complainant'), f.complainant) +
-    briefRow('Accused', accusedHtml, f.accused) +
+      ' km from station' : '', occurred.beat ? occurred.beat + ' beat' : ''].filter(Boolean).join(' · ')), f.occurred, 'occurred') +
+    briefRow('Reported', safe(when(reported)), f.reported, 'reported') +
+    briefRow('Complainant', list('complainant'), f.complainant, 'complainant') +
+    briefRow('Accused', accusedHtml, f.accused, 'accused') +
     briefRow('Witnesses', list('witnesses'), f.witnesses) +
     briefRow('Panch', list('panch'), f.panch) +
-    briefRow('Registered by', list('registered_by'), f.registered_by) +
-    briefRow('Investigating officer', list('investigated_by'), f.investigated_by) +
-    briefRow('Property and identifiers', safe(property.join(' · ')), null) +
+    briefRow('Registered by', list('registered_by'), f.registered_by, 'registered_by') +
+    briefRow('Investigating officer', list('investigated_by'), f.investigated_by, 'investigated_by') +
+    briefRow('Property and identifiers', [vehicleLinks, safe(property.join(' · '))].filter(Boolean).join(' · '), null) +
     '</dl>' +
     (facts ? '<div class="comparison">' + panel('Brief facts (original)', facts) +
       (brief.brief_facts_english ? panel('Brief facts (checked English)', brief.brief_facts_english, true) :
@@ -79,11 +117,7 @@ function briefView(brief, id) {
     (brief.checklist && brief.checklist.length ? '<details class="fold" open><summary>Investigation checklist (' +
       brief.checklist.length + ')</summary><ul class="checklist">' +
       brief.checklist.map(step => '<li>' + safe(step) + '</li>').join('') + '</ul></details>' : '') +
-    (brief.linked && brief.linked.length ? '<div class="notice info"><strong>Linked cases</strong><ul>' +
-      brief.linked.map(link => '<li><a href="#overview/' + safe(link.case_id) + '">' + safe(link.title) + '</a> · ' +
-        safe(link.sections.join(', ')) + ' · shares ' +
-        safe(link.shared.map(s => s.kind.replace('_', ' ') + ' ' + s.value).join(', ')) + '</li>').join('') +
-      '</ul></div>' : '') +
+    linkedCasesView(brief, id) +
     (skipped ? '<p class="hint">' + skipped + ' form lines are held in this brief and skip the models. ' +
       '<a href="#case/' + safe(id) + '">Open the text</a> to send any of them for translation.</p>' : '') +
     '</div></section>';

@@ -64,7 +64,7 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(overview|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
+  const match = /^#(overview|brief|documents|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/(H\d+))?$/.exec(hash);
   if (hash === '#pipeline') return {key: 'pipeline', view: 'pipeline', passage: ''};
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
@@ -85,8 +85,12 @@ async function refresh(force = false) {
     const url = key === 'home' || key === 'new' ? '/api/cases' :
       '/api/cases/' + key + (view === 'case' ? '' : '/' + view);
     const data = view === 'pipeline' ? {graph: await request('/api/pipeline'),
-      status: key === 'pipeline' ? null : await request(url)} : await request(url);
+      status: key === 'pipeline' ? null : await request(url)} :
+      view === 'brief' ? {translation: await request('/api/cases/' + key + '/translation'),
+        brief: await request('/api/cases/' + key + '/brief').catch(() => null)} :
+      view === 'documents' ? {documents: await request('/api/cases/' + key + '/documents')} : await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
+    if (view === 'guidance') data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
     if (view === 'overview') {
       data.pipeline = await request('/api/cases/' + key + '/pipeline');
       data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
@@ -94,13 +98,17 @@ async function refresh(force = false) {
     if (state !== current || key !== route().key || view !== route().view || passage !== route().passage || (!force && state.draft)) return;
     const signature = JSON.stringify(data);
     if (!force && signature === state.signature) return;
-    // Preserve the officer's focus and expanded evidence while other passages finish.
-    if (!force && (content.contains(document.activeElement) || content.querySelector('details[open]'))) return;
+    // v3: keep updating while the officer reads. Only typing in a field pauses the refresh; open folds, the
+    // focused control and the scroll position are restored after the new results are drawn.
+    const typing = content.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+    if (!force && typing) return;
+    const keep = !force && state.signature ? keepPlace() : null;
     state.signature = signature;
     state.data = data;
     const page = Array.isArray(data) ? dashboard(data, key === 'new') :
       view === 'pipeline' ? pipelineGraphView(data.graph, data.status) :
       view === 'overview' ? overviewView(data, key) :
+      view === 'brief' ? caseEnglishView(data, key) : view === 'documents' ? documentsView(data, key) :
       view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
       view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :
       view === 'supervision' ? supervisionView(data, key) :
@@ -120,6 +128,7 @@ async function refresh(force = false) {
       });
     }
     prepareReviewForms();
+    if (keep) restorePlace(keep);
     content.setAttribute('aria-busy', 'false');
     document.querySelector('#breadcrumb').textContent = key === 'new' ? 'New complaint' :
       caseStages.find(([stage]) => stage === view)?.[1] || 'Cases';
@@ -131,6 +140,32 @@ async function refresh(force = false) {
     content.setAttribute('aria-busy', 'false');
     content.innerHTML = '<p class="notice" role="alert">' + safe(error.message) + '</p><a class="back" href="#">← Back to complaints</a>';
   }
+}
+
+function foldKey(details, index) {
+  return (details.querySelector('summary')?.textContent || '').trim().slice(0, 60) + '#' + index;
+}
+
+function keepPlace() {
+  const folds = [...content.querySelectorAll('details')];
+  const focused = document.activeElement && content.contains(document.activeElement) ?
+    (document.activeElement.getAttribute('href') || document.activeElement.dataset.passage || document.activeElement.textContent.trim().slice(0, 40)) : null;
+  return {open: new Set(folds.map((d, i) => d.open ? foldKey(d, i) : null).filter(Boolean)),
+    closed: new Set(folds.map((d, i) => d.open ? null : foldKey(d, i)).filter(Boolean)), scroll: window.scrollY, focused};
+}
+
+function restorePlace(keep) {
+  content.querySelectorAll('details').forEach((d, i) => {
+    const key = foldKey(d, i);
+    if (keep.open.has(key)) d.open = true;
+    else if (keep.closed.has(key)) d.open = false;
+  });
+  if (keep.focused) {
+    const target = [...content.querySelectorAll('a, button')].find(el => (el.getAttribute('href') || el.dataset.passage ||
+      el.textContent.trim().slice(0, 40)) === keep.focused);
+    target?.focus({preventScroll: true});
+  }
+  window.scrollTo(0, keep.scroll);
 }
 
 const complaintFileTypes = '.pdf,.docx,.doc,.txt,.jpg,.jpeg,.png';
@@ -216,7 +251,9 @@ function passageView(doc, p, base) {
       '<div class="text-panel"><h3>Original image</h3><a href="' + base + '/image" target="_blank" rel="noopener">' +
       '<img class="ocr-image" src="' + base + '/image" alt="Open the original complaint photo at full size"></a></div>' : '') +
     panel(p.ocr ? 'OCR draft' : 'Original text', p.source || 'No reliable draft was found. Enter the transcription from the original file.') +
-    (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') + '</div>';
+    (p.status === 'pass' && result.checked_english !== p.source ? panel('Checked English text', result.checked_english, true) : '') +
+    (p.status !== 'pass' && attempt?.translations?.A && !['clarify', 'unresolved'].includes(p.status) ?
+      panel('Draft English · not verified yet', attempt.translations.A) : '') + '</div>';
   if (p.revision > 1 && p.effective_source !== p.source) {
     section += panel(p.ocr ? 'Text checked by the officer' : 'Text after your clarification', p.effective_source);
   }
@@ -232,6 +269,9 @@ function passageView(doc, p, base) {
   }
   if (p.status === 'queued' || p.status === 'running') {
     section += '<p class="notice info">The app is checking the complaint. You can read the sections it has already checked.</p>';
+  }
+  if ((p.status === 'clarify' || p.status === 'unresolved') && attempt) {
+    section += problemView(p, result, attempt);
   }
   if (p.status === 'clarify' || p.status === 'unresolved') {
     const next = result.slot === 'transcription' ? 'Open the original file and compare this section line by line. Add any text the scan missed before continuing.' :
@@ -256,6 +296,40 @@ function passageView(doc, p, base) {
     '<pre>Loading the record…</pre></details>';
   if (result) section += feedbackForm(p, base);
   return section + '</div></section>';
+}
+
+// v3: what went wrong, in plain words, with the two independent English versions open beside the original.
+const checkProblems = {
+  'Cross-translation consistency': 'The two independent translations do not mean the same thing.',
+  'Bidirectional equivalence': 'The English and the original do not say the same thing in both directions.',
+  'Bidirectional entailment': 'The English and the original do not say the same thing in both directions.',
+  'Protected values': 'A name, number or identifier changed or went missing in the English.',
+  'Values and roles': 'A number, date or amount differs between the original and the English.',
+  'Meaning markers': 'A denial, an uncertainty ("I think", "not sure") or reported speech ("she told me") was lost or added.',
+  'English statement coverage': 'Part of the original has no matching English statement.',
+  'Source and English evidence coverage': 'Some words of the original are not covered by the English.',
+  'Factual ambiguity': 'The wording is unclear enough that the meaning has to be confirmed.',
+  'Statement count': 'The English has a different number of statements from the original.',
+  'Material slots': 'A key detail (who, what, when, where) differs between the versions.',
+  'English and length': 'The English is missing, too short or too long for the original.',
+};
+
+function problemView(p, result, attempt) {
+  const failed = (attempt.checks || []).filter(check => !check.ok);
+  const reasons = [...new Set(failed.map(check => {
+    const name = check.name.replace(/^Path [AB] · /, '');
+    return checkProblems[name] || (textCheckNames[name] || name) + ' did not pass.';
+  }))];
+  const t = attempt.translations || {};
+  const versions = [t.A, t.B].filter(Boolean);
+  const pick = versions.length ? '<div class="comparison versions">' + versions.map((text, i) =>
+    '<div class="text-panel"><h3>English version ' + (i + 1) + ' <small>' + (i ? 'checker model' : 'writer model') + '</small></h3>' +
+    '<p dir="auto">' + safe(text) + '</p><button type="button" class="button secondary" data-use-version="' + i +
+    '">This one matches the original</button></div>').join('') + '</div>' : '';
+  return '<div class="notice problem"><strong>What the checks found</strong>' +
+    (reasons.length ? '<ul>' + reasons.map(r => '<li>' + safe(r) + '</li>').join('') + '</ul>' : '') +
+    (versions.length ? '<p>Read the original above, then pick the English that says the same thing, or write the correct ' +
+      'wording in the form below. Your choice is checked again before it is used.</p>' : '') + '</div>' + pick;
 }
 
 function layerDetail(layer, title, allChecks) {
@@ -337,6 +411,22 @@ content.addEventListener('click', event => {
     queue?.scrollIntoView({block: 'start'});
     return;
   }
+  const use = event.target.closest('[data-use-version]');
+  if (use) {
+    const form = content.querySelector('form[data-form="review"]');
+    const text = use.closest('.text-panel').querySelector('p').textContent;
+    if (form) {
+      form.elements.action.value = 'clarify';
+      syncReviewForm(form);
+      form.elements.corrected_source.value = text;
+      form.elements.answer.value = 'English version ' + (Number(use.dataset.useVersion) + 1) +
+        ' matches the original. Confirmed by reading the original text.';
+      current.draft = true;
+      form.scrollIntoView({block: 'center'});
+      form.elements.answer.focus();
+    }
+    return;
+  }
   const include = event.target.closest('[data-include]');
   if (include) {
     include.disabled = true;
@@ -401,6 +491,12 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify(result.reason || 'Guidance record saved.');
+    } else if (type === 'link') {
+      await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...Object.fromEntries(data), other_case: form.dataset.other})});
+      current.draft = false;
+      await refresh(true);
+      notify('Link decision saved.');
     } else if (type === 'upload' && form.querySelector('input[type=file]').files.length > 1) {
       // v2: several FIRs or chargesheets at once, one case each. The brief of each is ready within a second.
       const files = [...form.querySelector('input[type=file]').files];

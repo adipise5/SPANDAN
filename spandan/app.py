@@ -27,6 +27,7 @@ from .chargesheet import router as chargesheet_router
 from .supervision import router as supervision_router
 from .workspace import router as workspace_router
 from .brief_api import router as brief_router
+from .case_views import router as case_views_router
 from .claims import VERSION as CLAIMS_VERSION
 from .component3_api import install as install_guidance, kb_release, router as guidance_router, run_analysis
 from .intake import IMAGE_SIGNATURES, MAX_PASSAGE, MAX_UPLOAD, IntakeError, UploadLanguage, extract, normalize, segment
@@ -156,6 +157,7 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
     app.include_router(supervision_router)
     app.include_router(workspace_router)
     app.include_router(brief_router)
+    app.include_router(case_views_router)
     app.include_router(accounts_router)
     app.include_router(quality_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])

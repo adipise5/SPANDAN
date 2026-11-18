@@ -16,9 +16,10 @@ function pipeLayout(graph) {
   return {
     __start__: {x: 46, y: PIPE.lane1, w: 60},
     route: {x: 168, y: PIPE.lane1, w: 112},
-    translate: {x: 352, y: PIPE.lane1, w: 132},
-    check_translation: {x: 530, y: PIPE.lane1, w: 150},
-    extract_claims: {x: 712, y: PIPE.lane1, w: 140},
+    brief: {x: 318, y: PIPE.lane1, w: 112},
+    translate: {x: 476, y: PIPE.lane1, w: 132},
+    check_translation: {x: 646, y: PIPE.lane1, w: 150},
+    extract_claims: {x: 822, y: PIPE.lane1, w: 140},
     analyze_sections: {x: gateX.review_fir, y: PIPE.lane3, w: 140},
     assess_impact: {x: (gateX.start_plan + gateX.investigate) / 2 + 64, y: PIPE.lane3, w: 140},
     ...Object.fromEntries(graph.gates.map(key => [key, {x: gateX[key], y: PIPE.lane2, w: 120}])),
@@ -50,7 +51,9 @@ function pipeDiagram(graph, status) {
 
   // Intake chain: Start → Route ⇢ Translate → Check translation → Extract claims → Route.
   if (has('__start__', 'route')) out.push(edge(`M${R('__start__')},${PIPE.lane1} L${L('route') - 3},${PIPE.lane1}`, sel('route')));
-  if (has('route', 'translate')) out.push(edge(`M${R('route')},${PIPE.lane1} L${L('translate') - 3},${PIPE.lane1}`, sel('route', 'translate'), 'cond'));
+  // v2: Route sends an unbriefed case to the rules-only brief first; brief returns to Route.
+  if (has('route', 'brief')) out.push(edge(`M${R('route')},${PIPE.lane1 - 8} L${L('brief') - 3},${PIPE.lane1 - 8}`, sel('route', 'brief'), 'cond'));
+  if (has('brief', 'route')) out.push(edge(`M${L('brief')},${PIPE.lane1 + 8} L${R('route') + 3},${PIPE.lane1 + 8}`, sel('brief', 'route'), 'back'));
   if (has('translate', 'check_translation')) out.push(edge(`M${R('translate')},${PIPE.lane1} L${L('check_translation') - 3},${PIPE.lane1}`, sel('translate', 'check_translation')));
   if (has('check_translation', 'extract_claims')) out.push(edge(`M${R('check_translation')},${PIPE.lane1} L${L('extract_claims') - 3},${PIPE.lane1}`, sel('check_translation', 'extract_claims')));
   if (has('extract_claims', 'route')) {
@@ -58,10 +61,10 @@ function pipeDiagram(graph, status) {
     out.push(label(pos.route.x + 10, PIPE.top - 6, 'back to Route'));
   }
   // Route can skip ahead when only checking or claim work is waiting.
-  for (const target of ['check_translation', 'extract_claims']) {
+  for (const target of ['translate', 'check_translation', 'extract_claims']) {
     if (has('route', target)) out.push(edge(`M${pos.route.x + 30},${PIPE.lane1 + half} C${pos.route.x + 60},${PIPE.lane1 + 60} ${pos[target].x - 30},${PIPE.lane1 + 60} ${pos[target].x - 20},${PIPE.lane1 + half + 3}`, sel('route', target), 'cond faint'));
   }
-  out.push(label(pos.translate.x + 20, PIPE.lane1 + 58, 'or straight to the step that has work waiting'));
+  out.push(label(pos.brief.x + 70, PIPE.lane1 + 58, 'then to the step that has work waiting'));
 
   // Route ⇢ the earliest open gate; gates in lifecycle order.
   const first = graph.gates[0];
@@ -93,7 +96,10 @@ function pipeDiagram(graph, status) {
   // Nodes, with badges for the models each one runs.
   for (const n of graph.nodes) {
     const p = pos[n.id];
-    if (!p) continue;  // END is reached only when the app shuts down; the case resumes from Start
+    if (!p) {  // END is reached only when the app shuts down; the case resumes from Start
+      if (n.id !== '__end__') console.warn('pipeline diagram: no layout for node', n.id);  // parity: see tests/test_pipeline_layout.py
+      continue;
+    }
     const cls = ['pipe-node', n.kind, sel(n.id) ? 'selected' : '', n.id === here ? 'current' : ''].join(' ');
     const x0 = p.x - p.w / 2, y0 = p.y - half;
     let inner;

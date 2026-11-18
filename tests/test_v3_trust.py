@@ -1,0 +1,105 @@
+"""v3 increment A: header text the brief does not hold reaches the models, linked cases respect access and point at
+their source lines, and the officer's relevance decision is recorded."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from spandan.accounts import install as install_accounts
+from spandan.brief import build_brief, residual
+from spandan.brief_api import linked_cases, make_brief
+from spandan.case_views import english_for
+from spandan.component3_api import install as install_guidance
+from spandan.intake import segment
+from spandan.investigation import install as install_investigation
+from spandan.store import Store
+
+HEADER = ('સુચીપત્ર\n\nરામપુર પોલીસ સ્ટેશન ગુ.ર.નં.૧૧૧૯૯૯૯૯૨૫૦૦૦૧/૨૦૨૫ બી.એન.એસ. કલમ ૩૦૩(૨) મુજબ\n\n'
+          'ફરીયાદી:- રમેશભાઇ કાન્તીભાઇ પટેલ ઉ.વ.૪૫ ધંધો વેપાર રહે ગામ રામપુર મો.નં. ૯૮૭૬૫૪૩૨૧૦\n\n'
+          '{inserted}'
+          'આરોપી:- અજાણ્યો ચોર ઇસમ\n\n'
+          'ગુ.બ.તા.ટા.જ :-તા.૦૧/૦૧/૨૦૨૫ ના કલાક ૨૧/૩૦ વાગે, મોજે બસ સ્ટેન્ડ પાસે રામપુર પ.કિ.મી.૦૨, રામપુર બીટ\n\n'
+          'ગુ.જા.તા.ટા. :- તા.૦૨/૦૧/૨૦૨૫ કલાક ૧૦/૦૦ વાગે\n\n'
+          'ત.ક.અ. :- પો.સ.ઇ. સુરેશભાઇ બ.નં.૧૨૩\n\n'
+          'ટુંકીવિગત :- આરોપીએ જીજે ૦૧ એસ આર ૧૨૩૪ નંબરનું મો.સા. ચોરી કરી ગુનો કર્યા બાબત.\n\n'
+          'મારૂ નામ રમેશભાઇ કાન્તીભાઇ પટેલ છે. મારૂ મો.સા. બસ સ્ટેન્ડ પાસે પાર્ક કરેલ હતુ.\n\n'
+          'એટલી મારી ફરીયાદ હકીકત મારા લખાવ્યા મુજબની બરાબર છે.')
+# A witness observation typed between two header rows: no field holds it.
+WITNESS = 'સાક્ષી મહેશભાઇએ બે માણસોને મો.સા. લઇને ભાગતા જોયેલ હતા.\n\n'
+
+
+class HeaderResidualTests(unittest.TestCase):
+    def brief(self, text):
+        passages = segment([(None, text)])
+        return passages, build_brief(text, 'fir.docx', passages, {})
+
+    def test_witness_line_inside_the_header_goes_to_the_models(self):
+        passages, brief = self.brief(HEADER.format(inserted=WITNESS))
+        witness = next(p for p in passages if 'જોયેલ' in p['source'])
+        self.assertNotIn(witness['id'], brief['skip'])
+        self.assertIn('જોયેલ', residual(witness['source'], brief['fields']))
+
+    def test_plain_header_lines_still_skip_the_models(self):
+        passages, brief = self.brief(HEADER.format(inserted=''))
+        first = passages[0]['id']
+        complainant = next(p['id'] for p in passages if 'ફરીયાદી' in p['source'])
+        self.assertIn(first, brief['skip'])
+        self.assertIn(complainant, brief['skip'])
+
+    def test_vehicle_points_at_its_passage(self):
+        passages, brief = self.brief(HEADER.format(inserted=''))
+        vehicle = brief['fields']['vehicles'][0]
+        self.assertEqual(vehicle['value'], 'GJ01SR1234')
+        holder = next(p for p in passages if p['id'] == vehicle['passage'])
+        self.assertIn('૧૨૩૪', holder['source'])
+
+
+class LinkedCaseTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.folder.name) / 'data')
+        with self.store.connection() as conn:
+            install_guidance(conn)
+            install_investigation(conn)
+            install_accounts(conn)
+        self.ids = []
+        for name in ('a.txt', 'b.txt', 'c.txt'):
+            text = HEADER.format(inserted='')
+            blocks = [(None, text)]
+            case = self.store.create(name, text.encode(), '', 'live', 'en', blocks, segment(blocks))
+            make_brief(self.store, case)
+            self.ids.append(case)
+        with self.store.connection() as conn:
+            for case in self.ids[:2]:  # the viewer may open A and B, not C
+                conn.execute('INSERT INTO case_access VALUES (?, ?, ?)', (case, 'viewer', 'member'))
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def links(self, principal):
+        from spandan.component3_api import get_record
+        with self.store.connection() as conn:
+            return linked_cases(conn, self.ids[0], get_record(conn, self.ids[0], 'case_brief'), principal)
+
+    def test_unrestricted_workspace_sees_every_match_with_both_source_lines(self):
+        found = self.links(None)
+        self.assertEqual({link['case_id'] for link in found}, set(self.ids[1:]))
+        vehicle = next(s for s in found[0]['shared'] if s['kind'] == 'vehicle')
+        self.assertTrue(vehicle['here'] and vehicle['there'])
+        self.assertEqual(vehicle['match'], 'exact normalised identifier')
+
+    def test_restricted_case_is_neither_listed_nor_described(self):
+        found = self.links({'id': 'viewer', 'role': 'approver', 'station': None})
+        self.assertEqual([link['case_id'] for link in found], [self.ids[1]])
+
+
+class EnglishStatusTests(unittest.TestCase):
+    def test_only_passed_passages_count_as_checked(self):
+        self.assertEqual(english_for('pass', {'checked_english': 'He ran.'}), ('He ran.', 'checked'))
+        self.assertEqual(english_for('clarify', {'attempts': [{'translations': {'A': 'Draft.'}}]}), ('Draft.', 'draft'))
+        self.assertEqual(english_for('queued', None), (None, 'waiting'))
+        self.assertEqual(english_for('form', {'reason': 'Form header'}), (None, 'form'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -15,7 +15,7 @@ from collections import Counter
 
 import regex
 
-BRIEF_VERSION = 'brief-v1'
+BRIEF_VERSION = 'brief-v2'
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
 
@@ -143,6 +143,17 @@ GENERIC_STEPS = {
     'medical': 'Arrange medical examination of the injured person (BNSS 51, 184)',
     'magistrate': 'Send the FIR copy to the Magistrate (BNSS 193 report follows investigation)',
 }
+
+
+def _vehicles(norm, text):
+    """Vehicle numbers, normalised, each with its first quote and offset in the source text (v3: for View original)."""
+    found = {}
+    for m in VEHICLE_LATIN.finditer(norm):
+        found.setdefault(f'{m[1].upper()}{int(m[2]):02}{m[3].upper()}{m[4]}', (m[0], m.start(), m.end()))
+    for m in VEHICLE_GU.finditer(norm):
+        letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
+        found.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', (text[m.start():m.end()], m.start(), m.end()))
+    return [{'value': k, 'quote': q, 'start': a, 'end': b} for k, (q, a, b) in found.items()]
 
 
 def _field(value, match, group, text, **extra):
@@ -323,13 +334,7 @@ def extract_fields(text, filename=''):
     if m := P['brief_facts'].search(norm):
         fields['brief_facts'] = _field(_clean(text[m.start(1):m.end(1)]), m, 1, text)
     # Identifiers anywhere in the document: the things an investigator searches and links.
-    vehicles = {}
-    for m in VEHICLE_LATIN.finditer(norm):
-        vehicles.setdefault(f'{m[1].upper()}{int(m[2]):02}{m[3].upper()}{m[4]}', m[0])
-    for m in VEHICLE_GU.finditer(norm):
-        letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
-        vehicles.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', text[m.start():m.end()])
-    fields['vehicles'] = [{'value': k, 'quote': v} for k, v in vehicles.items()]
+    fields['vehicles'] = _vehicles(norm, text)
     fields['chassis'] = sorted({m[1] for m in CHASSIS.finditer(norm)})
     fields['engine'] = sorted({m[1] for m in ENGINE.finditer(norm)})
     fields['mobiles'] = sorted(set(MOBILE.findall(norm)))
@@ -377,13 +382,7 @@ def chargesheet_fields(text):
                            'start': end, 'end': stop}
     fields['property'] = sorted(set(regex.findall(r'(\d{8,}/MP/\d+)', norm)))
     fields['sections'] = _sections(norm)
-    vehicles = {}
-    for m in VEHICLE_LATIN.finditer(norm):
-        vehicles.setdefault(f'{m[1].upper()}{int(m[2]):02}{m[3].upper()}{m[4]}', m[0])
-    for m in VEHICLE_GU.finditer(norm):
-        letters = ''.join(LETTER_NAMES[x] for x in regex.findall(_LETTER_ALT, m[2]))
-        vehicles.setdefault(f'GJ{int(m[1]):02}{letters}{m[3]}', text[m.start():m.end()])
-    fields['vehicles'] = [{'value': k, 'quote': v} for k, v in vehicles.items()]
+    fields['vehicles'] = _vehicles(norm, text)
     fields['chassis'], fields['engine'] = [], []
     fields['mobiles'] = sorted(set(MOBILE.findall(norm)))
     fields['dates'] = sorted(set(_dates(norm)))
@@ -414,9 +413,58 @@ CLOSING = regex.compile(r'લખાવ્યા\s*મુજબ|વાંચી\s
                      r'|સાહેદો\s*તપાસમા', regex.M)
 
 
+# v3: header words that are labels or form vocabulary, not facts. What is left of a header line after removing
+# these and every value the brief extracted is "residual" text that no field accounts for.
+FORM_WORDS = regex.compile(r'(?<![' + GU + r'])(?:'
+    r'ગુ\.?\s*ર\.?\s*નં?\.?|ગુ\.?\s*બ\.?\s*તા\.?\s*ટા\.?(?:\s*જ(?:ગ્યા)?\.?)?|ગુ\.?\s*જા\.?\s*તા\.?\s*ટા\.?|'
+    r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ટુ[ંક]*[ીિ]?\s*વિગત|'
+    r'ફર[ીિ]યાદી|આરોપી(?:ઓ)?|સુચીપત્ર|પોલીસ\s*સ્ટેશન|પો\.?\s*સ્ટે\.?|ઉ\.?\s*વ\.?|બ\.?\s*નં\.?|મો\.?\s*નં\.?|રહે\.?|'
+    r'ધંધો|નોકરી|જાતે|સ/ઓ|ઉર્ફે|તા\.|જી\.|કલમ|ક\.|મુજબ|તથા|વિગેરે|એક્ટ|એક્ટ\.?|કલાક|વાગે|વાગ્યે|વાગ્યાના|ના|ની|નો|'
+    r'મોજે|કિ\.?\s*મી\.?|બીટ|દિશાએ|પ\.|પુ\.|ઉ\.|દ\.|પૂ\.|અ\.?\s*હે\.?\s*કો\.?|પો\.?\s*કો\.?|હે\.?\s*કો\.?|એ\.?\s*એસ\.?\s*આઇ\.?|'
+    r'પી\.?\s*એસ\.?\s*આઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|'
+    r'વોન્ટેડ|નાસી\s*ગયેલ|નાશી\s*ગયેલ|પકડાયેલ|બી\.?\s*એન\.?\s*એસ\.?|ઇ\.?\s*પી\.?\s*કો\.?|એમ\.?\s*વી\.?|પ્રોહ[ીિ]\S*|'
+    r'જુગાર\s*[ધઘ]ારા|ગુજરાત|મોબાઇલ|મોબાઈલ|નંબર|નં\.?|રજી\.?|ગામ|તાલુકો|જિલ્લો|જીલ્લો)(?![' + GU + r'])')
+# A finite verb or first-person word: a header line that says something happened, rather than naming a field.
+NARRATION = regex.compile(r'(?:મેં|હું|અમો|મને|જોયે?લ|જોયું|જણાવે?લ|જણાવ્યું|કહે?લ|કહ્યું|હતો|હતી|હતા|કરે?લ|કર્યું|'
+                          r'ગયે?લ|ગયો|ગઇ|આવે?લ|આવ્યો|ભાગી|મારે?લ|માર્યો|લીધે?લ|લઇ|છે|હોવાનું|હોવાનુ)(?![' + GU + r'])')
+
+
+def _value_strings(value):
+    """Every string inside an extracted field value: names, addresses, places, numbers."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _value_strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _value_strings(v)]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)]
+    return []
+
+
+def residual(body, fields):
+    """The letters of a header passage that no extracted field, label or form word accounts for."""
+    text = ascii_digits(body)
+    known = set()
+    for key, field in fields.items():
+        if isinstance(field, dict) and 'value' in field:
+            known.update(_value_strings(field['value']))
+            if key in ('crime_number', 'police_station'):
+                known.add(field['quote'])
+        elif key == 'sections':
+            known.update(s.get('quote', '') for s in field)
+        elif key == 'vehicles':
+            known.update(v['quote'] for v in field)
+    for s in sorted((k for k in known if k and len(k.strip()) >= 2), key=len, reverse=True):
+        text = text.replace(s, ' ')
+    text = FORM_WORDS.sub(' ', text)
+    return regex.sub(r'\s+', ' ', regex.sub(r'[^\p{L}\p{M}\s]', ' ', text)).strip()
+
+
 def triage(passages, fields):
-    """Passages fully inside the officer-filled header (except the brief facts) and the closing formula are
-    captured by the brief and need no model. Returns {passage id: reason}."""
+    """Passages inside the officer-filled header (except the brief facts) and the closing formula are captured by the
+    brief and need no model, but only when the brief accounts for their words. v3: a header line that still holds
+    narration or a run of words no field explains goes to the models. Returns {passage id: reason}."""
     end = fields.get('header_end') or 0
     facts = fields.get('brief_facts')
     skip = {}
@@ -424,6 +472,10 @@ def triage(passages, fields):
         body = p['source'] if 'source' in p else p['effective_source']
         overlaps_facts = facts and p['start'] < facts['end'] and p['end'] > facts['start']
         if end and p['end'] <= end and not overlaps_facts and fields.get('kind') == 'fir':
+            left = residual(body, fields)
+            letters = len(regex.sub(r'\s', '', left))
+            if letters >= 12 and NARRATION.search(left):
+                continue  # meaningful text the brief does not hold: translate and check it like the narrative
             skip[p['id']] = 'Form header: its fields are in the case brief'
         elif CLOSING.search(body) and len(regex.sub(r'\s+', '', body)) < 160:
             skip[p['id']] = 'Closing formula or signature block'
@@ -552,6 +604,8 @@ def build_brief(text, filename, passages, tables):
     for key, value in fields.items():
         if isinstance(value, dict) and value.get('start') is not None:
             located[key] = next((p['id'] for p in passages if p['start'] <= value['start'] < p['end']), None)
+    for vehicle in fields.get('vehicles', []):  # v3: every identifier can open its exact passage
+        vehicle['passage'] = next((p['id'] for p in passages if p['start'] <= vehicle['start'] < p['end']), None)
     return {
         'version': BRIEF_VERSION, 'kind': fields['kind'], 'fields': fields, 'sections': sections,
         'checklist': checklist(fields, sections) if kind != 'chargesheet' else [],
