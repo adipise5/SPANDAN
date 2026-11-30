@@ -476,7 +476,8 @@ function briefView(brief, id, compact = false, evidence = null) {
       brief.missing.map(item => '<li>' + safe(item) + '</li>').join('') +
       '</ul><p>Check the original; the reader may have missed an unusual layout.</p></div>' : '') +
     (compact ? '' : evidencePanel(brief, evidence, id)) +
-    (brief.checklist && brief.checklist.length ? '<details class="fold" open><summary>Investigation checklist (' +
+    (brief.investigation ? checklistPanel(brief.investigation, id, compact) :
+      brief.checklist && brief.checklist.length ? '<details class="fold" open><summary>Investigation checklist (' +
       brief.checklist.length + ')</summary><ul class="checklist">' +
       brief.checklist.map(step => '<li>' + safe(step) + '</li>').join('') + '</ul></details>' : '') +
     linkedCasesView(brief, id) +
@@ -488,6 +489,101 @@ function briefView(brief, id, compact = false, evidence = null) {
       '<button type="button" class="button secondary" data-brief-preview="' + safe(id) + '">Preview changes</button>' +
       '<div role="status" data-brief-preview-result></div></details>') +
     '</div></section>';
+}
+
+// ---------------------------------------------------------------- v5: the investigation checklist
+
+const stepLevel = {law: ['Law', 'Required by a statute or a binding court direction'],
+  proof: ['Proof', 'Needed to prove the offence; standard evidence practice'],
+  lead: ['Lead', 'A line of enquiry the officer decides on']};
+const stepUrgency = {immediate: 'Do now: evidence can be lost', early: 'In the first days', before_report: 'Before the police report'};
+
+function officerField() {
+  const officer = workspaceSession?.principal?.id;
+  return officer ? hiddenInput('officer', officer) :
+    '<label class="field">Officer name or ID<input name="officer" maxlength="100" required></label>';
+}
+
+function whyList(why) {
+  if (!why || !why.length) return '';
+  return '<ul class="step-why">' + why.map(w => '<li>' + safe(w.text) + (w.detail && w.detail !== w.text ? ' <small>' + safe(w.detail) + '</small>' : '') +
+    (w.quote ? ' <q dir="auto" lang="gu">' + safe(w.quote) + '</q>' : '') + '</li>').join('') + '</ul>';
+}
+
+function stepView(step, id) {
+  const [level, levelHelp] = stepLevel[step.level] || [step.level, ''];
+  const base = '/api/cases/' + safe(id) + '/checklist/item';
+  const done = step.done_in_record;
+  const decision = step.decision;
+  const state = {open: '', possible: 'May apply', done: 'Done in the record', officer_done: 'Done (officer)',
+    officer_not_applicable: 'Not applicable (officer)'}[step.status] || '';
+  return '<li class="step step-' + safe(step.status) + '"><details><summary><span class="step-level level-' + safe(step.level) +
+    '" title="' + safe(levelHelp) + '">' + safe(level) + '</span> ' + safe(step.title) +
+    (state ? ' <span class="step-state">' + safe(state) + (step.required === false ? ' · not required here' : '') + '</span>' : '') +
+    '</summary><div class="step-body">' +
+    (step.status === 'possible' && step.depends_on.length ? '<p class="hint">Depends on: ' +
+      safe(step.depends_on.map(f => f.replace(/_/g, ' ')).join(', ')) + '. Answer the question above to settle it.</p>' : '') +
+    whyList(step.why) +
+    (done ? '<p class="step-done">Found in ' + safe(done.doc_name || done.kind || 'a case document') + ': <q dir="auto" lang="gu">' +
+      safe(done.quote) + '</q></p>' : '') +
+    (decision ? '<p class="step-done">' + safe(decision.officer) + ': ' + safe(decision.note) + '</p>' : '') +
+    '<p class="step-basis">' + step.basis.map(b => safe(b.cite)).join(' · ') + '</p>' +
+    '<form data-form="checklist" data-url="' + base + '">' + hiddenInput('item_id', step.id) +
+    '<div class="field-grid">' + officerField() +
+    '<label class="field">Record<select name="status">' +
+    (decision ? '<option value="open">Open it again</option>' : '') +
+    '<option value="done">Done</option><option value="not_applicable">Does not apply</option></select></label>' +
+    '<label class="field">What was done, or why not<input name="note" maxlength="2000"></label></div>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button secondary" type="submit">Save</button></form>' +
+    '</div></details></li>';
+}
+
+function questionView(q, id) {
+  return '<li class="step-question"><strong>' + safe(q.question) + '</strong>' +
+    (q.if_yes_adds.length ? ' <small>If yes, adds: ' + safe(q.if_yes_adds.slice(0, 3).join('; ')) +
+      (q.if_yes_adds.length > 3 ? '…' : '') + '</small>' : '') +
+    '<form data-form="checklist" data-url="/api/cases/' + safe(id) + '/checklist/answer">' + hiddenInput('feature', q.feature) +
+    '<div class="field-grid">' + officerField() +
+    '<label class="field">Answer<select name="value"><option value="yes">Yes</option><option value="no">No</option></select></label>' +
+    '<label class="field">Note (optional)<input name="note" maxlength="2000"></label></div>' +
+    '<p class="form-error" role="alert" hidden></p><button class="button secondary" type="submit">Save answer</button></form></li>';
+}
+
+function situationView(situation) {
+  const rows = Object.entries(situation).filter(([, f]) => f.value !== false);
+  return '<details class="fold"><summary>What the checklist is based on (' + rows.length + ' facts)</summary><dl class="brief-grid">' +
+    rows.map(([name, f]) => '<div class="brief-row"><dt>' + safe(name.replace(/_/g, ' ')) + '</dt><dd>' +
+      (f.value === null ? '<span class="warn">Not known</span> ' : 'Yes ') + '<small>' + safe(f.why) + ' · ' + safe(f.source) + '</small>' +
+      (f.quote ? ' <q dir="auto" lang="gu">' + safe(f.quote) + '</q>' : '') + '</dd></div>').join('') + '</dl></details>';
+}
+
+function checklistPanel(inv, id, compact) {
+  const items = inv.items || [];
+  const open = items.filter(i => i.status === 'open');
+  const possible = items.filter(i => i.status === 'possible');
+  const done = items.filter(i => ['done', 'officer_done'].includes(i.status));
+  const dropped = items.filter(i => i.status === 'officer_not_applicable');
+  const s = inv.summary || {};
+  const groups = Object.entries(stepUrgency).map(([key, label]) => {
+    const rows = open.filter(i => i.urgency === key);
+    return rows.length ? '<h4>' + safe(label) + ' (' + rows.length + ')</h4><ol class="steps">' + rows.map(i => stepView(i, id)).join('') + '</ol>' : '';
+  }).join('');
+  const offence = inv.offence || {};
+  return '<section class="checklist-v5"><h3 class="brief-heading">Investigation checklist</h3>' +
+    '<p class="hint">' + safe(s.open || 0) + ' open (' + safe(s.immediate_open || 0) + ' to do now, ' + safe(s.law_open || 0) +
+    ' required by law) · ' + safe(s.done || 0) + ' done · ' + safe(s.possible || 0) + ' may apply. ' +
+    'Recomputed from every document of the case and your answers. Rules ' + safe(inv.rules_version) + ' are a draft pending legal review.' +
+    (offence.max_years != null ? ' Highest punishment read from the KB: ' + safe(offence.max_years >= 99 ? 'life or death' : offence.max_years + ' years') +
+      ' (' + safe(offence.max_years_section) + ').' : '') +
+    (offence.sections_from === 'document' ? ' <strong>Sections were found later in the document, not on the form header.</strong>' : '') + '</p>' +
+    (inv.questions && inv.questions.length ? '<div class="notice info"><strong>Questions that change the checklist</strong>' +
+      '<ul class="step-questions">' + inv.questions.map(q => questionView(q, id)).join('') + '</ul></div>' : '') +
+    groups +
+    (possible.length ? '<h4>May apply (' + possible.length + ')</h4><ol class="steps">' + possible.map(i => stepView(i, id)).join('') + '</ol>' : '') +
+    (done.length ? '<details class="fold"><summary>Done (' + done.length + ')</summary><ol class="steps">' + done.map(i => stepView(i, id)).join('') + '</ol></details>' : '') +
+    (dropped.length ? '<details class="fold"><summary>Marked not applicable (' + dropped.length + ')</summary><ol class="steps">' +
+      dropped.map(i => stepView(i, id)).join('') + '</ol></details>' : '') +
+    (compact ? '' : situationView(inv.situation || {})) + '</section>';
 }
 
 // ---------------------------------------------------------------- linked cases (unchanged)

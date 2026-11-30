@@ -9,6 +9,7 @@ annotated tag on its last commit:
 | v2 | `v2` | `v2.0` | Instant case brief from the form, models only on the narrative, caches, batch upload, cross-case links |
 | v3 | `v3` | `v3.0` | Officer decisions beside the original: brief and English up front, fair model scheduling, FIR and chargesheet drafting, Docker only |
 | v4 | `v4` | `v4.0` | Source-backed evidence node, bilingual brief with rule English for the header, rule checks for mistranslations that passed v3 |
+| v5 | `v5` | `v5.0` | Investigation checklist from a situation model and cited rules: three-valued, asks when unsure, updates from the case file; benchmarked on real FIRs and chargesheets |
 
 To run an old version next to the current one:
 
@@ -390,3 +391,76 @@ moved back to the officer when the brief is rebuilt, and is never shown as check
   unchanged.
 - The rule glossary for places and the brief-facts sentence were written from a few FIRs of one police station.
   An unknown word stays in Gujarati rather than being guessed, but coverage on other stations is unknown.
+
+---
+
+## v5 (tag `v5.0`)
+
+Goal: an investigation checklist that is right about the law for this case, explains itself, asks when it cannot
+tell, and updates as the case file grows. Measured on real FIRs and chargesheets against fixed gold labels, with a
+dev/test split. Rules only on the hot path (about 4 ms per case); a small model is optional and only fills facts
+the rules leave unknown. Full protocol and numbers: [v5/BENCHMARK.md](v5/BENCHMARK.md); problem analysis,
+theory and sources: [v5/RESEARCH_NOTES.md](v5/RESEARCH_NOTES.md).
+
+### The changes, and why
+
+**1. A situation model between the documents and the checklist** (`spandan/checklist.py`). *Why:* v4 matched
+keywords straight to checklist lines, so it could not tell "the accused is named" from "the accused was caught",
+proposed arrest where BNSS 35(3) makes a notice the default (8 of 35 real FIRs), and missed what the law requires
+for the case (law-level recall 0.60). *What:* 24 facts about the case (accused named / unknown / caught /
+absconding, victim injured / died / female / minor, vehicle, weapon, digital, money trail, alcohol, public place,
+police complainant, crowd, accident, hit and run, threat), each true, false or unknown, with the quote it came from
+and its source (document, evidence fact, or officer answer).
+
+**2. Steps as cited rules** (`spandan/checklist_rules.json`, 48 steps). Each step has a level (*law*: the statute
+requires it; *proof*: the case will fail without it; *lead*: good practice), an urgency, its legal basis linked to
+the KB, the condition on the facts and the offence, and the words that show it is done. The offence profile reads
+the subsection's punishment from the Gazette text, so the 7-year line of BNSS 35(3) and 176(3) is decided for
+BNS 308(5) (10 years), not the section (7). New duties v4 did not know: forensic visit for 7 years or more,
+video of search and seizure, 90-day update to the victim, inquest, written complaint of the public servant for
+BNS 223, breath or blood test for drunk driving (MV Act 185, 203, 204), medical examination under the Prohibition
+Act, the 35(3) notice.
+
+**3. "May apply" and questions instead of guesses.** Conditions use three-valued logic: a step that hangs on an
+unknown fact is shown as "may apply", and the unknown facts are asked, ranked by how much they would settle (law
+steps count 3, proof 2, lead 1). An answer is stored and the list recomputes. A question is asked only when a
+legal duty or a proof step hangs on it; a lead that may apply is shown, not asked.
+
+*Automation policy:* the app decides whenever the record decides; the officer only confirms. Facts come from
+rules first, then (optionally) a small model whose answer is used only for a fact the rules left unknown and only
+if its quote is found word for word in the document; completion is read from every document added; the officer's
+marks are optional overrides. Measured as officer actions per FIR (below).
+
+**4. Dynamic.** The checklist is recomputed on every view from the complaint, statements, attachment names,
+accepted evidence facts, the officer's answers and the officer's own marks (done / not applicable, with a note).
+A step found in a document is marked done with the quote; negated mentions ("…બાકી છે", "…ન હતી") are not.
+New API: `GET /api/cases/{id}/checklist`, `POST …/checklist/answer`, `POST …/checklist/item`.
+
+### Measured (35 real FIRs, 5 real chargesheets; v4 vs v5)
+
+| | v4 | v5 |
+|---|---|---|
+| Checklist F1 against the reference, all · test | 0.667 · 0.649 | **0.983 · 0.972** |
+| Recall of law-level steps | 0.596 | **0.996** |
+| Case-specific steps F1 | 0.683 | **0.976** |
+| Arrest proposed where notice is the default | 8 FIRs | **0** |
+| Steps the IOs actually took (5 chargesheets), proposed at the start | 11/24 | **17/24** |
+| Completion read from the record (FIRs, P / R) | none | **0.88 / 1.00** |
+| Situation facts F1 (test split) | none | **0.965** |
+| Questions per case · runtime | 0 · ≈2 ms | 0.17 · ≈4 ms |
+| Officer actions per FIR to reach the reference · FIRs needing none | 6.46 · 0% | **0.63 · 74%** |
+
+The v4→v5 F1 gain is +0.32, 95% bootstrap interval [0.26, 0.38]. The reference checklist applies the v5 rules to
+hand-labelled facts, so it measures reading, not legal correctness; the chargesheet test is the independent one,
+and is small.
+
+### Found in the data
+
+- All 12 drunk-driving FIRs rest on a smell-and-gait panchnama only; none records a breath or blood test.
+- One FIR (hit and run) cites its sections only in the closing index; v5 now reads them there.
+- Two chargesheets show 35(3) notice practice; one shows an arrest for a one-year offence.
+
+### Not measured yet
+
+- Officers have not used the v5 panel; usefulness is argued from recall, not observed.
+- Single annotator, one police station for the FIRs, one for the chargesheets.

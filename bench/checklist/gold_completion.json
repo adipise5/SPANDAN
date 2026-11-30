@@ -1,0 +1,71 @@
+{
+ "version": 1,
+ "definition": "A step is done when the document records it as performed or initiated (for example an FSL visit requested). Annotated from reading each FIR, before running the detector.",
+ "firs": {
+  "0020": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0023": [
+   "CONDITION_PANCHNAMA",
+   "ARREST_SAFEGUARDS"
+  ],
+  "0024": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0028": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0032": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0040": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0041": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0077": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0093": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0095": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0099": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0118": [
+   "CONDITION_PANCHNAMA"
+  ],
+  "0058": [
+   "FORENSIC_176_3"
+  ],
+  "0066": [
+   "OWNERSHIP_PROOF"
+  ],
+  "0076": [
+   "GAMBLING_RAID",
+   "SEIZURE"
+  ],
+  "0085": [
+   "GAMBLING_RAID",
+   "SEIZURE"
+  ],
+  "0107": [
+   "GAMBLING_RAID",
+   "SEIZURE"
+  ],
+  "0131": [
+   "SEIZURE"
+  ]
+ },
+ "adjudication": [
+  {
+   "doc": "0023",
+   "step": "ARREST_SAFEGUARDS",
+   "reason": "The FIR says the accused was formally arrested ('ધોરણસર અટક કરેલ છે'); missed in the first annotation."
+  }
+ ]
+}

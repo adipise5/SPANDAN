@@ -47,7 +47,9 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(theft['offence'], 'Theft')
         self.assertFalse(theft['bailable'])
         self.assertTrue(any('unknown accused' in step for step in self.brief['checklist']))
-        self.assertTrue(any('Breath analyser' in step for step in self.brief['checklist']))
+        # v5 wording (spandan/checklist_rules.json); the v4 list is kept beside it for comparison
+        self.assertTrue(any('Breath-analyser' in step for step in self.brief['checklist']))
+        self.assertTrue(any('Breath analyser' in step for step in self.brief['checklist_v4']))
 
     def test_header_and_closing_skip_models_but_narrative_does_not(self):
         skipped = set(self.brief['skip'])

@@ -1,16 +1,23 @@
 """Case brief storage and API: the brief node's record, cross-case links, and sending a form line to the models."""
 
 import json
+import sqlite3
 
 from typing import Literal
+
+import regex
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .accounts import can_open_case
 
-from .brief import BRIEF_VERSION, apply_history, build_brief, intake_check, intake_reasons, link_keys
-from .component3_api import get_record, save
+from .brief import (BRIEF_VERSION, apply_history, build_brief, checklist_lines, intake_check, intake_reasons,
+                    link_keys)
+from .checklist import FEATURES as CHECKLIST_FEATURES, all_sections, evaluate as evaluate_checklist
+from .checklist import rules as checklist_rules
+from .component3 import accepted_facts
+from .component3_api import all_records, evidence_facts, get_record, save
 from .store import classification, encode, now
 from .validation import VALIDATOR_VERSION, historical_translation_issue
 from .rules import failed_wording
@@ -338,6 +345,108 @@ def decide_review(request: Request, case_id: str, body: ReviewDecision):
                     'officer': principal['id'] if principal else body.officer})
 
 
+# ---------------------------------------------------------------- v5: the case checklist, recomputed on every view
+
+
+def case_documents(conn, case_id):
+    """The complaint, every statement of the case, and the names of the files attached to investigation steps."""
+    docs = []
+    row = conn.execute('SELECT filename, source_text FROM documents WHERE id=?', (case_id,)).fetchone()
+    if row:
+        docs.append({'id': case_id, 'name': row['filename'], 'kind': 'complaint', 'text': row['source_text']})
+    for row in conn.execute("""SELECT d.id, d.filename, d.source_text FROM witness_statements w
+                               JOIN documents d ON d.id=w.document_id WHERE w.case_id=? ORDER BY d.received_at""",
+                            (case_id,)):
+        docs.append({'id': row['id'], 'name': row['filename'], 'kind': 'statement', 'text': row['source_text']})
+    try:
+        attached = conn.execute("""SELECT id, filename, kind, source FROM investigation_evidence WHERE case_id=?
+                                   ORDER BY uploaded_at""", (case_id,)).fetchall()
+    except sqlite3.OperationalError:
+        attached = []
+    for row in attached:
+        name = regex.sub(r'[_.\-]+', ' ', row['filename'])
+        docs.append({'id': row['id'], 'name': row['filename'], 'kind': 'attachment',
+                     'text': f"{name} {row['kind']} {row['source']}"})
+    return docs
+
+
+def checklist_inputs(conn, case_id):
+    """Officer answers and step decisions (the latest record per question or step wins) and accepted evidence."""
+    answers = {}
+    for record in all_records(conn, case_id, 'checklist_answer'):
+        answers[record['feature']] = record['value']
+    decisions = {}
+    for record in all_records(conn, case_id, 'checklist_item'):
+        decisions[record['item_id']] = None if record['status'] == 'open' else record
+    facts = evidence_facts(conn, case_id)
+    return ({k: v for k, v in answers.items() if v is not None}, {k: v for k, v in decisions.items() if v},
+            accepted_facts(facts) if facts else [])
+
+
+def case_checklist(conn, case_id, brief):
+    if brief.get('kind') == 'chargesheet':
+        return None
+    answers, decisions, facts = checklist_inputs(conn, case_id)
+    fields = brief.get('fields') or {}
+    profile = brief.get('offence_profile')
+    cited = None if profile else all_sections(fields, '')[0]  # a brief saved before v5: no punishment profile
+    return evaluate_checklist(case_documents(conn, case_id), fields, cited, profile=profile, facts=facts,
+                              answers=answers, decisions=decisions)
+
+
+class ChecklistAnswer(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    feature: str = Field(max_length=40)
+    value: Literal['yes', 'no', 'clear']
+    note: str = Field(default='', max_length=2000)
+    officer: str = Field(min_length=1, max_length=100)
+
+
+class ChecklistDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    item_id: str = Field(max_length=40)
+    status: Literal['done', 'not_applicable', 'open']
+    note: str = Field(default='', max_length=2000)
+    officer: str = Field(min_length=1, max_length=100)
+
+
+@router.post('/checklist/answer', status_code=201)
+def answer_question(request: Request, case_id: str, body: ChecklistAnswer):
+    """The officer answers a question about the case. The checklist is recomputed with the answer on the next view."""
+    if body.feature not in CHECKLIST_FEATURES:
+        raise HTTPException(422, 'Unknown question.')
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM documents WHERE id=?', (case_id,)).fetchone() is None:
+            raise HTTPException(404, 'Case not found.')
+        value = {'yes': True, 'no': False, 'clear': None}[body.value]
+        return save(conn, case_id, 'checklist_answer', {'feature': body.feature, 'value': value, 'note': body.note,
+                                                         'officer': body.officer})
+
+
+@router.post('/checklist/item', status_code=201)
+def decide_item(request: Request, case_id: str, body: ChecklistDecision):
+    """The officer marks a step done or not applicable (with a note), or opens it again."""
+    if body.item_id not in {item['id'] for item in checklist_rules()['items']}:
+        raise HTTPException(422, 'Unknown checklist step.')
+    if body.status != 'open' and not body.note:
+        raise HTTPException(422, 'Say what was done, or why the step does not apply.')
+    with request.app.state.store.connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM documents WHERE id=?', (case_id,)).fetchone() is None:
+            raise HTTPException(404, 'Case not found.')
+        return save(conn, case_id, 'checklist_item', body.model_dump())
+
+
+@router.get('/checklist')
+def get_checklist(request: Request, case_id: str):
+    with request.app.state.store.connection() as conn:
+        brief = get_record(conn, case_id, 'case_brief')
+        if brief is None:
+            raise HTTPException(404, 'The case brief is not ready yet.')
+        return case_checklist(conn, case_id, brief)
+
+
 @router.get('/brief')
 def get_brief(request: Request, case_id: str):
     with request.app.state.store.connection() as conn:
@@ -352,6 +461,9 @@ def get_brief(request: Request, case_id: str):
         brief['linked'] = linked_cases(conn, case_id, brief, principal)
         _review_view(conn, case_id, brief)
         _facts_english(conn, case_id, brief)
+        brief['investigation'] = case_checklist(conn, case_id, brief)
+        if brief['investigation']:
+            brief['checklist'] = checklist_lines(brief['investigation'])
         progress = conn.execute('''
             SELECT status, COUNT(*) AS n, AVG(json_extract(result, '$.machine_ms')) AS ms FROM passages
             WHERE document_id=? OR document_id IN (SELECT document_id FROM witness_statements WHERE case_id=?)

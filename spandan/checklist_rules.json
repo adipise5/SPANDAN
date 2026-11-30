@@ -1,0 +1,921 @@
+{
+ "version": "checklist-rules-v5.1",
+ "status": "draft",
+ "drafted_by": "SPANDAN project team (AI-assisted draft), pending legal review",
+ "note": "Each item says when it applies (a condition over the case situation), what it rests on (law, binding court direction, or practice), how urgent it is, and which words in a case document show it was done. Levels: law = a statute or a binding Supreme Court direction; proof = needed to prove an element or standard evidence practice; lead = a discretionary line of enquiry.",
+ "items": [
+  {
+   "id": "FIR_COPY",
+   "title": "Give the informant a free copy of the FIR",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "registration",
+   "basis": [
+    {
+     "cite": "BNSS 173(2)",
+     "kb": "BNSS:173"
+    }
+   ],
+   "when": true,
+   "done": [
+    "નકલ.{0,25}(?:આપેલ|આપી|આપવામાં)",
+    "copy of (?:the )?FIR.{0,20}(?:given|supplied)"
+   ]
+  },
+  {
+   "id": "MAG_REPORT",
+   "title": "Send the report of the FIR to the Magistrate at once",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "registration",
+   "basis": [
+    {
+     "cite": "BNSS 176(1)",
+     "kb": "BNSS:176"
+    }
+   ],
+   "when": true,
+   "done": [
+    "(?:FIR|એફ\\.?આઇ\\.?આર|ફરી[યય]ાદ).{0,40}(?:કોર્ટ|મેજી).{0,40}(?:મોકલ|રવાના)",
+    "(?:sent|forwarded) to the (?:Magistrate|court)",
+    "report to (?:the )?magistrate"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "VISIT_SCENE",
+   "title": "Visit the scene; spot panchnama with a sketch and photographs",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "scene",
+   "basis": [
+    {
+     "cite": "BNSS 176(1)",
+     "kb": "BNSS:176"
+    }
+   ],
+   "when": "has_scene",
+   "done": [
+    "સ્થળ\\s*પંચનામ",
+    "(?:spot|scene) panchnama",
+    "તપાસ\\s*મુલાકાત\\s*પંચ"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "FORENSIC_176_3",
+   "title": "Forensic expert at the scene, and video of the evidence being collected",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "scene",
+   "basis": [
+    {
+     "cite": "BNSS 176(3) (offences punishable with 7 years or more; from the date the State notifies)",
+     "kb": "BNSS:176"
+    }
+   ],
+   "when": "max_years_7",
+   "done": [
+    "એફ\\.?\\s?એસ\\.?\\s?એલ",
+    "\\bFSL\\b",
+    "forensic (?:team|expert|officer)"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "CCTV",
+   "title": "Collect CCTV footage around the scene and along the route before it is overwritten; certificate for the electronic record",
+   "level": "proof",
+   "urgency": "immediate",
+   "phase": "scene",
+   "basis": [
+    {
+     "cite": "BSA 63 (certificate for electronic records)",
+     "kb": "BSA:63"
+    }
+   ],
+   "when": "cctv_relevant",
+   "done": [
+    "સી\\.?\\s?સી\\.?\\s?ટી\\.?\\s?વી.{0,60}(?:કબ્જે|કબજે|મેળવ|ફુટેજ|ફૂટેજ|તપાસ)",
+    "CCTV.{0,60}(?:seized|obtained|collected|footage|checked)",
+    "cctv (?:still|footage|clip|frame)"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "STATEMENTS",
+   "title": "Record the statements of the complainant and the witnesses",
+   "level": "law",
+   "urgency": "early",
+   "phase": "witnesses",
+   "basis": [
+    {
+     "cite": "BNSS 180",
+     "kb": "BNSS:180"
+    }
+   ],
+   "when": true,
+   "done": [
+    "(?:નિવેદન|જવાબ).{0,30}(?:નોંધ|લીધ|લેવામાં|લખાવ)",
+    "statements? (?:of .{0,40})?(?:was |were )?recorded",
+    "સાક્ષી\\s*:-",
+    "statements? index"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "WOMAN_OFFICER",
+   "title": "A woman officer records the woman victim's information and statement (at her home or a place she chooses for rape), with audio-video where the law requires",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "witnesses",
+   "basis": [
+    {
+     "cite": "BNSS 173(1) proviso",
+     "kb": "BNSS:173"
+    },
+    {
+     "cite": "BNSS 176(1) second proviso",
+     "kb": "BNSS:176"
+    }
+   ],
+   "when": "sexual_offence",
+   "done": [
+    "(?:મહિલા|વુમન)\\s*(?:પો|પોલીસ|અધિકારી)",
+    "woman (?:police )?officer"
+   ]
+  },
+  {
+   "id": "STATEMENT_183",
+   "title": "Have the victim's statement recorded by a Magistrate",
+   "level": "law",
+   "urgency": "early",
+   "phase": "witnesses",
+   "basis": [
+    {
+     "cite": "BNSS 183(6)",
+     "kb": "BNSS:183"
+    }
+   ],
+   "when": "sexual_offence",
+   "done": [
+    "(?:કલમ|ક\\.)\\s*[-.]?\\s*(?:૧૮૩|183|૧૬૪|164)",
+    "section (?:183|164)"
+   ]
+  },
+  {
+   "id": "MED_SEXUAL",
+   "title": "Medical examination of the victim by a registered doctor within 24 hours, with her consent",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "BNSS 184",
+     "kb": "BNSS:184"
+    }
+   ],
+   "when": "rape_offence",
+   "done": [
+    "(?:મેડીકલ|મેડિકલ|તબીબી)\\s*(?:તપાસ|પરીક્ષણ)",
+    "medical examination"
+   ]
+  },
+  {
+   "id": "MISSING_CHILD",
+   "title": "Missing or kidnapped child: circulate the photograph and description at once (CCTNS, TrackChild), alert bus and railway stations, trace the child's phone contacts",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "trace",
+   "basis": [
+    {
+     "cite": "Bachpan Bachao Andolan v. Union of India (SC, 2013): a missing child FIR is investigated as kidnapping/trafficking"
+    }
+   ],
+   "when": "missing_child",
+   "done": [
+    "(?:ફોટો|ફોટોગ્રાફ).{0,40}(?:મોકલ|પ્રસિદ્ધ|સર્ક્યુલર)",
+    "(?:photo|description).{0,30}circulated",
+    "ટ્રેક\\s*ચાઇલ્ડ|TrackChild"
+   ]
+  },
+  {
+   "id": "AFTER_RECOVERY",
+   "title": "After the child is found: statement, medical examination, check whether POCSO or BNS 64-71 apply, and produce the child before the Child Welfare Committee",
+   "level": "law",
+   "urgency": "early",
+   "phase": "trace",
+   "basis": [
+    {
+     "cite": "POCSO Act 19, 27"
+    },
+    {
+     "cite": "Juvenile Justice Act 2015, 31"
+    }
+   ],
+   "when": "missing_child",
+   "done": [
+    "(?:દ[િી]કરી|બાળક|ભોગ\\s*બનનાર).{0,40}(?:મળી\\s*આવેલ|શોધી\\s*કાઢ|હાજર\\s*કરેલ)",
+    "(?:child|victim) (?:was )?(?:recovered|traced|found)"
+   ]
+  },
+  {
+   "id": "AGE_PROOF",
+   "title": "Proof of the victim's age: school record or birth certificate",
+   "level": "law",
+   "urgency": "early",
+   "phase": "witnesses",
+   "basis": [
+    {
+     "cite": "Juvenile Justice Act 2015, 94 (age determination)"
+    }
+   ],
+   "when": "victim_minor",
+   "done": [
+    "(?:જન્મ|શાળા|સ્કુલ|સ્કૂલ).{0,25}(?:દાખલ|પ્રમાણ|સર્ટી|દાખલો)",
+    "(?:birth|school leaving) certificate"
+   ]
+  },
+  {
+   "id": "INJURY_CERT",
+   "title": "Injury certificate from the treating doctor (MLC) and photographs of the injuries, while the injuries can still be seen",
+   "level": "proof",
+   "urgency": "immediate",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "BSA 39 (opinion of experts)",
+     "kb": "BSA:39"
+    }
+   ],
+   "when": "victim_injured",
+   "done": [
+    "(?:ઇજા|ઈજા|મેડીકલ|મેડિકલ)\\s*(?:નુ|નું)?\\s*(?:સર્ટી|પ્રમાણપત્ર)",
+    "\\bM\\.?L\\.?C\\b",
+    "injury certificate",
+    "સારવાર\\s*સર્ટી"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "INQUEST_PM",
+   "title": "Inquest panchnama and post-mortem examination",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "BNSS 194",
+     "kb": "BNSS:194"
+    }
+   ],
+   "when": "victim_died",
+   "done": [
+    "ઇન્[કક]વેસ્ટ",
+    "પી\\.?\\s?એમ\\.?\\s?(?:રીપોર્ટ|રિપોર્ટ|નોટ)",
+    "પોસ્ટ\\s?મોર્ટમ",
+    "inquest",
+    "post[- ]?mortem"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "ACCIDENT_REPORT",
+   "title": "First Accident Report to the Claims Tribunal within 48 hours, and inform the insurer",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "vehicle",
+   "basis": [
+    {
+     "cite": "Motor Vehicles Act 159"
+    },
+    {
+     "cite": "Gohil Vishvaraj Hanubha v. State of Gujarat (SC, 2017); scheme of the Central Motor Vehicles Rules on accident reports"
+    }
+   ],
+   "when": "accident_with_victim",
+   "done": [
+    "(?:ફર્સ્ટ|પ્રથમ)\\s*(?:એક્સીડન્ટ|અકસ્માત)\\s*(?:રીપોર્ટ|રિપોર્ટ)",
+    "\\bFAR\\b",
+    "first accident report"
+   ]
+  },
+  {
+   "id": "VEHICLE_INSPECTION",
+   "title": "Mechanical inspection of the vehicles by the motor vehicles inspector",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "vehicle",
+   "basis": [
+    {
+     "cite": "Motor Vehicles Act 136"
+    }
+   ],
+   "when": "road_accident",
+   "done": [
+    "(?:મીકેનીકલ|મિકેનિકલ|મીકેનિકલ)",
+    "\\bM\\.?V\\.?I\\b",
+    "mechanical inspection",
+    "યાંત્ર[ીિ]ક\\s*ચકાસણી"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "HIT_RUN",
+   "title": "Hit and run: trace the vehicle (CCTV on the approach roads, debris and paint at the scene, garages); tell the family about hit-and-run compensation",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "vehicle",
+   "basis": [
+    {
+     "cite": "Motor Vehicles Act 161 (compensation in hit-and-run cases)"
+    },
+    {
+     "cite": "BNS 106(2)",
+     "kb": "BNS:106"
+    }
+   ],
+   "when": "hit_and_run",
+   "done": [
+    "(?:વાહન|ગાડી|કાર).{0,40}(?:શોધી કાઢ|મળી આવેલ|ઓળખ)",
+    "vehicle (?:was )?(?:traced|identified)"
+   ]
+  },
+  {
+   "id": "LICENCE_RC",
+   "title": "Check the driver's licence, registration, insurance and fitness; propose licence suspension",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "vehicle",
+   "basis": [
+    {
+     "cite": "Motor Vehicles Act 19, 206(4)"
+    }
+   ],
+   "when": "driver_offence",
+   "done": [
+    "(?:લાયસન્સ|લાઇસન્સ).{0,40}(?:ચેક|તપાસ|કબ્જે|રજુ|ન[ંં]|નંબર)",
+    "licen[cs]e.{0,30}(?:checked|seized|produced|no)"
+   ]
+  },
+  {
+   "id": "BREATH_BLOOD",
+   "title": "Breath-analyser reading, and a blood test by a registered doctor within two hours; record the alcohol in mg per 100 ml",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "Motor Vehicles Act 185, 203, 204"
+    }
+   ],
+   "when": "drunk_driving",
+   "done": [
+    "બ્રેથ",
+    "એ[નન]ાલાઇઝર|એ[નન]ેલાઇઝર|એનાલાયઝર",
+    "breath[- ]?(?:analy[sz]er|test)",
+    "(?:બ્લડ|લોહી)(?:ના)?\\s*(?:નમુના|નમૂના|સેમ્પલ)",
+    "blood (?:sample|test)"
+   ]
+  },
+  {
+   "id": "PROHIBITION_MEDICAL",
+   "title": "Medical examination and blood sample under the Prohibition Act and its 1959 Rules; send the sample to FSL",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "Gujarat Prohibition Act 1949, 66(1)(b), 129A"
+    },
+    {
+     "cite": "Bombay Prohibition (Medical Examination and Blood Test) Rules, 1959"
+    }
+   ],
+   "when": "act_gpa_66",
+   "done": [
+    "(?:મેડીકલ|મેડિકલ|તબીબી)\\s*(?:તપાસ|ચકાસણી|પરીક્ષણ)",
+    "(?:બ્લડ|લોહી)(?:ના)?\\s*(?:નમુના|નમૂના|સેમ્પલ)",
+    "medical examination",
+    "blood sample"
+   ]
+  },
+  {
+   "id": "CONDITION_PANCHNAMA",
+   "title": "Panchnama of the person's condition before two panch witnesses",
+   "level": "proof",
+   "urgency": "immediate",
+   "phase": "scene",
+   "basis": [
+    {
+     "cite": "Practice under the Gujarat Prohibition Act; panch witnesses"
+    }
+   ],
+   "when": "alcohol",
+   "done": [
+    "(?:શરીર\\s*સ્થિતી|શરીરસ્થિતી|શરીર\\s*સ્થિતિ).{0,40}પંચનામ",
+    "વિગતવાર[નુ]*\\s*પંચનામ",
+    "condition panchnama",
+    "વિગત\\s*વાર[નુંુ]*\\s*પંચનામ",
+    "પંચનામ[ુૂું]+\\s*(?:કરેલ|કરી)"
+   ]
+  },
+  {
+   "id": "SEIZURE",
+   "title": "Seize the property; seizure list signed by the witnesses",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "property",
+   "basis": [
+    {
+     "cite": "BNSS 105, 106",
+     "kb": "BNSS:105"
+    }
+   ],
+   "when": "seizure_relevant",
+   "done": [
+    "(?:કબ્જે|કબજે|જપ્ત|ડીટેન|ડિટેન)\\s*(?:કરેલ|કરી|કર્યો|કર્યું|લીધ|લેવામાં)",
+    "seized|detained",
+    "seizure (?:list|panchnama|memo)"
+   ]
+  },
+  {
+   "id": "SEIZURE_VIDEO",
+   "title": "Video-record the whole search and seizure (e-Sakshya) and send the recording to the Magistrate",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "property",
+   "basis": [
+    {
+     "cite": "BNSS 105",
+     "kb": "BNSS:105"
+    }
+   ],
+   "when": "seizure_relevant",
+   "done": [
+    "વિડ[ીિ]યો(?:ગ્રાફી)?",
+    "ઇ[- ]?સાક્ષ્ય|e-?sakshya",
+    "video[- ]?(?:graph|record)"
+   ]
+  },
+  {
+   "id": "EXPERT_EXAM",
+   "title": "Send the seized articles for forensic or expert examination",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "property",
+   "basis": [
+    {
+     "cite": "BSA 39 (opinion of experts)",
+     "kb": "BSA:39"
+    }
+   ],
+   "when": "expert_relevant",
+   "done": [
+    "એફ\\.?\\s?એસ\\.?\\s?એલ.{0,40}(?:મોકલ|પરીક્ષણ)",
+    "(?:sent|forwarded) to (?:the )?(?:FSL|expert)"
+   ]
+  },
+  {
+   "id": "STOLEN_VEHICLE",
+   "title": "Check the vehicle in VAHAN, mark it stolen in CCTNS / Vahan Samanvay and alert nearby stations",
+   "level": "lead",
+   "urgency": "immediate",
+   "phase": "trace",
+   "basis": [
+    {
+     "cite": "Practice: CCTNS and Vahan Samanvay (NCRB)"
+    }
+   ],
+   "when": "vehicle_stolen",
+   "done": [
+    "વાહન\\s*સમન્વય",
+    "પોકેટ\\s*કોપ",
+    "વાયરલેસ\\s*મેસેજ",
+    "circulated"
+   ]
+  },
+  {
+   "id": "OWNERSHIP_PROOF",
+   "title": "Proof of ownership and value of the lost property (bills, RC copy, photographs)",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "property",
+   "basis": [
+    {
+     "cite": "Element of the offence: property and its value"
+    }
+   ],
+   "when": "property_lost",
+   "done": [
+    "(?:આર\\.?\\s?સી\\.?|બીલ|બિલ|રસીદ|પહોંચ)\\s*(?:બુક)?\\s*(?:ની)?\\s*(?:નકલ|રજુ|રજૂ)",
+    "RC (?:book )?copy|(?:purchase )?bill"
+   ]
+  },
+  {
+   "id": "PROPERTY_ALERT",
+   "title": "Alert jewellers, pawnbrokers and second-hand dealers; check offenders with the same modus operandi",
+   "level": "lead",
+   "urgency": "early",
+   "phase": "trace",
+   "basis": [
+    {
+     "cite": "Practice: property offences"
+    }
+   ],
+   "when": "property_alert",
+   "done": []
+  },
+  {
+   "id": "TRACE_UNKNOWN",
+   "title": "Trace the unknown accused: CCTV, informers, records of similar offences (CCTNS/ICJS), mobile tower data",
+   "level": "lead",
+   "urgency": "immediate",
+   "phase": "trace",
+   "basis": [
+    {
+     "cite": "BNSS 176(1): measures for the discovery and arrest of the offender",
+     "kb": "BNSS:176"
+    }
+   ],
+   "when": "accused_unknown",
+   "done": [
+    "(?:આરોપી|ઇસમ).{0,40}(?:શોધી કાઢ|ઓળખી કાઢ|પકડી પાડ)",
+    "accused (?:was )?(?:traced|identified)"
+   ]
+  },
+  {
+   "id": "IDENTIFICATION",
+   "title": "Witnesses saw the offender: keep the accused's face covered after arrest and hold a test identification parade",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "BNSS 54",
+     "kb": "BNSS:54"
+    },
+    {
+     "cite": "BSA 7",
+     "kb": "BSA:7"
+    }
+   ],
+   "when": "identification_relevant",
+   "done": [
+    "ઓળખ\\s*પરેડ",
+    "identification parade|\\bTIP\\b"
+   ]
+  },
+  {
+   "id": "NOTICE_35_3",
+   "title": "Offence punishable up to 7 years: release or summon the accused on a notice of appearance; arrest only if a ground in BNSS 35(1)(b) is recorded in writing",
+   "level": "law",
+   "urgency": "early",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "BNSS 35(3), 35(1)(b)",
+     "kb": "BNSS:35"
+    },
+    {
+     "cite": "Arnesh Kumar v. State of Bihar (SC, 2014)"
+    },
+    {
+     "cite": "Satender Kumar Antil v. CBI (SC, January 2026): notice is the rule, arrest the exception"
+    }
+   ],
+   "when": "notice_35_3",
+   "done": [
+    "(?:૩૫|35)\\s*\\(\\s*(?:૩|3)\\s*\\)",
+    "નોટીસ.{0,30}(?:બજાવ|આપ)",
+    "notice of appearance",
+    "નોટી[સશ]\\s*(?:આધારે|મુજબ)"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "ARREST_SAFEGUARDS",
+   "title": "If the accused is arrested: tell the grounds, inform a relative and record it, arrest memo, medical examination, produce before a Magistrate within 24 hours",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "BNSS 47, 48, 53, 58",
+     "kb": "BNSS:47"
+    }
+   ],
+   "when": "arrest_relevant",
+   "done": [
+    "અરેસ્ટ\\s*મેમો",
+    "અટક\\s*(?:કરેલ|કરી|કર્યા)",
+    "arrest memo",
+    "(?:was |were )?arrested",
+    "જામીન\\s*(?:પર|ઉપર)\\s*:-"
+   ],
+   "show_if_done": true
+  },
+  {
+   "id": "CUSTODY_CLOCK",
+   "title": "Accused in custody: file the police report before the 60 or 90 day limit runs out",
+   "level": "law",
+   "urgency": "before_report",
+   "phase": "report",
+   "basis": [
+    {
+     "cite": "BNSS 187(3)",
+     "kb": "BNSS:187"
+    }
+   ],
+   "when": "custody_clock",
+   "done": []
+  },
+  {
+   "id": "ABSCONDER",
+   "title": "Trace the accused who ran away; if not found, seek a warrant and a proclamation; show them separately in the report",
+   "level": "law",
+   "urgency": "early",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "BNSS 84",
+     "kb": "BNSS:84"
+    }
+   ],
+   "when": "accused_absconding",
+   "done": [
+    "જાહેરનામુ.{0,20}(?:૮૪|84)",
+    "proclamation"
+   ]
+  },
+  {
+   "id": "PREVIOUS_RECORD",
+   "title": "Check the accused's previous record (CCTNS), including earlier offences of the same kind",
+   "level": "lead",
+   "urgency": "early",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "Practice: CCTNS; a second offence changes the punishment under some laws (for example Motor Vehicles Act 185)"
+    }
+   ],
+   "when": "accused_named",
+   "done": [
+    "(?:અગાઉ|પહેલા).{0,30}(?:ગુના|ગુન્હા)",
+    "previous (?:record|offence)"
+   ]
+  },
+  {
+   "id": "PHONE_RECORDS",
+   "title": "Get subscriber details, call records and tower locations for the phone numbers involved",
+   "level": "lead",
+   "urgency": "early",
+   "phase": "digital",
+   "basis": [
+    {
+     "cite": "BNSS 94 (order to produce documents and electronic communication)",
+     "kb": "BNSS:94"
+    }
+   ],
+   "when": "digital_evidence",
+   "done": [
+    "સી\\.?\\s?ડી\\.?\\s?આર",
+    "\\bCDR\\b",
+    "call (?:detail )?records"
+   ]
+  },
+  {
+   "id": "DIGITAL_PRESERVE",
+   "title": "Preserve the messages and app data: seize the phone or take screenshots with a certificate for electronic records",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "digital",
+   "basis": [
+    {
+     "cite": "BSA 63",
+     "kb": "BSA:63"
+    }
+   ],
+   "when": "digital_evidence",
+   "done": [
+    "સ્ક્રીન\\s*શોટ",
+    "screenshot",
+    "(?:મોબાઇલ|મોબાઈલ).{0,30}(?:કબ્જે|કબજે)"
+   ]
+  },
+  {
+   "id": "BANK_RECORDS",
+   "title": "Bank statements for the accounts and transfers named; consider freezing the money trail",
+   "level": "lead",
+   "urgency": "early",
+   "phase": "digital",
+   "basis": [
+    {
+     "cite": "BNSS 94",
+     "kb": "BNSS:94"
+    },
+    {
+     "cite": "BNSS 106 (seizure of property)",
+     "kb": "BNSS:106"
+    }
+   ],
+   "when": "financial_trail",
+   "done": [
+    "(?:બેંક|બેન્ક).{0,30}(?:સ્ટેટમેન્ટ|સ્ટેટમેંટ|ખાતાની વિગત)",
+    "bank statement"
+   ]
+  },
+  {
+   "id": "MONEYLENDER_LICENCE",
+   "title": "Ask the Registrar of Money-lenders whether the accused holds a licence",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "special",
+   "basis": [
+    {
+     "cite": "Gujarat Money-Lenders Act 2011"
+    }
+   ],
+   "when": "act_moneylenders",
+   "done": [
+    "(?:લાયસન્સ|લાઇસન્સ).{0,30}(?:નથી|ધરાવ)",
+    "money-?lender(?:'s)? licen[cs]e"
+   ]
+  },
+  {
+   "id": "ORDER_DISOBEYED",
+   "title": "Attach the order that was disobeyed, proof it was published, and the written complaint of the public servant: without it the court cannot take cognizance",
+   "level": "law",
+   "urgency": "before_report",
+   "phase": "report",
+   "basis": [
+    {
+     "cite": "BNS 223",
+     "kb": "BNS:223"
+    },
+    {
+     "cite": "BNSS 215(1)(a)",
+     "kb": "BNSS:215"
+    }
+   ],
+   "when": "disobedience_223",
+   "done": [
+    "જાહેરનામા?.{0,20}(?:નકલ|કોપી)",
+    "copy of the (?:order|notification)",
+    "જાહેરનામા\\s*નં.{0,120}બહાર\\s*પાડનાર"
+   ]
+  },
+  {
+   "id": "GROUP_ROLES",
+   "title": "Unlawful assembly: identify each member and what each did; collect bystanders' photos and videos",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "accused",
+   "basis": [
+    {
+     "cite": "BNS 189, 190",
+     "kb": "BNS:189"
+    }
+   ],
+   "when": "group_offence",
+   "done": []
+  },
+  {
+   "id": "WEAPON",
+   "title": "Recover the weapon; check its licence; send it to FSL or a ballistic expert; obtain the sanction to prosecute under the Arms Act",
+   "level": "law",
+   "urgency": "early",
+   "phase": "property",
+   "basis": [
+    {
+     "cite": "Arms Act 1959, 39 (sanction)"
+    },
+    {
+     "cite": "BSA 39",
+     "kb": "BSA:39"
+    }
+   ],
+   "when": "weapon_used",
+   "done": [
+    "(?:હથિયાર|પિસ્તોલ|પીસ્તોલ|છરી|છરો|પાઇપ|ધોકો|ધોકા).{0,30}(?:કબ્જે|કબજે|રીકવર|મળી આવેલ)",
+    "weapon (?:was )?(?:recovered|seized)"
+   ]
+  },
+  {
+   "id": "GAMBLING_RAID",
+   "title": "Raid: prior information entered in the station diary, warrant for a common gaming house, cash and instruments counted in the panchnama",
+   "level": "law",
+   "urgency": "immediate",
+   "phase": "special",
+   "basis": [
+    {
+     "cite": "Gujarat Prevention of Gambling Act 1887, 6"
+    }
+   ],
+   "when": "act_gambling",
+   "done": [
+    "બાતમી\\s*(?:હકીકત|હકિકત|મળેલ|મળી)",
+    "વોરંટ|warrant"
+   ]
+  },
+  {
+   "id": "COPYRIGHT_PROOF",
+   "title": "Rights holder's authorisation and an expert opinion that the goods are infringing; seizure by an officer of Sub-Inspector rank or above",
+   "level": "law",
+   "urgency": "early",
+   "phase": "special",
+   "basis": [
+    {
+     "cite": "Copyright Act 1957, 64"
+    }
+   ],
+   "when": "act_copyright",
+   "done": [
+    "(?:ઓથોરાઇઝેશન|ઓથોરીટી|અધિકૃત)",
+    "authori[sz]ation"
+   ]
+  },
+  {
+   "id": "PUBLIC_SERVANT_HURT",
+   "title": "Public servant hurt on duty: station diary entry proving the duty, and the officer's injury certificate",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "medical",
+   "basis": [
+    {
+     "cite": "BNS 121, 132",
+     "kb": "BNS:121"
+    }
+   ],
+   "when": "public_servant_hurt",
+   "done": [
+    "(?:સ્ટેશન\\s*ડાયરી|ડાયરી\\s*નોંધ)",
+    "station diary"
+   ]
+  },
+  {
+   "id": "DELAY_REASON",
+   "title": "The report came days after the offence: record why",
+   "level": "proof",
+   "urgency": "early",
+   "phase": "witnesses",
+   "basis": [
+    {
+     "cite": "Courts weigh unexplained delay in the FIR against the prosecution"
+    }
+   ],
+   "when": "delay_in_report",
+   "done": [
+    "(?:મોડ[ુું]|વિલંબ).{0,40}(?:કારણ|કેમ)",
+    "reason for (?:the )?delay"
+   ]
+  },
+  {
+   "id": "VICTIM_UPDATE",
+   "title": "Tell the victim or informant how the investigation is going within 90 days (SMS or e-mail is allowed)",
+   "level": "law",
+   "urgency": "before_report",
+   "phase": "report",
+   "basis": [
+    {
+     "cite": "BNSS 193(3)(ii)",
+     "kb": "BNSS:193"
+    }
+   ],
+   "when": "civilian_complainant",
+   "done": []
+  },
+  {
+   "id": "TWO_MONTHS",
+   "title": "Finish the investigation within two months of the information being recorded",
+   "level": "law",
+   "urgency": "before_report",
+   "phase": "report",
+   "basis": [
+    {
+     "cite": "BNSS 193(2)",
+     "kb": "BNSS:193"
+    }
+   ],
+   "when": "rape_offence",
+   "done": []
+  },
+  {
+   "id": "POLICE_REPORT",
+   "title": "Police report to the Magistrate with the statements and documents relied on",
+   "level": "law",
+   "urgency": "before_report",
+   "phase": "report",
+   "basis": [
+    {
+     "cite": "BNSS 193(3), 193(6)",
+     "kb": "BNSS:193"
+    }
+   ],
+   "when": true,
+   "done": [
+    "તહોમતનામુ|તહોમતનામું|ચાર્જશીટ|charge ?sheet"
+   ]
+  }
+ ]
+}

@@ -19,7 +19,7 @@ import regex
 
 from .rules import WORDS
 
-BRIEF_VERSION = 'brief-v4.1'
+BRIEF_VERSION = 'brief-v5.0'
 INTAKE_STATUSES = ('complaint', 'draft_fir', 'registered_fir', 'uncertain')
 GU_DIGITS = str.maketrans('૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९', '01234567890123456789')
 
@@ -1025,6 +1025,11 @@ def checklist(fields, sections):
     return list(dict.fromkeys(steps))
 
 
+def checklist_lines(investigation):
+    """The v5 checklist as plain lines: open steps first, then steps that may apply."""
+    return [i['title'] for i in investigation['items'] if i['status'] in ('open', 'possible')]
+
+
 def missing(fields):
     """Header facts the form should have but this document does not show."""
     wants = {'crime_number': 'Crime register number (ગુ.ર.નં.)', 'complainant': 'Complainant details',
@@ -1187,9 +1192,21 @@ def build_brief(text, filename, passages, tables, declared_status=None):
                         ' differs inside this document', 'detail': 'The document prints more than one ' + conflict['label'].lower() + '.',
                         'values': conflict['values'], 'passage': conflict['values'][0]['sources'][0]['passage']})
     reasons += intake_reasons(intake)
+    investigation = None
+    if kind != 'chargesheet':
+        # v5: the situation-aware checklist (spandan/checklist.py). The brief stores the offence profile, read once
+        # with the KB; the case view recomputes the checklist from every document of the case.
+        from .checklist import all_sections, evaluate as evaluate_checklist, offence_profile
+        cited, cited_from = all_sections(fields, text)
+        profile = {**offence_profile(cited, tables or {}), 'sections_from': cited_from}
+        investigation = evaluate_checklist([{'id': 'complaint', 'name': filename, 'kind': 'complaint', 'text': text}],
+                                           fields, cited, profile=profile)
     return {
         'version': BRIEF_VERSION, 'kind': fields['kind'], 'fields': fields, 'sections': sections,
-        'checklist': checklist(fields, sections) if kind != 'chargesheet' else [],
+        'checklist': checklist_lines(investigation) if investigation else [],
+        'checklist_v4': checklist(fields, sections) if kind != 'chargesheet' else [],
+        'offence_profile': investigation['offence'] if investigation else None,
+        'investigation': investigation,
         'missing': chargesheet_gaps(fields) if kind == 'chargesheet' else missing(fields) if kind == 'fir' else [],
         'passages': located,
         'skip': skip, 'consistency': checks,

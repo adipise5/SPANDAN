@@ -477,3 +477,22 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
   .facts-row, .reader-head, .reader-block { grid-template-columns: 1fr; gap: 8px; }
   .reader-head span:last-child { display: none; }
 }
+
+/* v5 investigation checklist */
+.checklist-v5 h4 { margin: 16px 0 6px; font-size: .92rem; }
+.checklist-v5 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.checklist-v5 .step > details { background: var(--white); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.checklist-v5 .step summary { cursor: pointer; line-height: 1.45; font-size: .9rem; }
+.checklist-v5 .step-body { padding: 6px 0 2px; font-size: .86rem; }
+.step-level { display: inline-block; min-width: 3.4em; text-align: center; padding: 1px 6px; border-radius: 4px; font-size: .74rem;
+  font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
+.step-level.level-law { color: #7a2e12; border-color: #e7c2b2; background: #fbf0ea; }
+.step-level.level-proof { color: #335470; border-color: #d5e1ec; background: #edf3f9; }
+.step-state { color: var(--muted); font-size: .8rem; }
+.step-possible > details { border-style: dashed; }
+.step-done, .step-why { color: var(--muted); }
+.step-why { margin: 4px 0; padding-left: 1.1rem; }
+.step-why q, .step-done q, .checklist-v5 dd q { font-size: .84rem; }
+.step-basis { font-size: .8rem; color: var(--muted); margin: 4px 0 8px; }
+.step-questions { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
+.step-question small { display: block; color: var(--muted); }

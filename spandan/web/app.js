@@ -696,6 +696,12 @@ content.addEventListener('submit', async event => {
       current.draft = false;
       await refresh(true);
       notify('Evidence extraction queued.');
+    } else if (type === 'checklist') {
+      await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(Object.fromEntries(data))});
+      current.draft = false;
+      await refresh(true);
+      notify('Checklist updated.');
     } else if (type === 'intake-status') {
       await request(form.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({status: data.get('status'), officer: data.get('officer'), previous_id: data.get('previous_id') || null})});

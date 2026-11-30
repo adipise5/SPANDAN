@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "definition": "Steps the investigating officer took, as recorded in the chargesheet's witness list (roles such as inquest panch, scene-visit panch, FSL officer, doctor giving the PM note, RTO inspection) and its notes (FIR sent to court, arrest memo, accused released on notice, absconders in red). Annotated from reading each chargesheet.",
+ "chargesheets": [
+  {
+   "id": "CS-A",
+   "file": "-chargsit-8.txt",
+   "offence": "fatal road accident (BNS 281, 125(a), 106(1); MVA 177, 184)",
+   "actions": [
+    "NOTICE_35_3",
+    "INQUEST_PM",
+    "INJURY_CERT",
+    "VEHICLE_INSPECTION",
+    "FORENSIC_176_3",
+    "VISIT_SCENE",
+    "STATEMENTS",
+    "MAG_REPORT"
+   ],
+   "split": "dev"
+  },
+  {
+   "id": "CS-B",
+   "file": "709 Charge sheet.txt",
+   "offence": "rash driving, caught (BNS 281)",
+   "actions": [
+    "NOTICE_35_3",
+    "VISIT_SCENE"
+   ],
+   "split": "test"
+  },
+  {
+   "id": "CS-C",
+   "file": "93-Charge sheet.txt",
+   "offence": "disobeying a notification (BNS 223)",
+   "actions": [
+    "ARREST_SAFEGUARDS",
+    "ORDER_DISOBEYED",
+    "STATEMENTS"
+   ],
+   "split": "dev"
+  },
+  {
+   "id": "CS-D",
+   "file": "0659-2025 CHARGESHEET.txt",
+   "offence": "motorcycle theft (BNS 303(2))",
+   "actions": [
+    "VISIT_SCENE",
+    "STATEMENTS"
+   ],
+   "split": "test"
+  },
+  {
+   "id": "CS-E",
+   "file": "CHARG SHEET - 86-2025.txt",
+   "offence": "jewellery theft from a bus (BNS 305(c), 54)",
+   "actions": [
+    "VISIT_SCENE",
+    "CCTV",
+    "SEIZURE",
+    "FORENSIC_176_3",
+    "ARREST_SAFEGUARDS",
+    "ABSCONDER",
+    "STATEMENTS",
+    "MAG_REPORT",
+    "TRACE_UNKNOWN"
+   ],
+   "split": "test"
+  }
+ ]
+}
