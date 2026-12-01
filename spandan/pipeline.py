@@ -54,7 +54,7 @@ GATES = {
 AUTOMATIC = {
     'brief': 'Rules read the form header, cite the KB for each section, build the checklist and skip form lines',
     'read_case': 'Model B reads the facts the rules could not settle, from the sentences that matter; checklist refines',
-    'route': 'next_gate() reads the case from SQLite: queued text first, then claims, then the earliest open gate',
+    'route': 'next_gate() reads the case from SQLite: brief, then the case reading, queued text, claims, then the earliest open gate',
     'translate': 'Model A identifies the language and translates each queued passage; rules check L0 and L1',
     'check_translation': 'Model B and the NLI model check every translated passage (L2, L3, second translation)',
     'extract_claims': 'Model A extracts quoted claims; model B and NLI verify them',
@@ -63,6 +63,13 @@ AUTOMATIC = {
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
+# What the officer is told when an action waits on an earlier step, in the words and tab names of the workspace.
+BLOCKED = {
+    'review_text': 'Some wording failed a check. Decide those sections on the Text tab first; then run this step.',
+    'review_claims': 'A few account details still need a decision. Decide them on the Accounts tab first; then run this step.',
+    'supervisory_review': 'The report is waiting for supervisory review.',
+    'court_follow_up': 'The report is approved; record court follow-up on the Court tab.',
+}
 MODEL_NODES = ['read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence']
 GRAPH_REVISION = 5  # bump when node names change, so old checkpoints are not resumed into missing nodes
 # Which officer gates may start which automatic action.
@@ -323,7 +330,9 @@ def read_case(state: CaseState, runtime: Runtime[Context]):
             ctx.worked(state['case_id'])
         try:
             if ctx.reader.advance(ctx.store, state['case_id']):
-                update['log'] = _log('read_case', read=1)
+                last = getattr(ctx.reader, 'last', None) or {}
+                answered = sum(r.get('answer') in ('yes', 'no') for r in (last.get('facts') or {}).values())
+                update['log'] = _log('read_case', asked=len(last.get('asked') or []), answered=answered)
         except Exception as error:
             LOGGER.error('Case reading failed internally (%s).', type(error).__name__)
     return update
@@ -414,7 +423,7 @@ def _gate(name):
             return Command(goto='route', update={'stage': name})
         if action not in ALLOWED.get(name, ()):
             refused = {'request_id': decision.get('id'), 'error': {
-                'status': 409, 'detail': f'Finish "{GATES[name]}" before running this step.'}}
+                'status': 409, 'detail': BLOCKED.get(name, f'Finish "{GATES[name]}" before running this step.')}}
             return Command(goto='route', update={'stage': name, 'outcome': refused})
         return Command(goto=ACTIONS[action], update={'stage': name, 'request': decision,
                                                       'log': _log(name, action=action, by=decision.get('officer'))})
@@ -700,12 +709,12 @@ STEPS = {
               'others that disagree with the rules become a question with the quoted sentence.'),
     ],
     'route': [
-        _step('Read the case', ['data'], 'pipeline:case_summary',
-              'Counts what is open in SQLite: queued or translated text, queued claims, open reviews, FIR, plan, '
+        _step('Count open work', ['data'], 'pipeline:case_summary',
+              'Counts what is open in SQLite: brief, case reading, queued or translated text, queued claims, open reviews, FIR, plan, '
               'report and review state.'),
         _step('Pick the next node', ['rules'], 'pipeline:route',
-              'Queued text goes to Translate, translated text to Check translation, queued claims to Extract '
-              'claims; otherwise the earliest officer gate that still has open work.'),
+              'No brief goes to Case brief, a changed case file to Read the case, queued text to Translate, translated '
+              'text to Check translation, queued claims to Extract claims; otherwise the earliest officer gate with open work.'),
     ],
     'translate': [
         _step('Identify language', ['rules', 'model_a'], 'validation:_script_language',

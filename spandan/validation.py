@@ -273,6 +273,11 @@ def _locate(folded, quote):
     return keep[at], keep[at + len(target) - 1] + 1
 
 
+FORM_LABEL = regex.compile(r'\s*(?:brief\s+(?:facts|details|description)(?:\s+of\s+the\s+(?:case|offence|incident))?|'
+                           r'summary|short\s+(?:facts|details|description)|facts\s+in\s+brief|in\s+brief)\s*[:\-–]+',
+                           regex.I)
+
+
 def _coverage(text, frames):
     """Which parts of the English no quoted statement accounts for. Returns (ok, uncovered phrases)."""
     compact = _compact(text)
@@ -288,6 +293,10 @@ def _coverage(text, frames):
         covered.update(range(*span))
     heading = len(_compact('\n'.join(_heading_lines(text))))
     covered.update(range(heading))
+    # v6: the FIR form's label for the brief facts (ટુંકી વિગત :-) comes back as "Summary:" or "Brief facts:". A label
+    # with its colon states nothing, so it needs no statement of its own.
+    if label := FORM_LABEL.match(compact):
+        covered.update(range(label.end()))
     closing = _closing_lines(text)
     if closing:
         covered.update(range(len(compact) - len(_compact('\n'.join(closing))), len(compact)))

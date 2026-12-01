@@ -366,7 +366,9 @@ class Store:
                     occurred = ((fields.get('occurred') or {}).get('value') or {}).get('dates') or []
                     person = (fields.get('complainant') or {}).get('value') or {}
                     station = fields.get('police_station') or {}
-                    offence = next((s.get('offence') for s in brief.get('sections') or [] if s.get('offence')), None)
+                    # Only a schedule's short offence name ("Theft"); a statute heading is too long and too broad here.
+                    offence = next((s.get('offence') for s in brief.get('sections') or []
+                                    if s.get('offence') and 'punishment' in s), None)
                     case['brief'] = {'title': (fields.get('crime_number') or {}).get('value'),
                                      'kind_label': kinds.get(brief['kind'], brief['kind']),
                                      'sections': [s['label'] for s in brief['sections']][:6],

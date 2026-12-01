@@ -317,8 +317,11 @@ def verify_source_facts(facts, units_by_id):
         source = unit['source']
         located = locate(source, fact['quote'])
         if located is None and unit.get('english') is not None:
-            # The verifier receives the original passage for a cross-language comparison.
-            fact.setdefault('verification', {})['source_verified'] = False
+            # The verifier receives the original passage for a cross-language comparison. v6: when that independent
+            # comparison already passed (a second run over the reconciled facts), it stands; it is not reset here.
+            v = fact.setdefault('verification', {})
+            if not (v.get('method') == 'model_b' and v.get('independent') and v.get('source_verified')):
+                v['source_verified'] = False
             continue
         original_span = source[located[0]:located[1]] if located else source
         failed = [item['name'] for item in protective_checks(original_span, fact['value'])

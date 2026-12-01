@@ -1282,8 +1282,8 @@
   "actions_taken": 24,
   "v5_extra_steps_by_level": {
    "law": 20,
-   "proof": 6,
-   "lead": 2
+   "proof": 8,
+   "lead": 4
   },
   "completion_detection": {
    "tp": 11,
@@ -1316,6 +1316,7 @@
      "ACCIDENT_REPORT",
      "CCTV",
      "FIR_COPY",
+     "IDENTIFICATION",
      "INJURY_CERT",
      "INQUEST_PM",
      "LICENCE_RC",
@@ -1323,6 +1324,7 @@
      "SEIZURE",
      "SEIZURE_VIDEO",
      "STATEMENTS",
+     "TRACE_UNKNOWN",
      "VEHICLE_INSPECTION",
      "VICTIM_UPDATE",
      "VISIT_SCENE"
@@ -1362,11 +1364,13 @@
     ],
     "v5_proposed": [
      "ARREST_SAFEGUARDS",
+     "CCTV",
      "FIR_COPY",
      "LICENCE_RC",
      "MAG_REPORT",
      "NOTICE_35_3",
      "STATEMENTS",
+     "TRACE_UNKNOWN",
      "VICTIM_UPDATE",
      "VISIT_SCENE"
     ],
@@ -1590,9 +1594,9 @@
    "max": 1
   },
   "ms": {
-   "mean": 6.7149,
-   "median": 5.3613,
-   "max": 17.3057
+   "mean": 8.0068,
+   "median": 6.2425,
+   "max": 18.3296
   }
  },
  "per_document": {

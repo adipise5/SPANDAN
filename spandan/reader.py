@@ -386,4 +386,5 @@ class CaseReader:
         record['calls'] = len(trace)
         with store.connection() as conn:
             save(conn, case_id, 'situation_reading', record)
+        self.last = record
         return 1

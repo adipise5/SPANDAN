@@ -128,7 +128,10 @@ async function refresh(force = false) {
         evidence: await request('/api/cases/' + key + '/evidence').catch(() => null)} :
       view === 'documents' ? {documents: await request('/api/cases/' + key + '/documents')} : await request(url);
     if (view === 'investigation') data.updates = await request(url + '/updates');
-    if (view === 'guidance') data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
+    if (view === 'guidance') {
+      data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
+      data.pipeline = await request('/api/cases/' + key + '/pipeline').catch(() => null);  // an earlier step may block
+    }
     // The complaint text names the brief field each form line was read into (statements have no brief).
     if (view === 'case' && !data.parent_case) data.brief = await request('/api/cases/' + key + '/brief').catch(() => null);
     if (view === 'overview') {
@@ -277,6 +280,7 @@ function dashboard(cases, isNew) {
   const rows = ordered.map(item => {
     const brief = item.brief || {};
     const title = item.case_ref || brief.who || brief.title || prettyFile(item.filename);
+    caseTitles[item.id] = title;
     const facts = [brief.kind_label, brief.offence, (brief.sections || []).join(', '), brief.station, brief.occurred].filter(Boolean).join(' · ');
     const waiting = item.review ? item.review + (item.review === 1 ? ' section to decide' : ' sections to decide') : '';
     const meta = [brief.who || brief.title ? item.filename : '', timestamp(item.received_at), waiting].filter(Boolean).join(' · ');
@@ -309,8 +313,9 @@ function caseView(doc) {
   const selected = visible.find(p => p.id === current.passage) || visible.find(needsIntake) || visible[0];
   const base = '/api/cases/' + safe(doc.id);
   const who = personName(doc.brief?.fields?.complainant);
+  caseTitles[doc.id] = doc.case_ref || who || prettyFile(doc.filename);
   return '<div class="heading"><div><h1>' +
-    safe(doc.case_ref || who || prettyFile(doc.filename)) + '</h1><p>' +
+    safe(caseTitles[doc.id]) + '</h1><p>' +
     safe(review ? review + (review === 1 ? ' section needs a decision' : ' sections need a decision') :
       doc.mode === 'live' ? 'The person can be asked now' : 'Follow up with the person later') + '</p></div>' +
     '<details class="fold page-tools"><summary>File and downloads</summary><div class="actions">' +
@@ -470,6 +475,8 @@ function problemView(p, result, attempt) {
   }).join('') + '</div>' : '';
   return '<div class="notice problem"><strong>What failed</strong>' +
     (reasons.length ? '<ul>' + reasons.map(r => '<li>' + safe(r) + '</li>').join('') + '</ul>' : '') +
+    // The checker's own words name the exact phrase; the plain label above only names the kind of check.
+    (result?.reason && !reasons.includes(result.reason) ? '<p>' + safe(result.reason) + '</p>' : '') +
     (unsafe ? '<p>An English draft added something that is not in the original. Leave the section open, or correct the original only if the page itself is wrong. The case will not use a draft that fails again.</p>' :
       versions.length ? '<p>Read the original. If one English draft says the same thing, send it back through the checks. It is not used until those checks pass.</p>' : '') +
     '</div>' + pick;
@@ -540,6 +547,11 @@ content.addEventListener('input', event => {
 
 function syncReviewForm(form) {
   const action = form.elements.action.value;
+  // Confirming the words as they stand needs no written reason: the confirmation is the reason. Any other choice does.
+  if (form.dataset.form === 'decision' && form.elements.reason) {
+    form.elements.reason.required = action !== 'confirm';
+    form.elements.reason.placeholder = action === 'confirm' ? 'Optional' : '';
+  }
   for (const group of form.querySelectorAll('[data-actions]')) {
     group.hidden = !group.dataset.actions.split(' ').includes(action);
     for (const control of group.querySelectorAll('input, select, textarea')) control.disabled = group.hidden;
@@ -557,6 +569,16 @@ function prepareReviewForms() {
 }
 
 content.addEventListener('change', event => {
+  const upload = event.target.closest('form[data-form="upload"]');
+  if (upload && event.target.type === 'file') {
+    // Several files open one case each: say so on the button, and number a typed case reference per file.
+    const count = event.target.files.length;
+    upload.querySelector('button[type=submit]').innerHTML = count > 1
+      ? 'Open ' + count + ' cases <span aria-hidden="true">→</span>' : 'Check complaint <span aria-hidden="true">→</span>';
+    upload.elements.case_ref.placeholder = count > 1 ? 'Optional; numbered 1, 2, 3… for each file'
+      : 'Optional, for example a station diary number';
+    return;
+  }
   const form = event.target.closest('form[data-form="review"], form[data-form="decision"]');
   if (!form) return;
   if (event.target.name === 'action' && form.dataset.recommendReason && form.elements.reason) {
@@ -644,10 +666,11 @@ content.addEventListener('submit', async event => {
   event.preventDefault();
   const officer = form.querySelector('input[name="officer"]:not([type=hidden])');
   if (officer?.value) try { localStorage.setItem('spandan-officer', officer.value); } catch { /* storage blocked */ }
-  const submit = form.querySelector('button[type=submit]');
+  // A form with several answer buttons (yes / no) sends the one that was clicked.
+  const submit = event.submitter?.name ? event.submitter : form.querySelector('button[type=submit]');
   const errorOutput = form.querySelector('.form-error');
   const type = form.dataset.form;
-  const data = new FormData(form);
+  const data = new FormData(form, event.submitter?.name ? event.submitter : null);
   if (data.get('statement_date') === '') data.delete('statement_date');
   if (data.get('document_status') === '') data.delete('document_status');
   const originalButton = submit.innerHTML;
@@ -724,10 +747,11 @@ content.addEventListener('submit', async event => {
       const files = [...form.querySelector('input[type=file]').files];
       let made = 0;
       const failed = [];
-      for (const file of files) {
+      const ref = (form.elements.case_ref.value || '').trim();
+      for (const [index, file] of files.entries()) {
         const one = new FormData(form);
         one.set('file', file);
-        one.set('case_ref', '');
+        one.set('case_ref', ref ? (ref + ' · ' + (index + 1)).slice(0, 100) : '');
         one.delete('statement_date');
         if (one.get('document_status') === '') one.delete('document_status');
         submit.textContent = 'Reading ' + (made + failed.length + 1) + ' of ' + files.length + '…';
@@ -758,6 +782,7 @@ content.addEventListener('submit', async event => {
         body.version = form.dataset.version;
         body.target = form.dataset.target;
         for (const field of ['field', 'value', 'other']) body[field] = body[field] || null;
+        if (body.action === 'confirm' && !(body.reason || '').trim()) body.reason = 'The officer read the quoted words; they support this detail.';
         if (body.action === 'correct' && body.also_field) body.also = {[body.also_field]: body.also_value || ''};
         delete body.also_field;
         delete body.also_value;

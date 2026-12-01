@@ -99,8 +99,14 @@ function guidanceView(data, id) {
   const analysisIntro = suggested.length ?
     '<p>The app checks the sections ticked below and searches the legal knowledge base for others that fit the checked facts. You confirm each suggestion. Nothing is added to the FIR without you.</p>' :
     '<p>No section was read from the form. The app will suggest sections from the checked facts. You confirm each suggestion. Nothing is added to the FIR without you.</p>';
+  // Say before the officer fills the form that an earlier step must finish first, with the tab that holds it.
+  const blockedBy = {review_text: ['Some wording failed a check. Decide those sections first; the section check uses only checked text.', 'case', 'Open the Text tab'],
+    review_claims: ['A few account details still need a decision. Decide them first; the section check uses only checked facts.', 'graph', 'Open the Accounts tab']}
+    [data.pipeline?.waiting && data.pipeline?.stage];
+  const blockedNote = blockedBy && !data.registration ? '<div class="notice"><p>' + safe(blockedBy[0]) + '</p>' +
+    '<a class="button secondary" href="#' + blockedBy[1] + '/' + safe(id) + '">' + safe(blockedBy[2]) + '</a></div>' : '';
   const analysisForm = card(data.registration ? 'Review new evidence' : 'Check applicable sections',
-    analysisIntro +
+    blockedNote + analysisIntro +
     guidanceForm(base, 'analyze', 'Check sections', sectionChoices +
       (special.length ? '<p class="hint">Special laws on the form (' + safe(special.map(s => s.label).join(', ')) +
         ') are listed in the case brief with their checklists; this check covers BNS sections.</p>' : '') +
@@ -116,7 +122,14 @@ function guidanceView(data, id) {
     '<details class="fold"><summary>Run section checks again</summary>' + analysisForm + '</details>' : analysisForm;
   if (run) {
     const gate = run.law_gate;
-    const notes = [...(run.questions || []), ...run.special_laws.map(item =>
+    const relevance = f => f.relevance || (citedOnForm(data.brief, f) ? 'cited' :
+      ['possible', 'possible_with_inference'].includes(f.outcome) ? 'supported' : 'weak_trace');
+    const grouped = {cited: [], supported: [], weak_trace: []};
+    run.findings.forEach(f => grouped[relevance(f)].push(f));
+    // v6: questions that only a weak search hit raised are not asked: they belong to sections nobody suggested.
+    const strongQuestions = new Set([...grouped.cited, ...grouped.supported].flatMap(f => f.questions || []));
+    const weakQuestions = new Set(grouped.weak_trace.flatMap(f => f.questions || []));
+    const notes = [...(run.questions || []).filter(q => strongQuestions.has(q) || !weakQuestions.has(q)), ...run.special_laws.map(item =>
       'Special law signal: ' + item.rule.law + ' · ' + citations(item.rule))];
     output += '<details class="fold"' + (gate.status !== 'in_scope' || notes.length ? ' open' : '') +
       '><summary>Questions and legal checks</summary>' + card('Applicability and questions',
@@ -154,10 +167,6 @@ function guidanceView(data, id) {
     };
     // Cited provisions and candidates the checked evidence supports are shown apart from a weak retrieval trace, so a
     // search hit is not read as legal relevance. Analyses saved before the grouping existed are grouped by outcome.
-    const relevance = f => f.relevance || (citedOnForm(data.brief, f) ? 'cited' :
-      ['possible', 'possible_with_inference'].includes(f.outcome) ? 'supported' : 'weak_trace');
-    const grouped = {cited: [], supported: [], weak_trace: []};
-    run.findings.forEach(f => grouped[relevance(f)].push(f));
     const traceNote = f => {
       const row = (run.section_relevance?.weak_trace || []).find(item => item.provision === f.provision.id);
       return row ? '<p class="hint">Retrieval score ' + safe(row.retrieval_score) + (row.retrieval_rank ? ' · rank ' + safe(row.retrieval_rank) : '') +
@@ -193,7 +202,10 @@ function guidanceView(data, id) {
     if (officer && freshRun && gate.status === 'in_scope' && !data.registration) {
       const selected = data.review?.accepted || [];
       const decisions = '<div class="section-decisions"><p class="hint">Sections the checks support are pre-selected. ' +
-        'To use a section the checks could not settle, choose Use and give your reason.</p>' + run.findings.map(f => {
+        'To use a section the checks could not settle, choose Use and give your reason.</p>' + decisionRows([...grouped.cited, ...grouped.supported]) +
+        (grouped.weak_trace.length ? '<details class="fold"><summary>Sections search surfaced (' + grouped.weak_trace.length +
+          ') · not suggestions, left undecided</summary>' + decisionRows(grouped.weak_trace) + '</details>' : '') + '</div>';
+      function decisionRows(findings) { return findings.map(f => {
         const key = safe(f.provision.id);
         const allowed = ['possible', 'possible_with_inference'].includes(f.outcome);
         // v3: show the saved review's choice and reason, so saving the FIR fields again keeps the section decisions.
@@ -210,7 +222,7 @@ function guidanceView(data, id) {
             (value === choice ? ' checked' : '') + '> ' + text + '</label>').join('') +
           '</div><input name="why:' + key + '" maxlength="1500" value="' + safe(reason) + '" placeholder="' +
           (allowed ? 'Reason (needed if you reject)' : 'Reason (needed to use or reject)') + '"></div>';
-      }).join('') + '</div>';
+      }).join(''); }
       const imported = Boolean(data.imported_fir);
       // The information-received time comes from the form's police receipt field only. When the form has none, the
       // officer enters it from the station record and it is recorded as officer-entered.

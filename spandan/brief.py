@@ -630,8 +630,8 @@ FORM_WORDS = regex.compile(r'(?<![' + GU + r'])(?:'
     r'દા\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ત\.?\s*ક(?:રનાર|\.)?\s*(?:અ(?:ધિ)?\.?)?|ટુ[ંક]*[ીિ]?\s*વિગત|'
     r'ફર[ીિ]યાદી|આરોપી(?:ઓ)?|સુચીપત્ર|પોલીસ\s*સ્ટેશન|પો\.?\s*સ્ટે\.?|ઉ\.?\s*વ\.?|બ\.?\s*નં\.?|મો\.?\s*નં\.?|રહે\.?|'
     r'ધંધો|નોકરી|જાતે|સ/ઓ|ઉર્ફે|તા\.|જી\.|કલમ|ક\.|મુજબ|તથા|વિગેરે|એક્ટ|એક્ટ\.?|કલાક|વાગે|વાગ્યે|વાગ્યાના|ના|ની|નો|'
-    r'મોજે|(?:પુ|પૂ|પ|ઉ|દ)\.?\s*કી\.?\s*મી\.?\s*[\-–]*\s*\d+|કિ\.?\s*મી\.?|કી\.?\s*મી\.?|બીટ|દિશાએ|પ\.|પુ\.|ઉ\.|દ\.|પૂ\.|અ\.?\s*હે\.?\s*કો\.?|પો\.?\s*કો\.?|હે\.?\s*કો\.?|એ\.?\s*એસ\.?\s*આઇ\.?|'
-    r'પી\.?\s*એસ\.?\s*આઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|ચોર|'
+    r'મોજે|(?:પુ|પૂ|પ|ઉ|દ)\.?\s*ક[ીિ]\.?\s*મી\.?\s*[\-–]*\s*\d+|કિ\.?\s*મી\.?|કી\.?\s*મી\.?|બીટ|દિશાએ|પ\.|પુ\.|ઉ\.|દ\.|પૂ\.|અ\.?\s*હે\.?\s*કો\.?|પો\.?\s*કો\.?|હે\.?\s*કો\.?|એ\.?\s*એસ\.?\s*આઇ\.?|'
+    r'પી\.?\s*એસ\.?\s*આઇ\.?|પો\.?\s*સ\.?\s*ઇ\.?|પી\.?\s*આઇ\.?|પી\.?\s*એસ\.?\s*ઓ\.?|લો\.?\s*ર\.?|આ\.?\s*પો\.?\s*કો\.?|શ્રી|અજાણ્ય[ોાી]|ઇસમ|ચોર|'
     r'સાંજના|સવારના|દરમ્યાન|વાગ્યા|થી|નામઠામ|ખબર|નથી|કોઈ|કોઇ|'
     r'વોન્ટેડ|નાસી\s*ગયેલ|નાશી\s*ગયેલ|પકડાયેલ|બી\.?\s*એન\.?\s*એસ\.?|ઇ\.?\s*પી\.?\s*કો\.?|એમ\.?\s*વી\.?|પ્રોહ[ીિ]\S*|'
     r'જુગાર\s*[ધઘ]ારા|ગુજરાત|મોબાઇલ|મોબાઈલ|નંબર|નં\.?|રજી\.?|ગામ|તાલુકો|જિલ્લો|જીલ્લો)(?![' + GU + r'])')
@@ -659,6 +659,9 @@ def residual(body, fields, start=None, end=None):
         offset = field.get('start')
         return start is None or offset is not None and start < field.get('end', offset + 1) and offset < end
 
+    station = (fields.get('police_station') or {}).get('value')
+    if isinstance(station, str):
+        known.add(station)  # the station is named again after officers' ranks ("નોકરી રામપુર પોલીસ સ્ટેશન")
     for key, field in fields.items():
         if isinstance(field, dict) and 'value' in field and local(field):
             known.update(_value_strings(field['value']))
@@ -986,7 +989,9 @@ def resolve_sections(sections, tables, offence_date=None):
         elif prov := provisions.get(key):
             first = regex.sub(r'\d*\[|\]', '', prov['text'].split('\n')[0])  # drop amendment footnote brackets
             first = _clean(regex.sub(r'^\s*\d+[A-Z]?\.\s*', '', first))
-            row.update(offence=f'Section {item["section"]}: ' + first[:140] + ('…' if len(first) > 140 else ''),
+            # The section's heading names the offence; the first line of the text is only a fallback.
+            title = _clean(prov.get('title') or '')
+            row.update(offence=title or f'Section {item["section"]}: ' + first[:140] + ('…' if len(first) > 140 else ''),
                        kb_id=prov['id'])
         row['elements'] = [{'element': e['element'], 'evidence': e.get('evidence_hint'),
                             'ask': e.get('question_if_missing')}

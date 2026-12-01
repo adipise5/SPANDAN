@@ -503,8 +503,23 @@ wording it raises fact recall (0.61 → 0.94) but at precision 0.73, which costs
 saves. v6 therefore ships the reader in the safe mode (only facts the rules left unknown, trusted answers only) and
 keeps the stronger mode one setting away, to be switched on when a larger model passes the same benchmark.
 
+**5. Fixes from using the app end to end** (fictional demo cases, local models; `tests/test_v6_ui_fixes.py`):
+
+| Found | Fix |
+|---|---|
+| English phrases matched inside words: "mob" in *mobile*, "rape" in *scraped*; a phone snatching read as a crowd and a sexual offence | Word boundaries on the English phrases |
+| "No accused is named" did not bring the unknown-offender steps (trace, CCTV) | Derived: nobody named means an offender is unidentified |
+| Header lines the brief had fully read (date and place, officers) still went to translation, failed on the form abbreviations and waited for the officer | The station name, a direction before the distance and PSI are form words; these lines skip the models |
+| The brief facts' label came back as "Summary:" and failed the English check every time | A leading label needs no statement |
+| Translated facts passed the independent check, then a second pass reset them; the FIR draft then refused with no accepted fact | The independent cross-language check stands; the error says where to confirm facts |
+| A timeline that only knew the day replaced the form's offence time in the FIR draft | The form's date and time win over a whole-day timeline |
+| Section review asked Use/Reject on weak search hits (theft, cheating on a drunk-driving FIR) and 19 questions | Only cited and supported sections are decided; weak hits stay folded, undecided |
+| Checklist questions needed name, dropdown, save | Yes / No buttons that save; still nothing pre-selected |
+| Smaller: several-file upload dropped the case reference; one case had three titles; "Left open" items counted as waiting; an action blocked by an earlier step said so only after submit | Fixed in place |
+
 ### Checked
 
-- 238 tests pass (`python -m unittest discover -s tests`), including `test_reader_v6.py` and `test_no_real_text.py`.
+- All tests pass (`python -m unittest discover -s tests`), including `test_reader_v6.py`, `test_v6_ui_fixes.py` and
+  `test_no_real_text.py`. The benchmark rerun after the fixes gives the same headline numbers.
 - Live against local Ollama on fictional FIRs: cases with no unknown fact need no model call; a fictional missing
   girl's age was misread by qwen3:4b and correctly stayed a question.

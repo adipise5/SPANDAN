@@ -170,32 +170,32 @@ GOLD_FEATURES = list(FEATURES)
 C = regex.compile
 CUES = {
     'unknown': C(r'અજાણ્ય[ાોીે]\s*(?:ચોર\s*)?(?:ઇસમ|ઈસમ|માણસ|આરોપી|શખ્સ|કાર|વાહન|ઇસમો|ચાર|બે|ત્રણ)|unknown (?:person|accused|thief|driver)', regex.I),
-    'mob': C(r'ટોળ[ાુંુ]|એકસંપ|મળતીયા|crowd|mob', regex.I),
+    'mob': C(r'ટોળ[ાુંુ]|એકસંપ|મળતીયા|\bcrowd\b|\bmob\b', regex.I),
     'caught': C(r'પકડા(?:ઇ|ઈ|ય|યેલ)|પકડી\s*પાડ|અટક\s*કર(?:ેલ|ી)|ઝડપી\s*પાડ|\bcaught\b|\barrested\b', regex.I),
     'fled': C(r'ના[સશ]ી\s*(?:ગયેલ|જઇ|જઈ|છૂટ|છુટ)|ભાગી\s*(?:ગયેલ|જઇ|જઈ)|વોન્ટેડ|હાજર\s*(?:મળી\s*આવેલ|મળેલ)\s*ન|absconding|\bwanted\b', regex.I),
     'many': C(r'આરોપીઓ|accused persons', regex.I),
     'injury': C(NOT_GU + r'(?:ઇજા|ઈજા)|લોહી(?:ની)?\s*(?:ફુટ|નીકળ|નિકળ)|ફ્રેક્ચર|ફેક્ચર|ટાંકા|injur|bleed|wound', regex.I),
     'no_injury': C(r'(?:ઇજા|ઈજા)\s*(?:થયેલ|થઇ|થઈ)?\s*(?:નથી|ન\s*હોય)|no injur', regex.I),
     'death': C(r'મરણ\s*(?:ગયેલ|જનાર|પામેલ|થયેલ)|મરણ\s*ગયેલાનુ|મૃત્યુ|મોત\s*(?:નીપજ|થયેલ|થયું)|લાશ|મૃતદેહ|\bdied\b|\bdeath\b|dead body', regex.I),
-    'sexual': C(r'છેડતી|છેડછાડ|બળાત્કાર|દુષ્કર્મ|શારીરિક\s*અડપલા|બથ\s*ભર|molest|rape|sexual', regex.I),
+    'sexual': C(r'છેડતી|છેડછાડ|બળાત્કાર|દુષ્કર્મ|શારીરિક\s*અડપલા|બથ\s*ભર|molest|\brape|\bsexual', regex.I),
     'girl': C(r'દ[િી]કરી|ડો/ઓ|પુત્રી|બહેન|\bgirl\b|daughter', regex.I),
     'minor_word': C(r'સગીર|નાબાલિગ|\bminor\b|\bchild\b', regex.I),
     'age': C(r'ઉ\.?\s*વ\.?\s*[-.:]*\s*(\d{1,2})(?!\d)'),
-    'missing': C(r'ગુમ\s*(?:થયેલ|થઇ|થઈ|થયા)|અપહરણ|ભાળ\s*મળ|ભગાડી|લલચાવી|ફોસલાવી|kidnap|missing', regex.I),
+    'missing': C(r'ગુમ\s*(?:થયેલ|થઇ|થઈ|થયા)|અપહરણ|ભાળ\s*મળ|ભગાડી|લલચાવી|ફોસલાવી|kidnap|\bmissing\b', regex.I),
     'guardianship': C(r'વાલીપણા'),
     'vehicle': C(r'મો\.?\s*સા\b|મો\.\s*સા|મોટર\s*સાય[કક]લ|એ[ક]?ટ[ીિ]વા|એક્ટ[ીિ]વા|સ્પ્લે[ન]?[ડન]ર|સ્પેન્ડર|ટુ\s*વ્હ[ીિ]લર|આઇસર|આયશર|ડમ્પર|ટ્રક|રીક્ષા|રિક્ષા|બાઇક|બોલેરો|કાર\s*ચાલક|વાહન\s*(?:નં|નંબર|ચાલક)|ગાડી\s*(?:નં|નંબર)|મોટરસાયકલ|motor\s*cycle|vehicle no|\bcar\b|\btruck\b', regex.I),
     'vehicle_act': C(r'ચલાવ|ચોરી|ટ[ક]્?કર|ટકકર|અકસ્માત|એ[ક]્?સીડન્ટ|એકસીડન્ટ|drove|driving|stole|accident', regex.I),
     'theft': C(r'ચોરી|લ[ુૂ]ંટ|ઉઘરાણી|પડાવી|છેતર|ઠગાઇ|ઠગાઈ|\btheft\b|stole|robb', regex.I),
     'seized': C(r'(?:મુદ્દામાલ|મુદામાલ)\s*(?:સાથે|કબ્જે|કબજે|જપ્ત)|(?:કબ્જે|કબજે|જપ્ત)\s*કર|ડીટેન|ડિટેન|\bseized\b', regex.I),
     'weapon': C(r'હથિયાર|છરી|છરો|તલવાર|પ[િી]સ્તોલ|ર[ીિ]વોલ્વર|તમંચો|ધારીય|ચપ્પુ|પાઇપ|ધોકા|ધોકો|સળીયા|લાકડી|પ[થત]્થર|knife|pistol|sword|\brod\b|weapon', regex.I),
-    'digital': C(r'વો[ટ]?[્]?સ[્]?એપ|વોટ્સએપ|whats\s*app|મેસેજ|એપ્લ[ીિ]કેશન|ઓનલાઇન|ઓનલાઈન|સોશ[્ય]?[િી]?યલ|ઇન્સ્ટાગ્રામ|ફેસબુક|યુ\.?પી\.?આઇ|\bUPI\b|મોબાઇલ\s*ફોન\s*નંગ|(?:મોબાઇલ|મોબાઈલ)(?:ની|નો)?\s*(?:ચોરી|લ[ુૂ]ંટ)|(?:મોબાઇલ|મોબાઈલ)\s*કિ\.?\s*રૂ|online|message', regex.I),
+    'digital': C(r'વો[ટ]?[્]?સ[્]?એપ|વોટ્સએપ|whats\s*app|મેસેજ|એપ્લ[ીિ]કેશન|ઓનલાઇન|ઓનલાઈન|સોશ[્ય]?[િી]?યલ|ઇન્સ્ટાગ્રામ|ફેસબુક|યુ\.?પી\.?આઇ|\bUPI\b|મોબાઇલ\s*ફોન\s*નંગ|(?:મોબાઇલ|મોબાઈલ)(?:ની|નો)?\s*(?:ચોરી|લ[ુૂ]ંટ)|(?:મોબાઇલ|મોબાઈલ)\s*કિ\.?\s*રૂ|\bonline\b|\bmessage', regex.I),
     'money': C(r'એકાઉન્ટ|બેં[ક]|બેન્ક|ચેકો|ચેક\s*(?:લખ|આપ|નં)|ઓનલાઇન|ઓનલાઈન|ટ્રાન્સફર|યુ\.?પી\.?આઇ|\bUPI\b|ગીરો\s*ખત|\baccount\b|\bbank\b|cheque', regex.I),
     'alcohol': C(r'પ[ીિ]ધેલ|કેફ[ીિ]|નશા|નશો|દારૂ|liquor|alcohol|drunk', regex.I),
     'public': C(r'રોડ|રસ્તા|હાઇવે|હાઈવે|સર્કલ|ચોકડી|મોલ|બજાર|સ્ટેન્ડ|પેટ્રોલ\s*પંપ|શો\s*-?\s*રૂમ|જાહેરમા|જાહેર\s*(?:જગ્યા|રસ્તા|સ્થળ)|ખુલ્લી\s*જગ્યા|ગેટ\s*પાસે|પાર્ક[િી]ં?ગ|\broad\b|highway|market|public place', regex.I),
     'address': C(r'(?:રહે|રહેવાસી|સરનામ[ુું]|મુળ\s*રહે|હાલ\s*રહે)[\s.:\-]*[^\n]{0,90}'),
     'police_style': C(r'શ્ર[ીિ]\s*સ\.?\s*ત|સ\.\s*ત\.?\s*(?:ફર|આ\.?\s*પો|અ\.?\s*પો|અ\.?\s*હે|પો)|સરકાર\s*તરફે|(?:પેટ્રોલ[ીિ]ંગ|પેટ્રોલીગ|વાહન\s*ચેક[ીિ]ંગ|ડ્રાઇવ\s*રાખેલ|ટ્રાફ[ીિ]ક\s*કામગીરી|ખાનગી\s*રાહે\s*બાતમી|ખાનગીરાહેબાતમી)'),
     'accident': C(r'અકસ્માત|એ[ક]્?સીડન્ટ|એકસીડન્ટ|ટ[ક]્?કર|ટકકર|અથડા|accident|collision', regex.I),
-    'left_scene': C(r'(?:ના[સશ]ી|ભાગી)\s*(?:જઈ|જઇ|ગયેલ)|(?:લઈ|લઇ)\s*જતો\s*રહેલ|ફરાર|fled|ran away', regex.I),
+    'left_scene': C(r'(?:ના[સશ]ી|ભાગી)\s*(?:જઈ|જઇ|ગયેલ)|(?:લઈ|લઇ)\s*જતો\s*રહેલ|ફરાર|\bfled\b|ran away', regex.I),
     'threat': C(r'ધમકી|threat', regex.I),
     'accused_name': C(r'આરોપી(?:ઓ)?\s+(\p{Gujarati}{2,}(?:ભાઇ|ભાઈ|સિંહ|સિંગ|જી|કુમાર|બેન|લાલ))(?:\s+\p{Gujarati}+){0,3}(?:\s*(?:તથા|અને|,)\s*(\p{Gujarati}{2,}(?:ભાઇ|ભાઈ|સિંહ|જી|કુમાર|બેન|લાલ)))?'),
     'accused_header': C(r'આરોપી(?:ઓ)?\s*[:\-–;]+\s*([^\n]{0,80})'),
@@ -479,6 +479,11 @@ def situation(documents, fields, profile, *, facts=None, answers=None, readings=
     for key, value in (answers or {}).items():
         if key in out and value in (True, False):
             out[key] = _fact(value, 'officer', 'Answered by the officer')
+    # Nobody named means somebody is still unidentified, whatever words the text used for it.
+    named, unknown = out['accused_named'], out['accused_unknown']
+    if named['value'] is False and named['source'] in ('form', 'officer', 'model') and unknown['value'] is not True \
+            and unknown['source'] not in ('officer', 'form', 'evidence'):
+        out['accused_unknown'] = _fact(True, named['source'], 'No accused is named, so the offender is not yet identified')
     return out
 
 

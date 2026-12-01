@@ -1,5 +1,8 @@
 'use strict';
 
+// One title per case on every tab: the case list and the case pages record it, the other tabs reuse it.
+const caseTitles = {};
+
 const relationLabels = {before: 'Before', triggered: 'Led to', possible_same_event: 'Possibly the same event',
   possible_actor: 'Possibly the same person', from_times: 'Based on times', stated: 'Stated in the account',
   inferred: 'Possible link'};
@@ -119,11 +122,13 @@ function graphView(graph) {
   const visible = graph.events.length > 18 && !current.fullGraph
     ? neighborhood(graph, focus || graph.events[0]) : graph.events;
   const named = graph.entities.filter(usefulEntity);
-  const openCount = queue.reduce((sum, group) => sum + group.rows.length, 0);
+  // An item an officer chose to leave open is decided: it stays listed but is not counted as waiting.
+  const openCount = queue.reduce((sum, group) => sum + group.rows.filter(row => !row.leftOpen).length, 0);
+  const leftOpen = queue.reduce((sum, group) => sum + group.rows.filter(row => row.leftOpen).length, 0);
   return '<div class="heading"><div><h1>' +
-    safe(graph.case.case_ref || prettyFile(graph.case.filename)) + '</h1>' +
+    safe(graph.case.case_ref || caseTitles[graph.case.id] || prettyFile(graph.case.filename)) + '</h1>' +
     '<p>' + safe(openCount ? openCount + (openCount === 1 ? ' decision before these accounts can be used' : ' decisions before these accounts can be used') :
-      'Accounts and timeline') + '</p></div><details class="fold page-tools"><summary>Downloads</summary><div class="actions">' +
+      'Accounts and timeline' + (leftOpen ? ' · ' + leftOpen + ' left open by an officer' : '')) + '</p></div><details class="fold page-tools"><summary>Downloads</summary><div class="actions">' +
     (checked ? '<a class="button secondary" download="spandan-claims.json" href="' + base + '/handoff">Download checked details</a>' : '') +
     '<button type="button" class="button secondary" data-case-refresh>Refresh</button>' +
     '<a class="button secondary" download="spandan-claim-audit.json" href="' + base + '/audit">Download review record</a></div></details></div>' +
@@ -134,8 +139,8 @@ function graphView(graph) {
           processing ? 'New results will appear here.' : 'You can prepare the FIR from this record.',
       blocked.length ? '<a class="button" href="' + passageUrl(blocked[0].document_id, blocked[0].passage_id) +
         '">Open the first section</a>' : processing || openCount ? '' : caseAction('guidance', graph.case.id, 'Prepare the FIR')) +
-    '<div class="graph-layout"><section class="card" id="review-queue" tabindex="-1"><div class="card-title"><h2>Needs a decision</h2>' +
-    '<p>' + (openCount ? 'The original words are on the right.' : 'Nothing is waiting.') + '</p></div>' +
+    '<div class="graph-layout"><section class="card" id="review-queue" tabindex="-1"><div class="card-title"><h2>' + (openCount || !leftOpen ? 'Needs a decision' : 'Left open') + '</h2>' +
+    '<p>' + (openCount ? 'The original words are on the right.' : leftOpen ? 'Nothing is waiting. Items left open stay below.' : 'Nothing is waiting.') + '</p></div>' +
     (queue.length ? queue.map(group => '<details class="review-group" open><summary><strong>' + safe(group.title) + '</strong>' +
       '<span class="status clarify">' + safe(group.rows.length + (group.rows.length === 1 ? ' item' : ' items')) + '</span>' +
       '<small>' + safe(excerpt(group.source)) + '</small></summary>' +
@@ -178,7 +183,7 @@ function reviewGroups(graph) {
   for (const claim of graph.claims.filter(c => c.status === 'escalated')) {
     const advice = decisionAdvice(claim);
     add({type: 'claim', id: claim.id, title: excerpt(claim.text, 130),
-      detail: claim.decision ? 'Left open by an officer' : advice.headline},
+      detail: claim.decision ? 'Left open by an officer' : advice.headline, leftOpen: Boolean(claim.decision)},
     claim.evidence, claim.passage_id);
   }
   for (const issue of graph.issues) {
@@ -186,7 +191,8 @@ function reviewGroups(graph) {
       batchHolds.has(groupKey(issue.evidence, issue.passage_id)))) continue;
     add({type: 'issue', id: issue.id, title: issueTitle(issue),
       detail: (issue.decision ? 'Left open by an officer' + (issue.frame_evidence ? ' · ' : '') : '') +
-        (issue.frame_evidence ? excerpt(issue.frame_evidence, 130) : issue.decision ? '' : issueHelp(issue))},
+        (issue.frame_evidence ? excerpt(issue.frame_evidence, 130) : issue.decision ? '' : issueHelp(issue)),
+      leftOpen: Boolean(issue.decision)},
     issue.evidence, issue.passage_id);
   }
   return [...groups.values()];

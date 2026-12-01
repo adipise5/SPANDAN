@@ -1296,8 +1296,8 @@
   "actions_taken": 24,
   "v5_extra_steps_by_level": {
    "law": 21,
-   "proof": 7,
-   "lead": 6
+   "proof": 8,
+   "lead": 8
   },
   "completion_detection": {
    "tp": 1,
@@ -1331,6 +1331,7 @@
      "CCTV",
      "FIR_COPY",
      "HIT_RUN",
+     "IDENTIFICATION",
      "INJURY_CERT",
      "INQUEST_PM",
      "LICENCE_RC",
@@ -1339,6 +1340,7 @@
      "SEIZURE_VIDEO",
      "STATEMENTS",
      "STOLEN_VEHICLE",
+     "TRACE_UNKNOWN",
      "VEHICLE_INSPECTION",
      "VICTIM_UPDATE",
      "VISIT_SCENE"
@@ -1379,6 +1381,7 @@
      "MAG_REPORT",
      "STATEMENTS",
      "STOLEN_VEHICLE",
+     "TRACE_UNKNOWN",
      "VICTIM_UPDATE",
      "VISIT_SCENE"
     ],
@@ -1596,9 +1599,9 @@
    "max": 2
   },
   "ms": {
-   "mean": 4.4265,
-   "median": 3.3131,
-   "max": 17.7193
+   "mean": 5.178,
+   "median": 3.8842,
+   "max": 12.2119
   }
  },
  "per_document": {

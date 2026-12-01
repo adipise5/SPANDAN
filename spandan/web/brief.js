@@ -58,6 +58,12 @@ function briefPart(title, state, body, links = '') {
 
 // ---------------------------------------------------------------- the source-backed brief
 
+// A letter or plain-text complaint has no form fields: one line says so, instead of four empty boxes.
+function notOnForm(source) {
+  return source.allegation?.status === 'missing' && source.occurrence_window?.status === 'missing' &&
+    source.location?.status === 'missing' && !(source.citations || []).length;
+}
+
 function allegationPart(source, id) {
   const a = source.allegation;
   if (a.status === 'missing') {
@@ -441,7 +447,10 @@ function briefView(brief, id, compact = false, evidence = null) {
     'Each part links to the line it came from.' + (remaining ? ' <strong>' + safe(remaining) + '.</strong>' : '') +
     (compact ? ' <a href="#brief/' + safe(id) + '">Read the whole case in English →</a>' : '') + '</p></div>' +
     '<div class="card-body">' + reviewPanel(brief, id, evidence, compact) +
-    (source ? '<div class="brief-parts">' + allegationPart(source, id) + windowPart(source, id) + locationPart(source, id) +
+    (source && notOnForm(source) ? '<p class="hint">This document is not on the FIR form, so the rules read no ' +
+      'allegation, date, place or sections from it. The checklist below is read from its text, and the English ' +
+      'appears line by line as the models check it.</p>' :
+      source ? '<div class="brief-parts">' + allegationPart(source, id) + windowPart(source, id) + locationPart(source, id) +
       citationsPart(source, id) + '</div>' : '') +
     '<dl class="brief-grid">' +
     briefRow('Crime no.', crime || (placeholderFields.has('crime_number') ? '<span class="warn">A placeholder, not a number</span>' : ''), f.crime_number, 'crime_number') +
@@ -545,12 +554,14 @@ function questionView(q, id) {
     (q.if_yes_adds.length ? ' <small>If yes, adds: ' + safe(q.if_yes_adds.slice(0, 3).join('; ')) +
       (q.if_yes_adds.length > 3 ? '…' : '') + '</small>' : '') +
     '<form data-form="checklist" data-url="/api/cases/' + safe(id) + '/checklist/answer">' + hiddenInput('feature', q.feature) +
+    // The disabled first button stops Enter in a text field from answering "yes" by accident.
+    '<button type="submit" disabled hidden aria-hidden="true"></button>' +
     '<div class="field-grid">' + officerField() +
-    // No answer is pre-selected from an untrusted model suggestion: a wrong default would be clicked through.
-    '<label class="field">Answer<select name="value" required><option value="" selected disabled>Choose</option>' +
-      '<option value="yes">Yes</option><option value="no">No</option></select></label>' +
     '<label class="field">Note (optional)<input name="note" maxlength="2000"></label></div>' +
-    '<p class="form-error" role="alert" hidden></p><button class="button secondary" type="submit">Save answer</button></form></li>';
+    '<p class="form-error" role="alert" hidden></p>' +
+    // One click answers. Neither is highlighted from an untrusted model suggestion: a default would be clicked through.
+    '<div class="actions answer-buttons"><button class="button secondary" type="submit" name="value" value="yes">Yes</button>' +
+    '<button class="button secondary" type="submit" name="value" value="no">No</button></div></form></li>';
 }
 
 const sourceLabel = {form: 'from the form', section: 'from the cited section', text: 'from the wording of the documents',

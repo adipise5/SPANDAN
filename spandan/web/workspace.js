@@ -90,7 +90,7 @@ function pipelineView(pipeline) {
   const steps = pipelineStages.map(([key, label, kind], index) =>
     '<li class="' + kind + (index === current ? ' current' : index < current ? ' passed' : '') + '">' +
     safe(label) + '</li>').join('');
-  const logWords = {chunks: 'sections', translated: 'translated', held: 'held'};
+  const logWords = {chunks: 'sections', translated: 'translated', held: 'held', asked: 'facts asked', answered: 'answered'};
   const log = pipeline.log.slice(-5).reverse().map(entry => '<li><strong>' + safe(pipelineNames[entry.node] || entry.node) +
     '</strong> ' + safe(Object.entries(entry).filter(([k, v]) => !['node', 'at'].includes(k) && v !== null && v !== undefined)
       .map(([k, v]) => (logWords[k] || k) + ' ' + v).join(' · ')) + ' <small>' + safe(timestamp(entry.at)) + '</small></li>').join('');
@@ -143,9 +143,11 @@ function overviewView(data, id) {
   const sectionLabels = (data.brief?.sections || []).slice(0, 3).map(section => section.label).filter(Boolean);
   const station = b?.police_station;
   const stationName = station?.latin || (typeof station?.value === 'string' ? station.value : '');
-  const heading = who ? [who, ...sectionLabels].join(' · ') :
+  // The officer's own case reference names the case first, as in the case list.
+  const heading = data.case_ref ? [data.case_ref, ...sectionLabels].join(' · ') : who ? [who, ...sectionLabels].join(' · ') :
     number ? kindPrefix + numberText + (sectionLabels.length ? ' · ' + sectionLabels.join(', ') : '') :
     (data.case_ref || String(data.title || 'Case').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+  caseTitles[id] = data.case_ref || who || heading;
   const registered = data.registered ? (data.fir_number && data.fir_number !== numberText ? 'Registered FIR ' + data.fir_number : 'Registered') : '';
   const subtitle = [number ? kindPrefix + numberText : '', stationName, registered,
     data.registered ? '' : 'Received ' + timestamp(data.received_at)].filter(Boolean).join(' · ');

@@ -454,13 +454,20 @@ def occurrence_interval(graph, claims, gate, brief=None, scoped=False):
     spans = [(event['time']['start'], event['time']['end'], event['claim_id']) for event in graph['events']
              if event['claim_id'] in claims and event['polarity'] == 'affirmed'
              and (event.get('time') or {}).get('start') and event['time'].get('end')]
+    occurred = ((brief or {}).get('fields') or {}).get('occurred') or {}
+    stated = occurred.get('value') or {}
+    # v6: a timeline that only knows the day ("today" read against the statement date: 00:00 to 23:59) does not
+    # replace the form's offence field when that field gives a time. An FIR written at 00:30 says "today" of the
+    # evening before; the form's ગુ.બ.તા.ટા. is the precise record.
+    whole_days = spans and all(str(s).endswith(('00:00:00+05:30', '00:00:00')) and str(e).endswith(('23:59:59+05:30', '23:59:59'))
+                               for s, e, _ in spans)
+    if whole_days and stated.get('dates') and stated.get('times') and not scoped:
+        spans = []
     if spans:
         start = min(spans, key=lambda span: _instant(span[0]))[0]
         end = max(spans, key=lambda span: _instant(span[1]))[1]
         return {'start': start, 'end': end, 'basis': 'checked_timeline',
                 'claim_ids': list(dict.fromkeys(span[2] for span in spans))}
-    occurred = ((brief or {}).get('fields') or {}).get('occurred') or {}
-    stated = occurred.get('value') or {}
     dates, times = stated.get('dates') or [], stated.get('times') or []
     if dates and not scoped:
         first, last = min(dates), max(dates)
@@ -577,7 +584,9 @@ def draft(graph, analysis, sections, officer_fields, brief=None, facts=None):
     else:
         narratives = fact_narrative(accepted, claims, list(dict.fromkeys(ordered)), graph, incident)
         if not narratives:
-            raise ValueError('No accepted evidence fact is available for the FIR narrative.')
+            raise ValueError('No checked fact describes what happened yet, so the FIR narrative cannot be written. On '
+                             'the Case tab, open "Inspect extracted facts", confirm the facts that describe the offence, '
+                             'then save again.')
         narrative_ids = list(dict.fromkeys(i for row in narratives for i in row['claim_ids']))
     receipt = police_receipt(brief, facts)
     interval = occurrence_interval(graph, claims, analysis['law_gate'], brief, scoped=bool(incident))
