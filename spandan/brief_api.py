@@ -390,8 +390,17 @@ def case_checklist(conn, case_id, brief):
     fields = brief.get('fields') or {}
     profile = brief.get('offence_profile')
     cited = None if profile else all_sections(fields, '')[0]  # a brief saved before v5: no punishment profile
-    return evaluate_checklist(case_documents(conn, case_id), fields, cited, profile=profile, facts=facts,
-                              answers=answers, decisions=decisions)
+    documents = case_documents(conn, case_id)
+    from .reader import ENABLED as READER_ENABLED, MODE as READER_MODE, fingerprint, latest_reading
+    reading = latest_reading(conn, case_id) or {}
+    result = evaluate_checklist(documents, fields, cited, profile=profile, facts=facts, answers=answers,
+                                decisions=decisions, readings=reading.get('facts') or None, reader_mode=READER_MODE)
+    # v6: whether the model has read the current case file, so the panel can say "reading…" or what it read
+    current = reading.get('fingerprint') == fingerprint(documents)
+    status = ('off' if not READER_ENABLED else 'error' if current and reading.get('status') == 'error' else
+              'current' if current else 'pending')
+    result['reading'] = {'status': status, 'model': reading.get('model'), 'trusted': reading.get('trusted', False)}
+    return result
 
 
 class ChecklistAnswer(BaseModel):

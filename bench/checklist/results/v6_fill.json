@@ -1,0 +1,3851 @@
+{
+ "label": "v6-fill",
+ "ablation": "none",
+ "policy": "fill",
+ "reader": {
+  "model": "qwen3:4b",
+  "embed": "bge-m3",
+  "reader": "reader-v6.0",
+  "stats": {
+   "calls": 1659,
+   "errors": 2,
+   "seconds": 2496.0
+  }
+ },
+ "rules_version": "checklist-rules-v5.1",
+ "engine": "checklist-v6.0",
+ "documents": 35,
+ "sections_from": {
+  "form": 34,
+  "document": 1
+ },
+ "T1_situation": {
+  "all": {
+   "micro": {
+    "tp": 182,
+    "fp": 6,
+    "fn": 1,
+    "precision": 0.9681,
+    "recall": 0.9945,
+    "f1": 0.9811,
+    "n": 836,
+    "abstain": 5,
+    "accuracy": 0.9856
+   },
+   "macro_f1": 0.9792,
+   "per_feature": {
+    "accused_named": {
+     "tp": 28,
+     "fp": 0,
+     "fn": 1,
+     "precision": 1.0,
+     "recall": 0.9655,
+     "f1": 0.9825,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 0.9714
+    },
+    "accused_unknown": {
+     "tp": 9,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_caught": {
+     "tp": 17,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 34,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_absconding": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "multiple_accused": {
+     "tp": 8,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_injured": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 2,
+     "accuracy": 0.9429
+    },
+    "victim_died": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_female": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 2,
+     "accuracy": 0.9429
+    },
+    "victim_minor": {
+     "tp": 4,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.8,
+     "recall": 1.0,
+     "f1": 0.8889,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 0.9714
+    },
+    "missing_person": {
+     "tp": 3,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_involved": {
+     "tp": 18,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_stolen": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_lost": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 34,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_seized": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "weapon_used": {
+     "tp": 3,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.75,
+     "recall": 1.0,
+     "f1": 0.8571,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 0.9714
+    },
+    "digital_evidence": {
+     "tp": 3,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.75,
+     "recall": 1.0,
+     "f1": 0.8571,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 0.9714
+    },
+    "financial_trail": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "alcohol": {
+     "tp": 12,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.9231,
+     "recall": 1.0,
+     "f1": 0.96,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 0.9714
+    },
+    "public_place": {
+     "tp": 21,
+     "fp": 2,
+     "fn": 0,
+     "precision": 0.913,
+     "recall": 1.0,
+     "f1": 0.9545,
+     "n": 33,
+     "abstain": 1,
+     "accuracy": 0.9091
+    },
+    "police_complainant": {
+     "tp": 23,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "group_offence": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "road_accident": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "hit_and_run": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "threat": {
+     "tp": 5,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 35,
+     "abstain": 0,
+     "accuracy": 1.0
+    }
+   }
+  },
+  "dev": {
+   "micro": {
+    "tp": 98,
+    "fp": 2,
+    "fn": 0,
+    "precision": 0.98,
+    "recall": 1.0,
+    "f1": 0.9899,
+    "n": 431,
+    "abstain": 2,
+    "accuracy": 0.9907
+   },
+   "macro_f1": 0.9941,
+   "per_feature": {
+    "accused_named": {
+     "tp": 16,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_unknown": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_caught": {
+     "tp": 10,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_absconding": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "multiple_accused": {
+     "tp": 6,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_injured": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_died": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "precision": null,
+     "recall": null,
+     "f1": null,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_female": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 1,
+     "accuracy": 0.9444
+    },
+    "victim_minor": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "missing_person": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_involved": {
+     "tp": 8,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_stolen": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_lost": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_seized": {
+     "tp": 3,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "weapon_used": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "digital_evidence": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "financial_trail": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "alcohol": {
+     "tp": 6,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.8571,
+     "recall": 1.0,
+     "f1": 0.9231,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 0.9444
+    },
+    "public_place": {
+     "tp": 10,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.9091,
+     "recall": 1.0,
+     "f1": 0.9524,
+     "n": 18,
+     "abstain": 1,
+     "accuracy": 0.8889
+    },
+    "police_complainant": {
+     "tp": 14,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "group_offence": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "road_accident": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "precision": null,
+     "recall": null,
+     "f1": null,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "hit_and_run": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "precision": null,
+     "recall": null,
+     "f1": null,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "threat": {
+     "tp": 3,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 18,
+     "abstain": 0,
+     "accuracy": 1.0
+    }
+   }
+  },
+  "test": {
+   "micro": {
+    "tp": 84,
+    "fp": 4,
+    "fn": 1,
+    "precision": 0.9545,
+    "recall": 0.9882,
+    "f1": 0.9711,
+    "n": 405,
+    "abstain": 3,
+    "accuracy": 0.9802
+   },
+   "macro_f1": 0.9629,
+   "per_feature": {
+    "accused_named": {
+     "tp": 12,
+     "fp": 0,
+     "fn": 1,
+     "precision": 1.0,
+     "recall": 0.9231,
+     "f1": 0.96,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 0.9412
+    },
+    "accused_unknown": {
+     "tp": 5,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_caught": {
+     "tp": 7,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 16,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "accused_absconding": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "precision": null,
+     "recall": null,
+     "f1": null,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "multiple_accused": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_injured": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 2,
+     "accuracy": 0.8824
+    },
+    "victim_died": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "victim_female": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 1,
+     "accuracy": 0.9412
+    },
+    "victim_minor": {
+     "tp": 2,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.6667,
+     "recall": 1.0,
+     "f1": 0.8,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 0.9412
+    },
+    "missing_person": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_involved": {
+     "tp": 10,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "vehicle_stolen": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_lost": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "property_seized": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "weapon_used": {
+     "tp": 2,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.6667,
+     "recall": 1.0,
+     "f1": 0.8,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 0.9412
+    },
+    "digital_evidence": {
+     "tp": 1,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.5,
+     "recall": 1.0,
+     "f1": 0.6667,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 0.9412
+    },
+    "financial_trail": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "precision": null,
+     "recall": null,
+     "f1": null,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "alcohol": {
+     "tp": 6,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "public_place": {
+     "tp": 11,
+     "fp": 1,
+     "fn": 0,
+     "precision": 0.9167,
+     "recall": 1.0,
+     "f1": 0.9565,
+     "n": 15,
+     "abstain": 0,
+     "accuracy": 0.9333
+    },
+    "police_complainant": {
+     "tp": 9,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "group_offence": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "road_accident": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "hit_and_run": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    },
+    "threat": {
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "f1": 1.0,
+     "n": 17,
+     "abstain": 0,
+     "accuracy": 1.0
+    }
+   }
+  }
+ },
+ "T1_coverage_decided": 0.994,
+ "T1_model": {},
+ "model_stats": {},
+ "model_name": null,
+ "T2_checklist": {
+  "v4": {
+   "all": {
+    "tp": 204,
+    "fp": 20,
+    "fn": 184,
+    "precision": 0.9107,
+    "recall": 0.5258,
+    "f1": 0.6667,
+    "law_recall": 0.5964,
+    "case_specific": {
+     "tp": 127,
+     "fp": 20,
+     "fn": 98,
+     "precision": 0.8639,
+     "recall": 0.5644,
+     "f1": 0.6828
+    }
+   },
+   "dev": {
+    "tp": 106,
+    "fp": 11,
+    "fn": 87,
+    "precision": 0.906,
+    "recall": 0.5492,
+    "f1": 0.6839,
+    "law_recall": 0.617,
+    "case_specific": {
+     "tp": 66,
+     "fp": 11,
+     "fn": 44,
+     "precision": 0.8571,
+     "recall": 0.6,
+     "f1": 0.7059
+    }
+   },
+   "test": {
+    "tp": 98,
+    "fp": 9,
+    "fn": 97,
+    "precision": 0.9159,
+    "recall": 0.5026,
+    "f1": 0.649,
+    "law_recall": 0.5755,
+    "case_specific": {
+     "tp": 61,
+     "fp": 9,
+     "fn": 54,
+     "precision": 0.8714,
+     "recall": 0.5304,
+     "f1": 0.6595
+    }
+   }
+  },
+  "v5": {
+   "all": {
+    "tp": 386,
+    "fp": 32,
+    "fn": 2,
+    "precision": 0.9234,
+    "recall": 0.9948,
+    "f1": 0.9578,
+    "law_recall": 0.9964,
+    "case_specific": {
+     "tp": 224,
+     "fp": 31,
+     "fn": 1,
+     "precision": 0.8784,
+     "recall": 0.9956,
+     "f1": 0.9333
+    }
+   },
+   "dev": {
+    "tp": 193,
+    "fp": 12,
+    "fn": 0,
+    "precision": 0.9415,
+    "recall": 1.0,
+    "f1": 0.9698,
+    "law_recall": 1.0,
+    "case_specific": {
+     "tp": 110,
+     "fp": 12,
+     "fn": 0,
+     "precision": 0.9016,
+     "recall": 1.0,
+     "f1": 0.9483
+    }
+   },
+   "test": {
+    "tp": 193,
+    "fp": 20,
+    "fn": 2,
+    "precision": 0.9061,
+    "recall": 0.9897,
+    "f1": 0.9461,
+    "law_recall": 0.9928,
+    "case_specific": {
+     "tp": 114,
+     "fp": 19,
+     "fn": 1,
+     "precision": 0.8571,
+     "recall": 0.9913,
+     "f1": 0.9194
+    }
+   }
+  },
+  "v5_model": {}
+ },
+ "T2_per_item": {
+  "v4": {
+   "ABSCONDER": {
+    "tp": 2
+   },
+   "ACCIDENT_REPORT": {
+    "fn": 1
+   },
+   "AFTER_RECOVERY": {
+    "fn": 3
+   },
+   "AGE_PROOF": {
+    "fn": 4
+   },
+   "ARREST_SAFEGUARDS": {
+    "tp": 18,
+    "fp": 7,
+    "fn": 2
+   },
+   "BANK_RECORDS": {
+    "fn": 2
+   },
+   "BREATH_BLOOD": {
+    "tp": 12
+   },
+   "CCTV": {
+    "fn": 5
+   },
+   "CONDITION_PANCHNAMA": {
+    "tp": 12
+   },
+   "COPYRIGHT_PROOF": {
+    "tp": 1
+   },
+   "DELAY_REASON": {
+    "fn": 3
+   },
+   "DIGITAL_PRESERVE": {
+    "fn": 3
+   },
+   "EXPERT_EXAM": {
+    "fn": 5
+   },
+   "FIR_COPY": {
+    "fn": 35
+   },
+   "FORENSIC_176_3": {
+    "fn": 8
+   },
+   "GAMBLING_RAID": {
+    "tp": 3
+   },
+   "GROUP_ROLES": {
+    "fn": 2
+   },
+   "HIT_RUN": {
+    "fn": 1
+   },
+   "IDENTIFICATION": {
+    "fn": 4
+   },
+   "INJURY_CERT": {
+    "tp": 3,
+    "fp": 3,
+    "fn": 1
+   },
+   "INQUEST_PM": {
+    "fn": 1
+   },
+   "LICENCE_RC": {
+    "tp": 15,
+    "fn": 1
+   },
+   "MAG_REPORT": {
+    "tp": 35
+   },
+   "MISSING_CHILD": {
+    "fn": 3
+   },
+   "MONEYLENDER_LICENCE": {
+    "fn": 1
+   },
+   "NOTICE_35_3": {
+    "fn": 26
+   },
+   "ORDER_DISOBEYED": {
+    "fn": 5
+   },
+   "OWNERSHIP_PROOF": {
+    "fn": 4
+   },
+   "PHONE_RECORDS": {
+    "fn": 3
+   },
+   "PREVIOUS_RECORD": {
+    "fn": 29
+   },
+   "PROHIBITION_MEDICAL": {
+    "tp": 12
+   },
+   "PROPERTY_ALERT": {
+    "fn": 1
+   },
+   "PUBLIC_SERVANT_HURT": {
+    "fn": 1
+   },
+   "SEIZURE": {
+    "tp": 20,
+    "fn": 1,
+    "fp": 5
+   },
+   "SEIZURE_VIDEO": {
+    "tp": 17,
+    "fn": 4,
+    "fp": 5
+   },
+   "STATEMENTS": {
+    "tp": 35
+   },
+   "STATEMENT_183": {
+    "fn": 1
+   },
+   "STOLEN_VEHICLE": {
+    "tp": 2
+   },
+   "TRACE_UNKNOWN": {
+    "fn": 4,
+    "tp": 5
+   },
+   "VEHICLE_INSPECTION": {
+    "fn": 2
+   },
+   "VICTIM_UPDATE": {
+    "fn": 12
+   },
+   "VISIT_SCENE": {
+    "tp": 11,
+    "fn": 3
+   },
+   "WEAPON": {
+    "tp": 1,
+    "fn": 2
+   },
+   "WOMAN_OFFICER": {
+    "fn": 1
+   }
+  },
+  "v5": {
+   "ABSCONDER": {
+    "tp": 2
+   },
+   "ACCIDENT_REPORT": {
+    "tp": 1
+   },
+   "AFTER_RECOVERY": {
+    "tp": 3
+   },
+   "AGE_PROOF": {
+    "tp": 4,
+    "fp": 1
+   },
+   "ARREST_SAFEGUARDS": {
+    "tp": 20
+   },
+   "BANK_RECORDS": {
+    "tp": 2
+   },
+   "BREATH_BLOOD": {
+    "tp": 12
+   },
+   "CCTV": {
+    "tp": 5,
+    "fp": 2
+   },
+   "CONDITION_PANCHNAMA": {
+    "tp": 12,
+    "fp": 1
+   },
+   "COPYRIGHT_PROOF": {
+    "tp": 1
+   },
+   "DELAY_REASON": {
+    "tp": 3
+   },
+   "DIGITAL_PRESERVE": {
+    "tp": 3,
+    "fp": 1
+   },
+   "EXPERT_EXAM": {
+    "tp": 5,
+    "fp": 1
+   },
+   "FIR_COPY": {
+    "tp": 35
+   },
+   "FORENSIC_176_3": {
+    "tp": 8,
+    "fp": 1
+   },
+   "GAMBLING_RAID": {
+    "tp": 3
+   },
+   "GROUP_ROLES": {
+    "tp": 2
+   },
+   "HIT_RUN": {
+    "tp": 1
+   },
+   "IDENTIFICATION": {
+    "tp": 4
+   },
+   "INJURY_CERT": {
+    "tp": 4
+   },
+   "INQUEST_PM": {
+    "fp": 10,
+    "tp": 1
+   },
+   "LICENCE_RC": {
+    "tp": 16
+   },
+   "MAG_REPORT": {
+    "tp": 35
+   },
+   "MISSING_CHILD": {
+    "tp": 3
+   },
+   "MONEYLENDER_LICENCE": {
+    "tp": 1
+   },
+   "NOTICE_35_3": {
+    "tp": 25,
+    "fn": 1
+   },
+   "ORDER_DISOBEYED": {
+    "tp": 5
+   },
+   "OWNERSHIP_PROOF": {
+    "tp": 4
+   },
+   "PHONE_RECORDS": {
+    "tp": 3,
+    "fp": 1
+   },
+   "PREVIOUS_RECORD": {
+    "tp": 28,
+    "fn": 1
+   },
+   "PROHIBITION_MEDICAL": {
+    "tp": 12
+   },
+   "PROPERTY_ALERT": {
+    "tp": 1
+   },
+   "PUBLIC_SERVANT_HURT": {
+    "tp": 1
+   },
+   "SEIZURE": {
+    "tp": 21,
+    "fp": 1
+   },
+   "SEIZURE_VIDEO": {
+    "tp": 21,
+    "fp": 1
+   },
+   "STATEMENTS": {
+    "tp": 35
+   },
+   "STATEMENT_183": {
+    "tp": 1
+   },
+   "STOLEN_VEHICLE": {
+    "tp": 2
+   },
+   "TRACE_UNKNOWN": {
+    "tp": 9
+   },
+   "VEHICLE_INSPECTION": {
+    "fp": 1,
+    "tp": 2
+   },
+   "VICTIM_UPDATE": {
+    "tp": 12
+   },
+   "VISIT_SCENE": {
+    "fp": 10,
+    "tp": 14
+   },
+   "WEAPON": {
+    "tp": 3,
+    "fp": 1
+   },
+   "WOMAN_OFFICER": {
+    "tp": 1
+   }
+  }
+ },
+ "T2_legal_flags": {
+  "v4_arrest_where_notice": 8
+ },
+ "T3_chargesheets": {
+  "recall_v5": 0.7083,
+  "recall_v5_with_possible": 0.7083,
+  "recall_v4": 0.4583,
+  "actions_taken": 24,
+  "v5_extra_steps_by_level": {
+   "law": 20,
+   "proof": 6,
+   "lead": 4
+  },
+  "completion_detection": {
+   "tp": 19,
+   "fp": 1,
+   "fn": 5,
+   "precision": 0.95,
+   "recall": 0.7917,
+   "f1": 0.8636
+  },
+  "per_chargesheet": {
+   "CS-A": {
+    "sections": [
+     "BNS 281",
+     "BNS 125(a)",
+     "BNS 106(1)",
+     "MVA 177",
+     "MVA 184"
+    ],
+    "taken": [
+     "FORENSIC_176_3",
+     "INJURY_CERT",
+     "INQUEST_PM",
+     "MAG_REPORT",
+     "NOTICE_35_3",
+     "STATEMENTS",
+     "VEHICLE_INSPECTION",
+     "VISIT_SCENE"
+    ],
+    "v5_proposed": [
+     "ACCIDENT_REPORT",
+     "CCTV",
+     "FIR_COPY",
+     "INJURY_CERT",
+     "INQUEST_PM",
+     "LICENCE_RC",
+     "MAG_REPORT",
+     "SEIZURE",
+     "SEIZURE_VIDEO",
+     "STATEMENTS",
+     "VEHICLE_INSPECTION",
+     "VICTIM_UPDATE",
+     "VISIT_SCENE"
+    ],
+    "v5_possible": [],
+    "v4_proposed": [
+     "INJURY_CERT",
+     "LICENCE_RC",
+     "MAG_REPORT",
+     "SEIZURE",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "missed_by_v5": [
+     "FORENSIC_176_3",
+     "NOTICE_35_3"
+    ],
+    "missed_by_v4": [
+     "FORENSIC_176_3",
+     "INQUEST_PM",
+     "NOTICE_35_3",
+     "VEHICLE_INSPECTION"
+    ],
+    "done_detected": [
+     "FORENSIC_176_3",
+     "INJURY_CERT",
+     "INQUEST_PM",
+     "MAG_REPORT",
+     "STATEMENTS",
+     "VEHICLE_INSPECTION",
+     "VISIT_SCENE"
+    ]
+   },
+   "CS-B": {
+    "sections": [
+     "BNS 281"
+    ],
+    "taken": [
+     "NOTICE_35_3",
+     "VISIT_SCENE"
+    ],
+    "v5_proposed": [
+     "ARREST_SAFEGUARDS",
+     "FIR_COPY",
+     "LICENCE_RC",
+     "MAG_REPORT",
+     "NOTICE_35_3",
+     "STATEMENTS",
+     "VICTIM_UPDATE",
+     "VISIT_SCENE"
+    ],
+    "v5_possible": [],
+    "v4_proposed": [
+     "INJURY_CERT",
+     "MAG_REPORT",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "missed_by_v5": [],
+    "missed_by_v4": [
+     "NOTICE_35_3"
+    ],
+    "done_detected": [
+     "NOTICE_35_3",
+     "VISIT_SCENE"
+    ]
+   },
+   "CS-C": {
+    "sections": [
+     "BNS 223"
+    ],
+    "taken": [
+     "ARREST_SAFEGUARDS",
+     "ORDER_DISOBEYED",
+     "STATEMENTS"
+    ],
+    "v5_proposed": [
+     "FIR_COPY",
+     "MAG_REPORT",
+     "NOTICE_35_3",
+     "ORDER_DISOBEYED",
+     "PREVIOUS_RECORD",
+     "STATEMENTS",
+     "VICTIM_UPDATE"
+    ],
+    "v5_possible": [],
+    "v4_proposed": [
+     "MAG_REPORT",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "missed_by_v5": [
+     "ARREST_SAFEGUARDS"
+    ],
+    "missed_by_v4": [
+     "ARREST_SAFEGUARDS",
+     "ORDER_DISOBEYED"
+    ],
+    "done_detected": [
+     "ARREST_SAFEGUARDS",
+     "ORDER_DISOBEYED",
+     "STATEMENTS"
+    ]
+   },
+   "CS-D": {
+    "sections": [
+     "BNS 303(2)"
+    ],
+    "taken": [
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "v5_proposed": [
+     "CCTV",
+     "FIR_COPY",
+     "MAG_REPORT",
+     "OWNERSHIP_PROOF",
+     "PROPERTY_ALERT",
+     "STATEMENTS",
+     "TRACE_UNKNOWN",
+     "VICTIM_UPDATE",
+     "VISIT_SCENE"
+    ],
+    "v5_possible": [
+     "NOTICE_35_3",
+     "PREVIOUS_RECORD"
+    ],
+    "v4_proposed": [
+     "MAG_REPORT",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "missed_by_v5": [],
+    "missed_by_v4": [],
+    "done_detected": [
+     "ARREST_SAFEGUARDS",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ]
+   },
+   "CS-E": {
+    "sections": [
+     "BNS 305(c)",
+     "BNS 54"
+    ],
+    "taken": [
+     "ABSCONDER",
+     "ARREST_SAFEGUARDS",
+     "CCTV",
+     "FORENSIC_176_3",
+     "MAG_REPORT",
+     "SEIZURE",
+     "STATEMENTS",
+     "TRACE_UNKNOWN",
+     "VISIT_SCENE"
+    ],
+    "v5_proposed": [
+     "CCTV",
+     "FIR_COPY",
+     "FORENSIC_176_3",
+     "MAG_REPORT",
+     "NOTICE_35_3",
+     "OWNERSHIP_PROOF",
+     "PREVIOUS_RECORD",
+     "STATEMENTS",
+     "VICTIM_UPDATE",
+     "VISIT_SCENE"
+    ],
+    "v5_possible": [],
+    "v4_proposed": [
+     "MAG_REPORT",
+     "STATEMENTS",
+     "VISIT_SCENE"
+    ],
+    "missed_by_v5": [
+     "ABSCONDER",
+     "ARREST_SAFEGUARDS",
+     "SEIZURE",
+     "TRACE_UNKNOWN"
+    ],
+    "missed_by_v4": [
+     "ABSCONDER",
+     "ARREST_SAFEGUARDS",
+     "CCTV",
+     "FORENSIC_176_3",
+     "SEIZURE",
+     "TRACE_UNKNOWN"
+    ],
+    "done_detected": [
+     "ARREST_SAFEGUARDS",
+     "CCTV",
+     "FORENSIC_176_3",
+     "MAG_REPORT",
+     "SEIZURE"
+    ]
+   }
+  }
+ },
+ "T6_officer_effort": {
+  "v4": {
+   "actions": 6.4571,
+   "questions": 0,
+   "corrections": 6.4571,
+   "zero_touch": 0,
+   "automated_share": 0.4673
+  },
+  "v5": {
+   "actions": 2.0571,
+   "questions": 0.1143,
+   "corrections": 1.9429,
+   "zero_touch": 0.3143,
+   "automated_share": 0.875
+  }
+ },
+ "T4_completion_firs": {
+  "tp": 22,
+  "fp": 34,
+  "fn": 0,
+  "precision": 0.3929,
+  "recall": 1.0,
+  "f1": 0.5641
+ },
+ "T2_bootstrap": {
+  "v4": {
+   "mean": 0.6658,
+   "ci95": [
+    0.6031,
+    0.7254
+   ]
+  },
+  "v5": {
+   "mean": 0.9581,
+   "ci95": [
+    0.9415,
+    0.9738
+   ]
+  },
+  "diff": {
+   "mean": 0.2923,
+   "ci95": [
+    0.2292,
+    0.3591
+   ]
+  }
+ },
+ "T5_burden": {
+  "v4_lines": {
+   "mean": 10.3429,
+   "median": 11,
+   "max": 26
+  },
+  "v4_unmapped": {
+   "mean": 0.4857,
+   "median": 0,
+   "max": 1
+  },
+  "v5_steps": {
+   "mean": 13,
+   "median": 13,
+   "max": 21
+  },
+  "v5_possible": {
+   "mean": 0.2,
+   "median": 0,
+   "max": 2
+  },
+  "v5_immediate_open": {
+   "mean": 5.7714,
+   "median": 6,
+   "max": 11
+  },
+  "v5_questions": {
+   "mean": 0.1143,
+   "median": 0,
+   "max": 1
+  },
+  "ms": {
+   "mean": 8.2448,
+   "median": 7.0515,
+   "max": 18.2623
+  }
+ },
+ "per_document": {
+  "0020": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0023": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "ARREST_SAFEGUARDS",
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "ARREST_SAFEGUARDS",
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0024": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     1,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0028": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     1,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "STATEMENTS"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0032": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0040": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     3,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VEHICLE_INSPECTION",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VEHICLE_INSPECTION",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0041": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     8,
+     0,
+     4
+    ],
+    "v5": [
+     12,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0044": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     6,
+     0,
+     11
+    ],
+    "v5": [
+     17,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "CCTV",
+    "DIGITAL_PRESERVE",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "IDENTIFICATION",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "PHONE_RECORDS",
+    "PROPERTY_ALERT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5": [
+    "CCTV",
+    "DIGITAL_PRESERVE",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "IDENTIFICATION",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "PHONE_RECORDS",
+    "PROPERTY_ALERT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5_possible": [
+    "INJURY_CERT"
+   ],
+   "v4": [
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [
+    "victim_injured"
+   ],
+   "situation_errors": {
+    "victim_injured": [
+     false,
+     null
+    ]
+   }
+  },
+  "0047": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     3,
+     1,
+     9
+    ],
+    "v5": [
+     12,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "AGE_PROOF",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "STATEMENT_183",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WOMAN_OFFICER"
+   ],
+   "v5": [
+    "AGE_PROOF",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "STATEMENT_183",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WOMAN_OFFICER"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {
+    "public_place": [
+     false,
+     null
+    ]
+   }
+  },
+  "0048a": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     4,
+     0,
+     12
+    ],
+    "v5": [
+     14,
+     1,
+     2
+    ]
+   },
+   "reference": [
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "GROUP_ROLES",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5": [
+    "CCTV",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "GROUP_ROLES",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5_possible": [
+    "STATEMENT_183",
+    "WOMAN_OFFICER"
+   ],
+   "v4": [
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [
+    "victim_female"
+   ],
+   "situation_errors": {
+    "accused_named": [
+     true,
+     false
+    ],
+    "victim_female": [
+     false,
+     null
+    ],
+    "public_place": [
+     false,
+     true
+    ]
+   }
+  },
+  "0048b": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     7,
+     0,
+     9
+    ],
+    "v5": [
+     16,
+     1,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "GROUP_ROLES",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "PREVIOUS_RECORD",
+    "PUBLIC_SERVANT_HURT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "CCTV",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "GROUP_ROLES",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "PREVIOUS_RECORD",
+    "PROPERTY_ALERT",
+    "PUBLIC_SERVANT_HURT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5_possible": [
+    "STATEMENT_183",
+    "WOMAN_OFFICER"
+   ],
+   "v4": [
+    "INJURY_CERT",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "STATEMENTS"
+   ],
+   "done_gold": [],
+   "questions": [
+    "victim_female"
+   ],
+   "situation_errors": {
+    "victim_female": [
+     false,
+     null
+    ],
+    "public_place": [
+     false,
+     true
+    ]
+   }
+  },
+  "0052": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     6,
+     2,
+     6
+    ],
+    "v5": [
+     12,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "CCTV",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VEHICLE_INSPECTION",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "CCTV",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VEHICLE_INSPECTION",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [
+    "ACCIDENT_REPORT",
+    "INJURY_CERT"
+   ],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "INJURY_CERT",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [
+    "MVA 177: Record of the traffic rule broken"
+   ],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [
+    "victim_injured"
+   ],
+   "situation_errors": {
+    "victim_injured": [
+     false,
+     null
+    ]
+   }
+  },
+  "0054": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     5,
+     3,
+     3
+    ],
+    "v5": [
+     8,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "INJURY_CERT",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [
+    "MVA 177: Record of the traffic rule broken"
+   ],
+   "done_predicted": [
+    "VISIT_SCENE"
+   ],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0055": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     5,
+     3,
+     3
+    ],
+    "v5": [
+     8,
+     4,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE",
+    "WEAPON"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "INJURY_CERT",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [
+    "MVA 177: Record of the traffic rule broken"
+   ],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {
+    "weapon_used": [
+     false,
+     true
+    ]
+   }
+  },
+  "0057": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     3,
+     2,
+     11
+    ],
+    "v5": [
+     14,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BANK_RECORDS",
+    "DIGITAL_PRESERVE",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MONEYLENDER_LICENCE",
+    "OWNERSHIP_PROOF",
+    "PHONE_RECORDS",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BANK_RECORDS",
+    "DIGITAL_PRESERVE",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MONEYLENDER_LICENCE",
+    "OWNERSHIP_PROOF",
+    "PHONE_RECORDS",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0058": {
+   "split": "test",
+   "sections_from": "document",
+   "counts": {
+    "v4": [
+     4,
+     0,
+     12
+    ],
+    "v5": [
+     16,
+     4,
+     0
+    ]
+   },
+   "reference": [
+    "ACCIDENT_REPORT",
+    "CCTV",
+    "FIR_COPY",
+    "HIT_RUN",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VEHICLE_INSPECTION",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "ACCIDENT_REPORT",
+    "AGE_PROOF",
+    "CCTV",
+    "DIGITAL_PRESERVE",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "HIT_RUN",
+    "IDENTIFICATION",
+    "INJURY_CERT",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PHONE_RECORDS",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VEHICLE_INSPECTION",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "FORENSIC_176_3"
+   ],
+   "done_gold": [
+    "FORENSIC_176_3"
+   ],
+   "questions": [],
+   "situation_errors": {
+    "victim_minor": [
+     false,
+     true
+    ],
+    "digital_evidence": [
+     false,
+     true
+    ]
+   }
+  },
+  "0059": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     5,
+     2,
+     4
+    ],
+    "v5": [
+     9,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "CCTV",
+    "FIR_COPY",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "CCTV",
+    "FIR_COPY",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "OWNERSHIP_PROOF",
+    "TRACE_UNKNOWN"
+   ],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0060": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     4,
+     0,
+     7
+    ],
+    "v5": [
+     11,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "STATEMENTS"
+   ],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0063": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     2,
+     1,
+     4
+    ],
+    "v5": [
+     6,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0064": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     2,
+     1,
+     4
+    ],
+    "v5": [
+     6,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0065": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     2,
+     1,
+     4
+    ],
+    "v5": [
+     6,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0066": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     5,
+     2,
+     4
+    ],
+    "v5": [
+     9,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "CCTV",
+    "FIR_COPY",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "CCTV",
+    "FIR_COPY",
+    "MAG_REPORT",
+    "OWNERSHIP_PROOF",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "STOLEN_VEHICLE",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "OWNERSHIP_PROOF"
+   ],
+   "done_gold": [
+    "OWNERSHIP_PROOF"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0067": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     2,
+     1,
+     4
+    ],
+    "v5": [
+     6,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0068": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     2,
+     1,
+     4
+    ],
+    "v5": [
+     6,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "ORDER_DISOBEYED",
+    "PREVIOUS_RECORD",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0076": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     7,
+     0,
+     3
+    ],
+    "v5": [
+     10,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GAMBLING 12: Names of those caught and of those who ran away"
+   ],
+   "done_predicted": [
+    "GAMBLING_RAID",
+    "SEIZURE",
+    "STATEMENTS"
+   ],
+   "done_gold": [
+    "GAMBLING_RAID",
+    "SEIZURE"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0077": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0085": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     6,
+     0,
+     3
+    ],
+    "v5": [
+     9,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GAMBLING 12: Names of those caught and of those who ran away"
+   ],
+   "done_predicted": [
+    "GAMBLING_RAID",
+    "SEIZURE"
+   ],
+   "done_gold": [
+    "GAMBLING_RAID",
+    "SEIZURE"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0093": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     8,
+     0,
+     4
+    ],
+    "v5": [
+     12,
+     1,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0095": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0099": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     8,
+     0,
+     4
+    ],
+    "v5": [
+     12,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "INQUEST_PM",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0107": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     7,
+     0,
+     7
+    ],
+    "v5": [
+     14,
+     3,
+     0
+    ]
+   },
+   "reference": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "BANK_RECORDS",
+    "DIGITAL_PRESERVE",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PHONE_RECORDS",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "BANK_RECORDS",
+    "CONDITION_PANCHNAMA",
+    "DIGITAL_PRESERVE",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "GAMBLING_RAID",
+    "INQUEST_PM",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PHONE_RECORDS",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ABSCONDER",
+    "ARREST_SAFEGUARDS",
+    "GAMBLING_RAID",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "GAMBLING_RAID",
+    "INQUEST_PM",
+    "SEIZURE",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "GAMBLING_RAID",
+    "SEIZURE"
+   ],
+   "questions": [],
+   "situation_errors": {
+    "alcohol": [
+     false,
+     true
+    ]
+   }
+  },
+  "0109": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     3,
+     0,
+     9
+    ],
+    "v5": [
+     12,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "ARREST_SAFEGUARDS",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "ARREST_SAFEGUARDS",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "PREVIOUS_RECORD",
+    "STATEMENTS",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "MAG_REPORT",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "AFTER_RECOVERY"
+   ],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0118": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     9,
+     0,
+     3
+    ],
+    "v5": [
+     12,
+     1,
+     0
+    ]
+   },
+   "reference": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v5": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "FIR_COPY",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "BREATH_BLOOD",
+    "CONDITION_PANCHNAMA",
+    "LICENCE_RC",
+    "MAG_REPORT",
+    "PROHIBITION_MEDICAL",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [
+    "GPA 66(1)(b): Whether the person holds a liquor permit"
+   ],
+   "done_predicted": [
+    "CONDITION_PANCHNAMA",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "CONDITION_PANCHNAMA"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0131": {
+   "split": "test",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     5,
+     0,
+     5
+    ],
+    "v5": [
+     10,
+     2,
+     0
+    ]
+   },
+   "reference": [
+    "COPYRIGHT_PROOF",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VICTIM_UPDATE"
+   ],
+   "v5": [
+    "COPYRIGHT_PROOF",
+    "EXPERT_EXAM",
+    "FIR_COPY",
+    "INQUEST_PM",
+    "MAG_REPORT",
+    "NOTICE_35_3",
+    "PREVIOUS_RECORD",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "ARREST_SAFEGUARDS",
+    "COPYRIGHT_PROOF",
+    "MAG_REPORT",
+    "SEIZURE",
+    "SEIZURE_VIDEO",
+    "STATEMENTS"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "COPYRIGHT_PROOF",
+    "INQUEST_PM",
+    "SEIZURE",
+    "STATEMENTS",
+    "VISIT_SCENE"
+   ],
+   "done_gold": [
+    "SEIZURE"
+   ],
+   "questions": [],
+   "situation_errors": {}
+  },
+  "0133": {
+   "split": "dev",
+   "sections_from": "form",
+   "counts": {
+    "v4": [
+     4,
+     0,
+     7
+    ],
+    "v5": [
+     11,
+     0,
+     0
+    ]
+   },
+   "reference": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5": [
+    "AFTER_RECOVERY",
+    "AGE_PROOF",
+    "DELAY_REASON",
+    "FIR_COPY",
+    "FORENSIC_176_3",
+    "MAG_REPORT",
+    "MISSING_CHILD",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VICTIM_UPDATE",
+    "VISIT_SCENE"
+   ],
+   "v5_possible": [],
+   "v4": [
+    "MAG_REPORT",
+    "STATEMENTS",
+    "TRACE_UNKNOWN",
+    "VISIT_SCENE"
+   ],
+   "v4_unmapped": [],
+   "done_predicted": [
+    "AGE_PROOF"
+   ],
+   "done_gold": [],
+   "questions": [],
+   "situation_errors": {}
+  }
+ }
+}

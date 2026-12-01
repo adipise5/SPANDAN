@@ -16,11 +16,12 @@ function pipeLayout(graph) {
   return {
     __start__: {x: 46, y: PIPE.lane1, w: 60},
     route: {x: 168, y: PIPE.lane1, w: 112},
-    brief: {x: 318, y: PIPE.lane1, w: 112},
-    translate: {x: 476, y: PIPE.lane1, w: 132},
-    check_translation: {x: 646, y: PIPE.lane1, w: 150},
-    extract_claims: {x: 822, y: PIPE.lane1, w: 140},
-    extract_evidence: {x: 1000, y: PIPE.lane1, w: 150},
+    brief: {x: 300, y: PIPE.lane1, w: 100},
+    read_case: {x: 430, y: PIPE.lane1, w: 116},
+    translate: {x: 572, y: PIPE.lane1, w: 120},
+    check_translation: {x: 726, y: PIPE.lane1, w: 140},
+    extract_claims: {x: 884, y: PIPE.lane1, w: 128},
+    extract_evidence: {x: 1040, y: PIPE.lane1, w: 140},
     analyze_sections: {x: gateX.review_fir, y: PIPE.lane3, w: 140},
     assess_impact: {x: (gateX.start_plan + gateX.investigate) / 2 + 64, y: PIPE.lane3, w: 140},
     ...Object.fromEntries(graph.gates.map(key => [key, {x: gateX[key], y: PIPE.lane2, w: 120}])),
@@ -64,7 +65,9 @@ function pipeDiagram(graph, status) {
     out.push(label(pos.route.x + 10, PIPE.top - 6, 'back to Route'));
   }
   // Route can skip ahead when only checking or claim work is waiting.
-  for (const target of ['translate', 'check_translation', 'extract_claims', 'extract_evidence']) {
+  // v6: Read the case refines the checklist with model B, then returns to Route along the top.
+  if (has('read_case', 'route')) out.push(edge(`M${pos.read_case.x},${PIPE.lane1 - half} L${pos.read_case.x},${PIPE.top + 2}`, sel('read_case', 'route'), 'back'));
+  for (const target of ['read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence']) {
     if (has('route', target)) out.push(edge(`M${pos.route.x + 30},${PIPE.lane1 + half} C${pos.route.x + 60},${PIPE.lane1 + 60} ${pos[target].x - 30},${PIPE.lane1 + 60} ${pos[target].x - 20},${PIPE.lane1 + half + 3}`, sel('route', target), 'cond faint'));
   }
   out.push(label(pos.brief.x + 70, PIPE.lane1 + 58, 'then to the step that has work waiting'));

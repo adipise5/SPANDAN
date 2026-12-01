@@ -122,8 +122,64 @@ def gold_profile(key, fields, tables):
     return K.offence_profile(sections, tables), sections
 
 
+POLICIES = ('rules', 'app', 'fill', 'fill_facts', 'verify', 'override', 'calibrated', 'calibrated_yes', 'cuefree', 'cuefree_model',
+            'cuefree_calibrated', 'cuefree_calibrated_yes')
+TRUST = {}
+
+
+def policy_inputs(policy, rules_result, reading):
+    """How the v6 reader's answers are combined with the rules (see docs/v6). Returns evaluate() keyword arguments.
+    rules: v5. fill: the model answers only facts the rules left unknown, and adds steps done that the phrase lists
+    did not see. verify: as fill, and the model's 'no' also overrules a phrase-list 'yes' (fact or step done).
+    override: the model's answer replaces every phrase-list reading. cuefree: phrase lists off, no model (the
+    floor for wording the lists do not know). cuefree_model: phrase lists off, the model reads the text.
+    calibrated: each model answer carries the trust measured on the dev split (calibrate_trust.py): trusted answers
+    replace the phrase-list reading, others become a question when they disagree; 'done' readings are used only if
+    trusted. cuefree_calibrated: the same with the phrase lists off."""
+    if policy == 'rules' or not reading and policy != 'cuefree':
+        return {}
+    if policy == 'cuefree':
+        return {'cues': False}
+    sit = rules_result['situation']
+    done_ids = {i['id'] for i in rules_result['items'] if i['status'] == 'done'}
+    facts, done = reading.get('facts', {}), reading.get('done', {})
+    if policy == 'app':  # exactly what the app does: reader_mode 'fill' with the trust table, no 'done' readings
+        trust = TRUST.get('facts', {})
+        return {'readings': {f: {**r, 'trust': trust.get(f, {}).get(r.get('answer'), 'suggest')} for f, r in facts.items()},
+                'reader_mode': 'fill'}
+    if policy.startswith(('calibrated', 'cuefree_calibrated')):
+        trust = TRUST.get('facts', {})
+        facts = {f: {**r, 'trust': trust.get(f, {}).get(r.get('answer'), 'suggest')} for f, r in facts.items()}
+        if policy.endswith('_yes'):  # an untrusted 'no' never questions a phrase-list 'yes'
+            facts = {f: r for f, r in facts.items() if r['trust'] == 'auto' or r.get('answer') == 'yes'}
+        done = done if TRUST.get('done', {}).get('yes') == 'auto' else {}
+        done = {i: r for i, r in done.items() if r.get('answer') == 'yes'}
+        out = {'readings': facts, 'done_readings': done, 'reader_mode': 'calibrated'}
+        if policy.startswith('cuefree'):
+            out['cues'] = False
+        return out
+    if policy in ('fill', 'fill_facts'):
+        facts = {f: r for f, r in facts.items() if f in sit and sit[f]['value'] is None}
+        done = {} if policy == 'fill_facts' else {i: r for i, r in done.items()
+                                                    if r.get('answer') == 'yes' and i not in done_ids}
+    elif policy == 'verify':
+        facts = {f: r for f, r in facts.items() if f in sit and (sit[f]['value'] is None or (
+            sit[f]['source'] == 'text' and sit[f]['value'] is True and r.get('answer') == 'no'))}
+        done = {i: r for i, r in done.items() if (r.get('answer') == 'yes' and i not in done_ids)
+                or (r.get('answer') == 'no' and i in done_ids)}
+    out = {'readings': facts, 'done_readings': done, 'reader_mode': 'calibrated'}
+    if policy == 'cuefree_model':
+        out['cues'] = False
+    return out
+
+
 def run(args):
     tables = ref_tables = load_tables()
+    readings_file = json.loads(Path(args.readings).read_text(encoding='utf-8')) if args.readings else {}
+    if 'calibrated' in args.policy or args.policy == 'app':
+        TRUST.update(json.loads(Path(args.trust).read_text(encoding='utf-8')))
+    if args.policy not in ('rules', 'cuefree') and not readings_file:
+        raise SystemExit('--policy ' + args.policy + ' needs --readings')
     if args.ablation == 'schedule_only':  # punishment from the section-level schedule, not the Gazette subsection text
         tables = {**tables, 'law/provisions.jsonl': []}
     rule_set = K.rules()
@@ -165,6 +221,9 @@ def run(args):
         fields_v5 = {**fields, 'sections': found}
         t0 = time.perf_counter()
         result = K.evaluate(docs, fields_v5, found, tables, rule_set=rule_set)
+        extra_args = policy_inputs(args.policy, result, readings_file.get('firs', {}).get(key, {}))
+        if extra_args:
+            result = K.evaluate(docs, fields_v5, found, tables, rule_set=rule_set, **extra_args)
         ms = (time.perf_counter() - t0) * 1000
         gold = GOLD['documents'][key]
         # T1 situation: rules, and (if given) the model alone and rules with the model filling unknown facts
@@ -284,9 +343,10 @@ def run(args):
                                              if gold[f] is not None and gold[f] != result['situation'][f]['value']}}
 
     # T3 chargesheets
-    cs = chargesheets(args, tables, rule_set)
+    cs = chargesheets(args, tables, rule_set, readings_file)
     report = {
-        'label': args.label, 'ablation': args.ablation, 'rules_version': rule_set['version'], 'engine': K.VERSION, 'documents': len(texts),
+        'label': args.label, 'ablation': args.ablation, 'policy': args.policy,
+        'reader': {k: readings_file.get(k) for k in ('model', 'embed', 'reader', 'stats')} if readings_file else None, 'rules_version': rule_set['version'], 'engine': K.VERSION, 'documents': len(texts),
         'sections_from': dict(sections_found),
         'T1_situation': {s: summarise_features(feat[s]) for s in ('all', 'dev', 'test')},
         'T1_coverage_decided': cover['decided'] / cover['total'],
@@ -359,7 +419,8 @@ def charge_paragraph(text):
     return head + ' ' + flat[start.start(): start.start() + (end.start() if end else 2500)]
 
 
-def chargesheets(args, tables, rule_set):
+def chargesheets(args, tables, rule_set, readings_file=None):
+    readings_file = readings_file or {}
     rows, recall, extra_levels = {}, Counter(), Counter()
     done_c = Counter()
     for entry in GOLD_CS['chargesheets']:
@@ -370,8 +431,12 @@ def chargesheets(args, tables, rule_set):
         charge = charge_paragraph(text)
         fields = {}
         found, _ = K.all_sections(fields, charge)
-        start = K.evaluate([{'id': entry['id'], 'name': 'charge', 'kind': 'complaint', 'text': charge}],
-                           {'sections': found}, found, tables, rule_set=rule_set)
+        start_docs = [{'id': entry['id'], 'name': 'charge', 'kind': 'complaint', 'text': charge}]
+        reading = readings_file.get('chargesheets', {}).get(entry['id'], {})
+        start = K.evaluate(start_docs, {'sections': found}, found, tables, rule_set=rule_set)
+        extra_args = policy_inputs(args.policy, start, {'facts': reading.get('facts', {})})
+        if extra_args:
+            start = K.evaluate(start_docs, {'sections': found}, found, tables, rule_set=rule_set, **extra_args)
         proposed = {i['id'] for i in start['items']} - EXCLUDED
         definite = {i['id'] for i in start['items'] if i['status'] != 'possible'} - EXCLUDED
         taken = set(entry['actions']) - EXCLUDED
@@ -387,8 +452,11 @@ def chargesheets(args, tables, rule_set):
         v4, _, _ = v4_ids(v4fields, resolved)
         recall['v4_proposed'] += len(taken & v4)
         # completion: the whole chargesheet records what was done
-        full = K.evaluate([{'id': entry['id'], 'name': 'chargesheet', 'kind': 'statement', 'text': text}],
-                          {'sections': found}, found, tables, rule_set=rule_set)
+        full_docs = [{'id': entry['id'], 'name': 'chargesheet', 'kind': 'statement', 'text': text}]
+        full = K.evaluate(full_docs, {'sections': found}, found, tables, rule_set=rule_set)
+        extra_args = policy_inputs(args.policy, full, {'done': reading.get('done', {})})
+        if extra_args:
+            full = K.evaluate(full_docs, {'sections': found}, found, tables, rule_set=rule_set, **extra_args)
         predicted = {i['id'] for i in full['items'] if i['status'] == 'done'} - EXCLUDED
         done_c['tp'] += len(predicted & taken)
         done_c['fp'] += len(predicted - taken)
@@ -439,4 +507,7 @@ if __name__ == '__main__':
     parser.add_argument('--label', default='v5')
     parser.add_argument('--model-situation')
     parser.add_argument('--ablation', choices=['none', 'header_only', 'schedule_only'], default='none')
+    parser.add_argument('--readings', help='the private readings file from read_cases.py (stays outside the repo)')
+    parser.add_argument('--policy', choices=POLICIES, default='rules')
+    parser.add_argument('--trust', default=str(HERE.parents[1] / 'spandan' / 'reader_trust.json'))
     run(parser.parse_args())

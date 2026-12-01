@@ -10,6 +10,7 @@ annotated tag on its last commit:
 | v3 | `v3` | `v3.0` | Officer decisions beside the original: brief and English up front, fair model scheduling, FIR and chargesheet drafting, Docker only |
 | v4 | `v4` | `v4.0` | Source-backed evidence node, bilingual brief with rule English for the header, rule checks for mistranslations that passed v3 |
 | v5 | `v5` | `v5.0` | Investigation checklist from a situation model and cited rules: three-valued, asks when unsure, updates from the case file; benchmarked on real FIRs and chargesheets |
+| v6 | `v6` | `v6.0` | Generic reader: retrieval + one narrow question to a small model, per-fact trust measured on dev, officer sees untrusted readings as suggestions |
 
 To run an old version next to the current one:
 
@@ -464,3 +465,46 @@ and is small.
 
 - Officers have not used the v5 panel; usefulness is argued from recall, not observed.
 - Single annotator, one police station for the FIRs, one for the chargesheets.
+
+---
+
+## v6 (tag `v6.0`)
+
+Goal: make the checklist less dependent on the phrase lists written from one station's FIRs, using the local
+models more. Full method, prompt experiments and numbers: [v6/RESULTS.md](v6/RESULTS.md).
+
+### The changes, and why
+
+**1. A generic reader** (`spandan/reader.py`). For each fact the rules could not settle, bge-m3 finds the five most
+relevant sentences of the case file and model B answers one narrow question about them, naming the sentence it
+rests on; the quote is that sentence. No keywords: the model gets the fact's definition.
+
+**2. A new LangGraph node, `read_case`**, right after `brief`, once per change of the case file. The officer sees
+the rules checklist at once; the reading refines it. `GRAPH_REVISION` is 5.
+
+**3. Trust is measured, per fact.** `calibrate_trust.py` uses the dev split only: an answer direction is trusted at
+precision ≥ 0.9. Untrusted readings are shown on the officer's question as "the model reads this as …" with the
+sentence, never applied silently and never pre-selected.
+
+**4. Privacy guards in code.** Model calls only to 127.0.0.1; quotes from real documents stay outside the repo;
+`tests/test_no_real_text.py` checks the committed benchmark files.
+
+### Measured (test FIRs; qwen3:4b)
+
+| | v5 rules | v6 app default | v6 calibrated mode |
+|---|---|---|---|
+| Checklist F1 | 0.972 | 0.972 | 0.975 |
+| Steps IOs took, proposed incl. "may apply" | 0.750 | 0.750 | 0.792 |
+| Officer actions per FIR | 0.63 | 0.63 | 1.80 |
+| Phrase lists off: checklist F1 · actions | 0.886 · 3.0 | — | 0.886 · 5.0 |
+
+Honest reading: with 4B models the reader does not beat the phrase lists on these documents, and on unseen
+wording it raises fact recall (0.61 → 0.94) but at precision 0.73, which costs officers more corrections than it
+saves. v6 therefore ships the reader in the safe mode (only facts the rules left unknown, trusted answers only) and
+keeps the stronger mode one setting away, to be switched on when a larger model passes the same benchmark.
+
+### Checked
+
+- 238 tests pass (`python -m unittest discover -s tests`), including `test_reader_v6.py` and `test_no_real_text.py`.
+- Live against local Ollama on fictional FIRs: cases with no unknown fact need no model call; a fictional missing
+  girl's age was misread by qwen3:4b and correctly stayed a question.

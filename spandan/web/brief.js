@@ -540,20 +540,36 @@ function stepView(step, id) {
 
 function questionView(q, id) {
   return '<li class="step-question"><strong>' + safe(q.question) + '</strong>' +
+    (q.suggested != null ? ' <small>The model reads this as <strong>' + (q.suggested ? 'yes' : 'no') + '</strong> from:</small>' +
+      (q.quote ? ' <q dir="auto" lang="gu">' + safe(q.quote) + '</q>' : '') : '') +
     (q.if_yes_adds.length ? ' <small>If yes, adds: ' + safe(q.if_yes_adds.slice(0, 3).join('; ')) +
       (q.if_yes_adds.length > 3 ? '…' : '') + '</small>' : '') +
     '<form data-form="checklist" data-url="/api/cases/' + safe(id) + '/checklist/answer">' + hiddenInput('feature', q.feature) +
     '<div class="field-grid">' + officerField() +
-    '<label class="field">Answer<select name="value"><option value="yes">Yes</option><option value="no">No</option></select></label>' +
+    // No answer is pre-selected from an untrusted model suggestion: a wrong default would be clicked through.
+    '<label class="field">Answer<select name="value" required><option value="" selected disabled>Choose</option>' +
+      '<option value="yes">Yes</option><option value="no">No</option></select></label>' +
     '<label class="field">Note (optional)<input name="note" maxlength="2000"></label></div>' +
     '<p class="form-error" role="alert" hidden></p><button class="button secondary" type="submit">Save answer</button></form></li>';
+}
+
+const sourceLabel = {form: 'from the form', section: 'from the cited section', text: 'from the wording of the documents',
+  model: 'read by the model', model_suggests: 'the model suggests it', evidence: 'accepted evidence', officer: 'your answer',
+  unknown: 'not settled'};
+
+function readingLine(r) {
+  if (!r) return '';
+  if (r.status === 'pending') return ' <strong>The model is still reading the case file; the list may change.</strong>';
+  if (r.status === 'error') return ' <strong>The model could not read the case file (is Ollama running?); this list is from rules only.</strong>';
+  if (r.status === 'current') return ' Facts read by rules and ' + safe(r.model) + (r.trusted ? '' : ' (its readings are shown as questions)') + '.';
+  return '';
 }
 
 function situationView(situation) {
   const rows = Object.entries(situation).filter(([, f]) => f.value !== false);
   return '<details class="fold"><summary>What the checklist is based on (' + rows.length + ' facts)</summary><dl class="brief-grid">' +
     rows.map(([name, f]) => '<div class="brief-row"><dt>' + safe(name.replace(/_/g, ' ')) + '</dt><dd>' +
-      (f.value === null ? '<span class="warn">Not known</span> ' : 'Yes ') + '<small>' + safe(f.why) + ' · ' + safe(f.source) + '</small>' +
+      (f.value === null ? '<span class="warn">Not known</span> ' : 'Yes ') + '<small>' + safe(f.why) + ' · ' + safe(sourceLabel[f.source] || f.source) + '</small>' +
       (f.quote ? ' <q dir="auto" lang="gu">' + safe(f.quote) + '</q>' : '') + '</dd></div>').join('') + '</dl></details>';
 }
 
@@ -573,6 +589,7 @@ function checklistPanel(inv, id, compact) {
     '<p class="hint">' + safe(s.open || 0) + ' open (' + safe(s.immediate_open || 0) + ' to do now, ' + safe(s.law_open || 0) +
     ' required by law) · ' + safe(s.done || 0) + ' done · ' + safe(s.possible || 0) + ' may apply. ' +
     'Recomputed from every document of the case and your answers. Rules ' + safe(inv.rules_version) + ' are a draft pending legal review.' +
+    readingLine(inv.reading) +
     (offence.max_years != null ? ' Highest punishment read from the KB: ' + safe(offence.max_years >= 99 ? 'life or death' : offence.max_years + ' years') +
       ' (' + safe(offence.max_years_section) + ').' : '') +
     (offence.sections_from === 'document' ? ' <strong>Sections were found later in the document, not on the form header.</strong>' : '') + '</p>' +

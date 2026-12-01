@@ -53,6 +53,7 @@ GATES = {
 }
 AUTOMATIC = {
     'brief': 'Rules read the form header, cite the KB for each section, build the checklist and skip form lines',
+    'read_case': 'Model B reads the facts the rules could not settle, from the sentences that matter; checklist refines',
     'route': 'next_gate() reads the case from SQLite: queued text first, then claims, then the earliest open gate',
     'translate': 'Model A identifies the language and translates each queued passage; rules check L0 and L1',
     'check_translation': 'Model B and the NLI model check every translated passage (L2, L3, second translation)',
@@ -62,8 +63,8 @@ AUTOMATIC = {
     'assess_impact': 'Re-run the legal check for a new statement and compare with the baseline',
 }
 ACTIONS = {'analyze': 'analyze_sections', 'check_impact': 'assess_impact'}
-MODEL_NODES = ['translate', 'check_translation', 'extract_claims', 'extract_evidence']
-GRAPH_REVISION = 4  # bump when node names change, so old checkpoints are not resumed into missing nodes
+MODEL_NODES = ['read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence']
+GRAPH_REVISION = 5  # bump when node names change, so old checkpoints are not resumed into missing nodes
 # Which officer gates may start which automatic action.
 ALLOWED = {'review_fir': ('analyze', 'check_impact'), 'start_plan': ('check_impact',), 'investigate': ('check_impact',),
            'police_report': ('check_impact',)}
@@ -94,6 +95,7 @@ class Context:
     # waiting for the model worker. callable(case_id) `worked` records that a model batch ran.
     should_yield: Any = None
     worked: Any = None
+    reader: Any = None  # v6: spandan.reader.CaseReader
 
 
 # v3: how much model work one pass through translate -> check_translation -> extract_claims may do before the case
@@ -155,6 +157,7 @@ def case_summary(conn, case_id):
         )
     """, (case_id, graph['version'])).fetchone()[0]
     from .evidence import ENABLED as EVIDENCE_ENABLED, work as evidence_work
+    from .reader import reading_queued
     evidence_queued = len(evidence_work(conn, case_id)) if EVIDENCE_ENABLED else 0
     return {
         'title': graph['case']['case_ref'] or graph['case']['filename'],
@@ -175,6 +178,7 @@ def case_summary(conn, case_id):
         'ocr_pending': sum(item['status'] == 'ocr_pending' for item in graph['pending']),
         'claims_queued': sum(item['status'] == 'claim_queue' for item in graph['pending']),
         'evidence_queued': evidence_queued,
+        'reading_queued': briefed and reading_queued(conn, case_id),
         'processing': len(graph['pending']) - len(text),
         'tasks_open': open_steps, 'tasks_required': required,
         'tasks_overdue': overdue, 'updates_to_review': updates_open,
@@ -185,6 +189,8 @@ def route(summary):
     """Pick the next node: automatic work first, then the earliest open officer gate."""
     if not summary.get('briefed', True):
         return 'brief'  # v2: the case sheet comes first, before any model runs
+    if summary.get('reading_queued'):
+        return 'read_case'  # v6: the checklist is what the officer acts on first
     if summary['text_queued']:
         return 'translate'
     if summary.get('text_translated'):
@@ -227,7 +233,7 @@ def next_work(summary):
         if summary['report_review'] == 'returned' and not summary['report_stale']:
             return 'correct_report'
         return 'check_report'
-    return {'brief': 'wait_for_checks', 'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
+    return {'brief': 'wait_for_checks', 'read_case': 'wait_for_checks', 'translate': 'wait_for_checks', 'check_translation': 'wait_for_checks',
             'extract_claims': 'wait_for_checks', 'extract_evidence': 'wait_for_checks',
             'review_claims': 'review_accounts', 'investigate': 'work_investigation'}.get(stage, stage)
 
@@ -304,6 +310,22 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
     update = {'stage': 'check_translation'}
     if any(checked.values()):
         update['log'] = _log('check_translation', **checked)
+    return update
+
+
+def read_case(state: CaseState, runtime: Runtime[Context]):
+    """v6: model B reads the situation facts the rules left to the text (spandan.reader), once per change of the
+    case file. The checklist is recomputed from it on every view."""
+    ctx = runtime.context
+    update = {'stage': 'read_case'}
+    if ctx.reader is not None and not ctx.stopping.is_set():
+        if ctx.worked:
+            ctx.worked(state['case_id'])
+        try:
+            if ctx.reader.advance(ctx.store, state['case_id']):
+                update['log'] = _log('read_case', read=1)
+        except Exception as error:
+            LOGGER.error('Case reading failed internally (%s).', type(error).__name__)
     return update
 
 
@@ -404,6 +426,7 @@ def build():
     graph = StateGraph(CaseState, context_schema=Context)
     graph.add_node('route', route_node)
     graph.add_node('brief', brief)
+    graph.add_node('read_case', read_case)
     graph.add_node('translate', translate)
     graph.add_node('check_translation', check_translation)
     graph.add_node('extract_claims', extract_claims)
@@ -416,9 +439,10 @@ def build():
         graph.add_node(name, _gate(name), destinations=('route', *actions))
     graph.add_edge(START, 'route')
     graph.add_conditional_edges('route', next_gate,
-                                 ['brief', 'translate', 'check_translation', 'extract_claims', 'extract_evidence',
+                                 ['brief', 'read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence',
                                   *GATES, END])
     graph.add_edge('brief', 'route')
+    graph.add_edge('read_case', 'route')
     graph.add_edge('translate', 'check_translation')
     graph.add_edge('check_translation', 'extract_claims')
     graph.add_edge('extract_claims', 'extract_evidence')
@@ -437,13 +461,15 @@ class Pipeline:
 
     def __init__(self, store, models, actions, path=None, kb=None):
         from .evidence import ENABLED, EvidenceExtractor
+        from .reader import ENABLED as READER_ENABLED, CaseReader
         self.store = store
         with store.connection() as conn:
             install_commands(conn)
         self.stopping = threading.Event()
         evidence = EvidenceExtractor(models) if ENABLED else None
         self.context = Context(store, Validator(models), ClaimExtractor(models), evidence, self.stopping, actions, kb,
-                               should_yield=self._should_yield, worked=self._worked)
+                               should_yield=self._should_yield, worked=self._worked,
+                               reader=CaseReader(models) if READER_ENABLED else None)
         self.wanted = defaultdict(int)  # officer actions waiting for each case's lock
         self.batched = set()  # cases that ran a model batch in their current run (the run may then yield)
         self.no_yield = set()  # cases run inline for an officer action: they go on to the gate
@@ -661,6 +687,18 @@ STEPS = {
               'Header and closing lines the brief already holds are marked as form lines and skip the models; the '
               'officer can send any of them for translation.'),
     ],
+    'read_case': [
+        _step('Facts the rules left open', ['rules'], 'checklist:situation',
+              'Only facts not settled by the form, the cited sections, accepted evidence or the officer are read.'),
+        _step('Find the sentences', ['search'], 'reader:Index.top',
+              'bge-m3 (multilingual) picks the five sentences of the case file most relevant to each question.'),
+        _step('Ask one question', ['model_b'], 'reader:read_facts',
+              'Model B answers yes, no or not stated about those sentences and names the sentence; the quote is that '
+              'sentence, so it is in the document.', 'A model failure is an abstention, never a guess.'),
+        _step('Trust or ask', ['rules'], 'checklist:situation',
+              'Answers the model was measured to get right (reader_trust.json, dev split) update the checklist; '
+              'others that disagree with the rules become a question with the quoted sentence.'),
+    ],
     'route': [
         _step('Read the case', ['data'], 'pipeline:case_summary',
               'Counts what is open in SQLite: queued or translated text, queued claims, open reviews, FIR, plan, '
@@ -763,7 +801,7 @@ MODEL_KINDS = ('model_a', 'model_b', 'nli', 'search')
 def node_models(key):
     used = {kind for step in STEPS.get(key, []) for kind in step['kinds']}
     return [kind for kind in MODEL_KINDS if kind in used]
-TITLES = {'brief': 'Case brief', 'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
+TITLES = {'brief': 'Case brief', 'read_case': 'Read the case', 'route': 'Route', 'translate': 'Translate', 'check_translation': 'Check translation',
           'extract_claims': 'Extract claims', 'extract_evidence': 'Extract evidence',
           'analyze_sections': 'Analyse sections', 'assess_impact': 'Assess impact',
           'review_text': 'Clarify text', 'review_claims': 'Review accounts', 'review_fir': 'Sections and FIR',

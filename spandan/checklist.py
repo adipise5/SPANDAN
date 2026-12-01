@@ -30,7 +30,7 @@ import regex
 
 from .brief import ACTS, IPC_TO_BNS, _sections, ascii_digits
 
-VERSION = 'checklist-v5.2'  # v5.2: ask only when a law or proof step hangs on the answer
+VERSION = 'checklist-v6.0'  # v6: generic reader (spandan.reader) for facts and completion
 RULES_PATH = Path(__file__).with_name('checklist_rules.json')
 GU = r'\p{Gujarati}'
 NOT_GU = r'(?<![\p{Gujarati}])'
@@ -257,9 +257,13 @@ def _fact(value, source, why, hit=None):
     return out
 
 
-def situation(documents, fields, profile, *, facts=None, answers=None):
-    """Read the situation features. Returns {feature: {value, source, why, quote?}}; value is True, False or None."""
-    docs = Docs(documents)
+def situation(documents, fields, profile, *, facts=None, answers=None, readings=None, cues=True, reader_mode='fill'):
+    """Read the situation features. Returns {feature: {value, source, why, quote?}}; value is True, False or None.
+
+    v6: `readings` are the generic reader's answers (spandan.reader.read_facts). A yes or no with its sentence
+    replaces what the phrase lists read or left unknown; it never replaces the form, the cited sections, accepted
+    evidence or an officer answer. `cues=False` switches the phrase lists off (the benchmark's unseen-wording test)."""
+    docs = Docs(documents if cues else [])
     fields = fields or {}
     cat = profile['categories']
     out = {}
@@ -448,6 +452,23 @@ def situation(documents, fields, profile, *, facts=None, answers=None):
                      _fact(True, 'text', 'A threat is described', hit) if hit else
                      _fact(False, 'text', 'No threat is described'))
 
+    # v6: the generic reader (spandan.reader). reader_mode 'fill' (the default, chosen on the benchmark): the model
+    # settles only facts the rules left unknown; an answer it is trusted on (measured per fact on the dev split,
+    # reader_trust.json) is used, any other is attached to the officer's question as a suggestion with its sentence.
+    # 'calibrated' (for a stronger model): it may also read facts the phrase lists read, and an untrusted answer that
+    # disagrees becomes a question. With 4B models 'calibrated' tripled officer actions (docs/v6/RESULTS.md).
+    for key, reading in (readings or {}).items():
+        if key not in out or out[key]['source'] not in ('text', 'unknown') or reading.get('answer') not in ('yes', 'no'):
+            continue
+        if reader_mode == 'fill' and out[key]['value'] is not None:
+            continue
+        value = reading['answer'] == 'yes'
+        hit = {'quote': reading.get('quote', ''), 'doc': reading.get('doc')} if reading.get('quote') else None
+        if reading.get('trust', 'auto') == 'auto':
+            out[key] = _fact(value, 'model', 'Read from the case file by the model', hit)
+        elif out[key]['value'] != value:
+            out[key] = {**_fact(None, 'model_suggests', 'The model reads this as ' + ('yes' if value else 'no')
+                                + '; please confirm.', hit), 'suggested': value}
     # accepted evidence facts, then officer answers, override the rule reading
     for fact in facts or []:
         kind = fact.get('kind')
@@ -634,22 +655,35 @@ def _why(ctx, sit, profile):
 
 
 def evaluate(documents, fields, sections, tables=None, *, facts=None, answers=None, decisions=None, rule_set=None,
-             profile=None):
+             profile=None, readings=None, done_readings=None, cues=True, reader_mode='fill'):
     """The checklist for a case. `documents` = [{id, name, kind, text}] with the complaint first; `sections` = the
     cited sections ({act, section, label}); `answers` = officer answers {feature: bool}; `decisions` = officer
     decisions per item {item_id: {status: done|not_applicable, note}}."""
     rule_set = rule_set or rules()
     fields = fields or {}
     profile = profile or offence_profile(sections or [], tables)
-    sit = situation(documents, fields, profile, facts=facts, answers=answers)
+    sit = situation(documents, fields, profile, facts=facts, answers=answers, readings=readings, cues=cues,
+                    reader_mode=reader_mode)
     extra = {'delay_days': _delay_days(fields)}
-    docs = Docs(documents)
+    docs = Docs(documents if cues else [])
+    done_readings = done_readings or {}
+
+    def completion_of(item):
+        # v6: the reader's yes adds a step done in words the phrase lists do not know; its no overrules a phrase hit
+        # (an order or a pending request that the negation check missed)
+        reading = done_readings.get(item['id']) or {}
+        if reading.get('answer') == 'yes':
+            return {'doc': reading.get('doc'), 'doc_name': reading.get('doc_name'), 'quote': reading.get('quote'),
+                    'source': 'model'}
+        if reading.get('answer') == 'no':
+            return None
+        return completion(item, docs)
     items = []
     for item in rule_set['items']:
         ctx = Ctx(sit, profile, extra)
         applies = _condition(item, ctx)
         if applies is False:
-            done = completion(item, docs) if item.get('show_if_done') else None
+            done = completion_of(item) if item.get('show_if_done') else None
             if done:
                 items.append({'id': item['id'], 'title': item['title'], 'level': item['level'], 'urgency': item['urgency'],
                               'phase': item['phase'], 'basis': item['basis'], 'status': 'done', 'required': False,
@@ -659,7 +693,7 @@ def evaluate(documents, fields, sections, tables=None, *, facts=None, answers=No
         unknown = sorted({u for u in ctx.used if u in sit and sit[u]['value'] is None})
         if applies is None and 'punishment' in ctx.used and not unknown:
             unknown = ['sections']
-        done = completion(item, docs)  # a step found done settles a 'may apply' too
+        done = completion_of(item)  # a step found done settles a 'may apply' too
         decision = (decisions or {}).get(item['id'])
         status = ('done' if done else 'open') if applies else 'possible'
         if decision and decision.get('status') in ('done', 'not_applicable'):
@@ -721,7 +755,9 @@ def questions(sit, profile, extra, rule_set=None):
         score = sum(LEVEL_WEIGHT[levels[k]] for k in settled)
         # Ask only when a legal duty or proof hangs on the answer; a lead that may apply is shown, not asked.
         if any(levels[k] != 'lead' for k in settled):
+            suggested = fact.get('suggested')
             out.append({'feature': name, 'question': FEATURES[name][0], 'why': fact['why'], 'value': score,
+                        'quote': fact.get('quote'), 'suggested': suggested,
                         'if_yes_adds': [titles[k] for k in sorted(adds, key=lambda k: LEVEL_ORDER[levels[k]])]})
     return sorted(out, key=lambda q: -q['value'])
 

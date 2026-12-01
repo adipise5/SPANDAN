@@ -1,0 +1,205 @@
+{
+ "model": "qwen3:4b",
+ "reader": "reader-v6.0",
+ "calibrated_on": "dev split only",
+ "rule": "auto when precision >= 0.9 over >= 3 dev answers; else suggest",
+ "facts": {
+  "accused_absconding": {
+   "yes": "suggest",
+   "yes_precision": 0.0,
+   "n_yes": 2,
+   "no": "suggest",
+   "no_precision": 0.8,
+   "n_no": 10
+  },
+  "accused_caught": {
+   "yes": "suggest",
+   "yes_precision": 0.818,
+   "n_yes": 11,
+   "no": "suggest",
+   "no_precision": 1.0,
+   "n_no": 2
+  },
+  "accused_named": {
+   "yes": "auto",
+   "yes_precision": 1.0,
+   "n_yes": 16,
+   "no": "suggest",
+   "no_precision": 1.0,
+   "n_no": 2
+  },
+  "accused_unknown": {
+   "yes": "suggest",
+   "yes_precision": 0.667,
+   "n_yes": 6,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 11
+  },
+  "alcohol": {
+   "yes": "suggest",
+   "yes_precision": 0.857,
+   "n_yes": 7,
+   "no": "suggest",
+   "no_precision": 1.0,
+   "n_no": 1
+  },
+  "digital_evidence": {
+   "yes": "suggest",
+   "yes_precision": 1.0,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 8
+  },
+  "financial_trail": {
+   "yes": "suggest",
+   "yes_precision": 1.0,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 5
+  },
+  "group_offence": {
+   "yes": "suggest",
+   "yes_precision": 0.333,
+   "n_yes": 3,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 5
+  },
+  "hit_and_run": {
+   "yes": "suggest",
+   "yes_precision": 0.0,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 9
+  },
+  "missing_person": {
+   "yes": "suggest",
+   "yes_precision": 0.5,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 9
+  },
+  "multiple_accused": {
+   "yes": "auto",
+   "yes_precision": 1.0,
+   "n_yes": 5,
+   "no": "auto",
+   "no_precision": 0.9,
+   "n_no": 10
+  },
+  "police_complainant": {
+   "yes": "auto",
+   "yes_precision": 0.923,
+   "n_yes": 13,
+   "no": "suggest",
+   "no_precision": 0.6,
+   "n_no": 5
+  },
+  "property_lost": {
+   "yes": "suggest",
+   "yes_precision": 0.25,
+   "n_yes": 4,
+   "no": "suggest",
+   "no_precision": 0.857,
+   "n_no": 7
+  },
+  "property_seized": {
+   "yes": "suggest",
+   "yes_precision": 0.5,
+   "n_yes": 6,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 9
+  },
+  "public_place": {
+   "yes": "suggest",
+   "yes_precision": 0.818,
+   "n_yes": 11,
+   "no": "suggest",
+   "no_precision": null,
+   "n_no": 0
+  },
+  "road_accident": {
+   "yes": "suggest",
+   "yes_precision": null,
+   "n_yes": 0,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 18
+  },
+  "threat": {
+   "yes": "auto",
+   "yes_precision": 1.0,
+   "n_yes": 3,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 9
+  },
+  "vehicle_involved": {
+   "yes": "auto",
+   "yes_precision": 1.0,
+   "n_yes": 8,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 4
+  },
+  "vehicle_stolen": {
+   "yes": "suggest",
+   "yes_precision": 0.5,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 11
+  },
+  "victim_died": {
+   "yes": "suggest",
+   "yes_precision": null,
+   "n_yes": 0,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 13
+  },
+  "victim_female": {
+   "yes": "suggest",
+   "yes_precision": 1.0,
+   "n_yes": 1,
+   "no": "suggest",
+   "no_precision": 0.0,
+   "n_no": 1
+  },
+  "victim_injured": {
+   "yes": "suggest",
+   "yes_precision": 1.0,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 7
+  },
+  "victim_minor": {
+   "yes": "suggest",
+   "yes_precision": 1.0,
+   "n_yes": 1,
+   "no": "suggest",
+   "no_precision": 0.75,
+   "n_no": 4
+  },
+  "weapon_used": {
+   "yes": "suggest",
+   "yes_precision": 0.5,
+   "n_yes": 2,
+   "no": "auto",
+   "no_precision": 1.0,
+   "n_no": 6
+  }
+ },
+ "done": {
+  "yes": "ignore",
+  "yes_precision": 0.227,
+  "n_yes": 22
+ }
+}

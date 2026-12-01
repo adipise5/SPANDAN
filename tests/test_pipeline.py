@@ -81,7 +81,7 @@ class PipelineTests(unittest.TestCase):
             status = self.wait(client, case_id)
             self.assertEqual(status['stage'], 'review_claims')
             self.assertEqual([entry['node'] for entry in status['log']],
-                             ['brief', 'translate', 'check_translation', 'extract_claims', 'extract_evidence'])
+                             ['brief', 'read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence'])
             self.assertEqual(client.get(f'/api/cases/{case_id}/overview').json()['next_work'], 'review_accounts')
 
             # The officer confirms the escalated claim; the graph resumes and moves to the FIR gate.
