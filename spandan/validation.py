@@ -7,13 +7,13 @@ import regex
 from .brief import registration_numbers
 
 from .intake import MAX_PASSAGE, script_spans
-from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, Review, Translation, models_available,
-                     single_model)
+from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, NLIInputTooLong, Review, Translation,
+                     models_available, single_model)
 from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, value_anchors
 
 # v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
 # neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
-VALIDATOR_VERSION = 'typed-validator-v3'
+VALIDATOR_VERSION = 'typed-validator-v3.1'  # Phase 1: cross-translation NLI fails closed
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
 LANGUAGE_MINIMUM = 0.85
 LANGUAGES = {'en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or',
@@ -190,6 +190,49 @@ def passed_all_layers(result):
 
 
 CONTRADICTION_LIMIT = 0.8  # NLI contradiction probability that holds a passage
+ENGLISH_SENTENCE = regex.compile(r'(?<=[.!?])\s+(?=\S)')
+
+
+def cross_translation_check(models, first, second, limit=None):
+    """L2 second opinion: NLI contradiction between two independent English versions, in both directions.
+
+    Fails closed (Phase 1): if the NLI model is unavailable the check fails with slot 'service', and if the pair is
+    too long it is compared sentence by sentence when both versions have the same number of sentences, otherwise it
+    fails with slot 'length'. Before Phase 1 both cases passed silently ("the independent review above stands").
+    Returns {ok, slot, detail, scores, method}."""
+    limit = CONTRADICTION_LIMIT if limit is None else limit
+    try:
+        scores = models.entailment([(first, second), (second, first)])
+        contradiction = min(score['contradiction'] for score in scores)
+        ok = contradiction < limit
+        return {'ok': ok, 'slot': 'statement', 'scores': scores, 'method': 'whole passage',
+                'detail': 'The two independent English versions do not contradict each other.' if ok else
+                          'The two independent English versions contradict each other.'}
+    except NLIInputTooLong:
+        pass
+    except ModelError:
+        return {'ok': False, 'slot': 'service', 'scores': [], 'method': 'unavailable',
+                'detail': 'The NLI model was unavailable; the check did not run, so the passage is held.'}
+    left, right = ENGLISH_SENTENCE.split(first.strip()), ENGLISH_SENTENCE.split(second.strip())
+    if len(left) != len(right) or len(left) < 2:
+        return {'ok': False, 'slot': 'length', 'scores': [], 'method': 'too long, sentences not aligned',
+                'detail': 'Too long for the NLI model, and the two versions do not align sentence by sentence; held.'}
+    pairs = [pair for a, b in zip(left, right) for pair in ((a, b), (b, a))]
+    try:
+        scores = models.entailment(pairs)
+    except NLIInputTooLong:
+        return {'ok': False, 'slot': 'length', 'scores': [], 'method': 'too long per sentence',
+                'detail': 'A sentence pair is still too long for the NLI model; held.'}
+    except ModelError:
+        return {'ok': False, 'slot': 'service', 'scores': [], 'method': 'unavailable',
+                'detail': 'The NLI model was unavailable; the check did not run, so the passage is held.'}
+    worst = max(min(scores[i]['contradiction'], scores[i + 1]['contradiction']) for i in range(0, len(scores), 2))
+    ok = worst < limit
+    return {'ok': ok, 'slot': 'statement', 'scores': scores, 'method': 'sentence by sentence',
+            'detail': 'Compared sentence by sentence: no aligned pair contradicts.' if ok else
+                      'Compared sentence by sentence: an aligned pair contradicts.'}
+
+
 TERMINAL_MARK = regex.compile(r'[.।॥!?:;,][”’"\']*$')  # a line ending like this is a sentence or a form label
 QUOTE_FOLD = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-'})
 
@@ -720,18 +763,16 @@ class Validator:
                            {'id': record['evidence']['passage'], 'source': source, 'language': language,
                             'language_code': code, 'retry_feedback': None}, Translation, 900)
         item['translations']['B'] = _tidy(alternative.english)
-        try:
-            first, second = _body(english), _body(alternative.english)
-            scores = self.models.entailment([(first, second), (second, first)])
-            # Held only when each version contradicts the other: a real change of meaning (who did what, a negation,
-            # a different object) does; a differently spelled place name usually contradicts in one direction only.
-            contradiction = min(score['contradiction'] for score in scores)
-            agrees = contradiction < CONTRADICTION_LIMIT
-            detail = 'The two independent English versions do not contradict each other.'
-        except ModelError:
-            scores, agrees = [], True
-            detail = 'Too long for the NLI model; the independent review above stands.'
-        if not _layer(item, 'L2', _check('Cross-translation consistency', agrees, detail, 'statement', scores=scores)):
+        first, second = _body(english), _body(alternative.english)
+        outcome = cross_translation_check(self.models, first, second)
+        if not _layer(item, 'L2', _check('Cross-translation consistency', outcome['ok'], outcome['detail'],
+                                         outcome['slot'], scores=outcome['scores'], method=outcome['method'])):
+            if outcome['slot'] == 'service':
+                return 'clarify', 'service', ('The NLI check could not run, so the two translations were not compared. '
+                                              'Recheck this passage once the local NLI model is available.')
+            if outcome['slot'] == 'length':
+                return 'clarify', 'length', ('This passage is too long for the NLI model to compare the two '
+                                             'translations sentence by sentence. Split or restate it.')
             return 'clarify', 'statement', ('The two models translated this passage with different meanings. Compare '
                                             '"' + english[:200] + '" with "' + alternative.english[:200] + '" and '
                                             'record what the person actually said.')

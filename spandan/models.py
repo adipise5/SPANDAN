@@ -35,6 +35,10 @@ class ModelOutputLimit(ModelError):
     """The inference engine exhausted the response budget."""
 
 
+class NLIInputTooLong(ModelError):
+    """A premise/hypothesis pair does not fit the NLI model's context window."""
+
+
 class ResponseCache:
     """Exact-request cache for local model answers (v2).
 
@@ -267,7 +271,7 @@ class LocalModels:
         tokenizer, session = self.nli_runtime
         encodings = tokenizer.encode_batch(pairs)
         if any(len(encoding.ids) > 512 for encoding in encodings):
-            raise ModelError('A statement pair exceeds the NLI model context.')
+            raise NLIInputTooLong('A statement pair exceeds the NLI model context.')
         fields = {
             'input_ids': [e.ids for e in encodings],
             'attention_mask': [e.attention_mask for e in encodings],

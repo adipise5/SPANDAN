@@ -28,7 +28,7 @@ import regex
 from pydantic import Field
 
 from .claims import action_key
-from .models import ModelError, ModelOutputLimit, Response, models_available, single_model
+from .models import ModelError, ModelOutputLimit, NLIInputTooLong, Response, models_available, single_model
 from .rules import TOKEN, Masker, digest, digit_numbers, value_anchors
 from .store import Conflict, classification, encode, now
 from .validation import (_fold, _locate, historical_translation_issue, passed_all_layers, placeholder_problems, placeholder_roles,
@@ -36,7 +36,7 @@ from .validation import (_fold, _locate, historical_translation_issue, passed_al
 
 LOGGER = logging.getLogger('spandan.evidence')
 
-EVIDENCE_VERSION = 'evidence-v2'
+EVIDENCE_VERSION = 'evidence-v2.1'  # Phase 1: NLI veto fails closed
 ENABLED = os.environ.get('SPANDAN_EVIDENCE', '1') != '0'
 CHUNK_CHARS = max(300, int(os.environ.get('SPANDAN_EVIDENCE_CHUNK', '1800')))  # characters of English per chunk
 OVERLAP_CHARS = max(0, int(os.environ.get('SPANDAN_EVIDENCE_OVERLAP', '400')))  # repeated at the start of the next
@@ -600,7 +600,9 @@ class EvidenceExtractor:
                 ok = bool(verdict and verdict.supported and verdict.value_exact and verdict.role_correct)
                 if not ok:
                     fact['problems'].append('verifier_rejected: ' + (verdict.reason if verdict else 'no verdict'))
-                if score and score['contradiction'] >= CONTRADICTION_LIMIT:
+                if score and 'unavailable' in score:
+                    fact['problems'].append('nli_unchecked: ' + score['unavailable'])
+                elif score and score['contradiction'] >= CONTRADICTION_LIMIT:
                     fact['problems'].append('nli_contradiction')
                 fact['verification'] = {
                     'method': 'model_b', 'model': self.models.b, 'independent': independent,
@@ -612,7 +614,11 @@ class EvidenceExtractor:
                 fact['status'] = 'needs_review' if fact['problems'] else 'verified'
 
     def _contradictions(self, group):
-        """NLI as a second opinion that only vetoes: a fact whose quote contradicts it is held for an officer."""
+        """NLI as a second opinion that only vetoes: a fact whose quote contradicts it is held for an officer.
+
+        Phase 1: fails closed. A pair the NLI model cannot score (unavailable, or too long) maps to
+        {'unavailable': reason}, and the caller holds that fact for review instead of letting the verifier's verdict
+        stand alone. Pairs are retried one by one so one long quote does not hold the whole group."""
         pairs = {}
         for index, fact in enumerate(group):
             masked = fact['_masked']
@@ -623,10 +629,18 @@ class EvidenceExtractor:
         if not pairs:
             return {}
         try:
-            scores = self.models.entailment(list(pairs.values()))
+            return dict(zip(pairs, self.models.entailment(list(pairs.values()))))
         except ModelError:
-            return {}  # the NLI model is optional for this check; the verifier's verdict still stands
-        return dict(zip(pairs, scores))
+            pass
+        scores = {}
+        for index, pair in pairs.items():
+            try:
+                scores[index] = self.models.entailment([pair])[0]
+            except NLIInputTooLong:
+                scores[index] = {'unavailable': 'too_long'}
+            except ModelError:
+                scores[index] = {'unavailable': 'nli_unavailable'}
+        return scores
 
     # -- finishing a document
 
