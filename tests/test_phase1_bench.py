@@ -162,5 +162,45 @@ class SymbolicEvaluatorTests(unittest.TestCase):
             self.assertNotIn('english', out.read_text(encoding='utf-8').replace('"english"', ''))
 
 
+class GateTableTests(unittest.TestCase):
+    def write(self, folder, kappa=0.8, configs=('B0', 'B1', 'B2', 'B4')):
+        scores = {'alpha': 0.02, 'delta': 0.05, 'agreement': {'kappa_critical': kappa},
+                  'configs': {c: {'passages': 100, 'released': 80, 'coverage': 0.8, 'escape_rate': 0.0125,
+                                  'escape_ci95_exact': [0.0003, 0.0677], 'aurc': 0.01,
+                                  'alpha_check': {'upper_cluster_bootstrap': 0.04, 'upper_design_effect': 0.06,
+                                                  'passes': False}} for c in configs}}
+        (Path(folder) / 'phase1_scores_dev_m.json').write_text(json.dumps(scores))
+        for c in ('B0', 'B1', 'B2', 'B4'):
+            (Path(folder) / f'phase1_{c}_m.json').write_text(json.dumps({'passages': 100, 'coverage': 0.8,
+                                                                         'seconds_per_passage': {'mean': 3.2}}))
+
+    def run_gate(self, folder):
+        out = Path(folder) / 'gate.md'
+        subprocess.run([sys.executable, str(ROOT / 'bench' / 'phase1_gate.py'), '--label', 'm', '--results', folder,
+                        '--out', str(out)], check=True, capture_output=True, timeout=60)
+        return json.loads(out.with_suffix('.json').read_text()), out.read_text()
+
+    def test_complete_inputs_meet_the_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder)
+            table, text = self.run_gate(folder)
+            self.assertTrue(table['gate_met'])
+            self.assertIn('| B4 | 100 | 80.0% | 1.25% | [0.0%, 6.8%]', text)
+
+    def test_missing_config_or_low_kappa_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, configs=('B0', 'B4'))
+            table, text = self.run_gate(folder)
+            self.assertFalse(table['gate_met'])
+            self.assertIn('B1 in phase1_scores_dev_m.json', table['missing'])
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, kappa=0.4)
+            self.assertFalse(self.run_gate(folder)[0]['gate_met'])
+        with tempfile.TemporaryDirectory() as folder:
+            table, text = self.run_gate(folder)  # nothing run yet
+            self.assertFalse(table['gate_met'])
+            self.assertIn('NOT MET', text)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -28,7 +28,21 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, _repo)
 
 from spandan.rules import RULES_VERSION, check_anchors  # noqa: E402
-from spandan.validation import VALIDATOR_VERSION, _structure, _tidy, protective_checks  # noqa: E402
+import inspect  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import spandan.validation as _validation  # noqa: E402
+
+# Older versions (v1.0-v3.0) have no protective checks and no normaliser, and _structure took a Translation object;
+# these shims let the same script measure every tagged version's L0+L1 exactly as that version applied them.
+VALIDATOR_VERSION = getattr(_validation, 'VALIDATOR_VERSION', 'unknown')
+_tidy = getattr(_validation, '_tidy', lambda text: text)
+protective_checks = getattr(_validation, 'protective_checks', lambda source, english, glossary: [])
+if len(inspect.signature(_validation._structure).parameters) == 3:
+    def _structure(source, english, candidate_id, passage_id):
+        return _validation._structure(source, SimpleNamespace(id=candidate_id, english=english), passage_id)
+else:
+    _structure = _validation._structure
 from spandan_bench.inject import INJECTORS, inject_all  # noqa: E402
 from spandan_bench.runner import mask_reference  # noqa: E402
 from spandan_bench.slices import ENGLISH_SLICES, SLICES, apply, apply_all  # noqa: E402

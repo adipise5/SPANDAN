@@ -1,0 +1,160 @@
+{
+ "repo": "v1.0",
+ "rules_version": "typed-anchors-v1",
+ "validator_version": "typed-validator-v2",
+ "seed": 13,
+ "pairs": 28,
+ "documents": 8,
+ "languages": {
+  "gu": 18,
+  "hi": 7,
+  "en": 3
+ },
+ "ablated": [],
+ "note": "Model-free: L0 and L1 only. Model gates (L2, L3) are measured by bench/evaluate_gates.py.",
+ "tidy_repairs_on_clean": 0,
+ "full": {
+  "false_alarm_clean": {
+   "k": 1,
+   "n": 28,
+   "rate": 0.0357,
+   "ci95_exact": [
+    0.0009,
+    0.1835
+   ],
+   "ci95_doc_bootstrap": [
+    0.0,
+    0.1154
+   ]
+  },
+  "escape_by_type": {
+   "polarity": {
+    "k": 0,
+    "n": 28,
+    "rate": 0.0,
+    "ci95_exact": [
+     0.0,
+     0.1234
+    ],
+    "ci95_doc_bootstrap": [
+     0.0,
+     0.0
+    ]
+   },
+   "quantity": {
+    "k": 6,
+    "n": 10,
+    "rate": 0.6,
+    "ci95_exact": [
+     0.2624,
+     0.8784
+    ],
+    "ci95_doc_bootstrap": [
+     0.375,
+     0.7778
+    ]
+   },
+   "evidentiality": {
+    "k": 2,
+    "n": 6,
+    "rate": 0.3333,
+    "ci95_exact": [
+     0.0433,
+     0.7772
+    ],
+    "ci95_doc_bootstrap": [
+     0.0,
+     0.6667
+    ]
+   },
+   "speaker": {
+    "k": 19,
+    "n": 20,
+    "rate": 0.95,
+    "ci95_exact": [
+     0.7513,
+     0.9987
+    ],
+    "ci95_doc_bootstrap": [
+     0.8235,
+     1.0
+    ]
+   },
+   "entity": {
+    "k": 15,
+    "n": 16,
+    "rate": 0.9375,
+    "ci95_exact": [
+     0.6977,
+     0.9984
+    ],
+    "ci95_doc_bootstrap": [
+     0.7857,
+     1.0
+    ]
+   }
+  },
+  "escape_by_language": {
+   "en": {
+    "k": 4,
+    "n": 10,
+    "rate": 0.4,
+    "ci95_exact": [
+     0.1216,
+     0.7376
+    ],
+    "ci95_doc_bootstrap": [
+     0.4,
+     0.4
+    ]
+   },
+   "gu": {
+    "k": 31,
+    "n": 51,
+    "rate": 0.6078,
+    "ci95_exact": [
+     0.4611,
+     0.7416
+    ],
+    "ci95_doc_bootstrap": [
+     0.5294,
+     0.6471
+    ]
+   },
+   "hi": {
+    "k": 7,
+    "n": 19,
+    "rate": 0.3684,
+    "ci95_exact": [
+     0.1629,
+     0.6164
+    ],
+    "ci95_doc_bootstrap": [
+     0.1429,
+     0.5
+    ]
+   }
+  },
+  "held_by_check_clean": {
+   "Meaning markers": 1
+  },
+  "escape_all_critical": {
+   "k": 42,
+   "n": 80,
+   "rate": 0.525,
+   "ci95_exact": [
+    0.4102,
+    0.6379
+   ],
+   "ci95_doc_bootstrap": [
+    0.4026,
+    0.6071
+   ]
+  },
+  "caught_by_check": {
+   "Meaning markers": 33,
+   "Values and roles": 4,
+   "Protected values": 1
+  }
+ }
+}
