@@ -835,6 +835,10 @@ class Validator:
                 item['effective_source_spans'] = [[0, split], [split, len(original)]]
 
         item['translations'] = {'A': _tidy(translation.english)}
+        if item['translations']['A'] != translation.english:
+            # Phase 1: the repair is recorded, not silent. It removes only a stray JSON tail (see JSON_TAIL).
+            _layer(item, 'L0', _check('Normaliser repair', True, 'A stray JSON tail was removed from the model output.',
+                                      removed=translation.english[len(item['translations']['A']):][:80]))
         l0 = [_check(f'Path A · {check["name"]}', check['ok'], check['detail'], check['slot'],
                      **{k: v for k, v in check.items() if k not in ('name', 'ok', 'detail', 'slot')})
               for check in _structure(source, translation.english, translation.id, passage['id'])]

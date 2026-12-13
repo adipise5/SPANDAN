@@ -9,7 +9,7 @@ from pydantic import Field
 from .models import NLI_REVISION, ModelError, Response, models_available
 from .rules import digest, marker_anchors, value_anchors
 
-VERSION = 'claims-v3'
+VERSION = 'claims-v3.1'  # Phase 1: normaliser repairs are recorded as a check
 MAX_REPAIRS = 2
 CHUNK = int(os.environ.get('SPANDAN_CLAIM_CHUNK', '1'))  # passages per extraction call; 4B models need 1
 NLI_THRESHOLD = 0.75
@@ -322,6 +322,11 @@ def _claim(item, candidate):
     }
     if candidate != raw:
         normalized['raw_candidate'] = raw.model_dump()
+        # Phase 1: a repair is never silent. It does not hold the claim by itself (the other checks still run on the
+        # repaired claim), but every repaired field is listed so officers, the audit and the benchmark can see it.
+        checks.append({'name': 'Normaliser repairs', 'ok': True, 'repairs': sorted(fixes),
+                       'reason': 'The rules changed these fields of the model\'s claim before checking: '
+                                 + ', '.join(sorted(fixes)) + '.'})
     return normalized
 
 
