@@ -13,7 +13,7 @@ from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_num
 
 # v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
 # neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
-VALIDATOR_VERSION = 'typed-validator-v3.1'  # Phase 1: cross-translation NLI fails closed
+VALIDATOR_VERSION = 'typed-validator-v3.2'  # Phase 1: cross-translation NLI fails closed; number-word anchors
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
 LANGUAGE_MINIMUM = 0.85
 LANGUAGES = {'en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or',

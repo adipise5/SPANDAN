@@ -4,7 +4,7 @@ import unittest
 
 from spandan.evidence import EvidenceExtractor
 from spandan.models import ModelError, NLIInputTooLong
-from spandan.rules import Masker
+from spandan.rules import Masker, check_anchors, number_checks
 from spandan.validation import Validator, cross_translation_check
 from test_component import FixedModels
 
@@ -100,6 +100,38 @@ class EvidenceNLIFailsClosedTests(unittest.TestCase):
         scores = EvidenceExtractor(NLI(limit=100))._contradictions(facts)
         self.assertEqual(scores[0], AGREE)
         self.assertEqual(scores[1], {'unavailable': 'too_long'})
+
+
+class NumberWordTests(unittest.TestCase):
+    def ok(self, source, english):
+        return {c['name']: c['ok'] for c in number_checks(source, english)}
+
+    def test_dropped_gujarati_number_word_is_held(self):
+        self.assertFalse(self.ok('મેં બે માણસો જોયા', 'I saw men')['Number words kept'])
+
+    def test_number_word_kept_as_word_or_digit(self):
+        self.assertTrue(self.ok('મેં બે માણસો જોયા', 'I saw two men')['Number words kept'])
+        self.assertTrue(self.ok('मैंने दो आदमी देखे', 'I saw 2 men')['Number words kept'])
+        self.assertTrue(self.ok('પાંચ હજાર રૂપિયા', 'Rs 5,000')['Number words kept'])
+
+    def test_indefinite_one_is_not_a_quantity(self):
+        self.assertEqual(self.ok('મેં એક ઇસમ જોયો', 'I saw a person'), {'Number words kept': True, 'No numbers added': True})
+
+    def test_added_number_is_held(self):
+        self.assertFalse(self.ok('ત્રણ ઇસમો', 'three persons and 4 vehicles')['No numbers added'])
+
+    def test_clock_times_are_left_to_the_clock_rule(self):
+        self.assertTrue(self.ok('સાંજે પાંચ વાગ્યે', 'at 17:00')['No numbers added'])
+        self.assertTrue(self.ok('રાત્રે', 'at 9 pm')['No numbers added'])
+
+    def test_gujarati_digits_and_dates(self):
+        self.assertEqual(self.ok('ગઈ તા. ૦૫/૦૧/૨૦૨૫ ના રોજ', 'on 05/01/2025'),
+                         {'Number words kept': True, 'No numbers added': True})
+
+    def test_number_checks_are_part_of_l1(self):
+        names = [c['name'] for c in check_anchors('મેં બે માણસો જોયા', 'I saw men')]
+        self.assertIn('Number words kept', names)
+        self.assertIn('No numbers added', names)
 
 
 if __name__ == '__main__':

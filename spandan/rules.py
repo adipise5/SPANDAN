@@ -6,7 +6,7 @@ import unicodedata
 
 import regex
 
-RULES_VERSION = 'typed-anchors-v2'
+RULES_VERSION = 'typed-anchors-v3'  # Phase 1: number words kept, no numbers added
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -44,7 +44,7 @@ WORDS = {
 MONTHS = dict(zip('january february march april may june july august september october november december'.split(), range(1, 13)))
 MONTHS.update(zip('जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर'.split(), range(1, 13)))
 MONTHS.update(zip('જાન્યુઆરી ફેબ્રુઆરી માર્ચ એપ્રિલ મે જૂન જુલાઈ ઑગસ્ટ સપ્ટેમ્બર ઑક્ટોબર નવેમ્બર ડિસેમ્બર'.split(), range(1, 13)))
-MONTHS.update({'फरवरी': 2, 'सितम्बर': 9, 'अक्तूबर': 10, 'ઓગસ્ટ': 8, 'ઓક્ટોબર': 10, 'ડી​​સેમ્બર': 12})
+MONTHS.update({'फरवरी': 2, 'सितम्बर': 9, 'अक्तूबर': 10, 'ઓગસ્ટ': 8, 'ઓક્ટોબર': 10, 'ડીસેમ્બર': 12})
 MONTH_TOKEN = '|'.join(map(re.escape, MONTHS))
 NUMBER_TOKEN = '|'.join(sorted(map(re.escape, WORDS), key=len, reverse=True))
 CLOCK_SUFFIX = r'(?:a\.?m\.?|p\.?m\.?|o.clock|बजे|વાગ્યે|વાગ્યાના|વાગ્યાથી|વાગ્યાની|વાગ્યાનો|વાગ્યા|વાગે)'
@@ -202,7 +202,9 @@ def marker_anchors(text):
     markers = []
     text = text.casefold().replace('’', "'")
     for category, terms in MARKERS.items():
-        for match in regex.finditer(fr'(?<!{BOUNDARY})(?:{"|".join(terms)})(?!{BOUNDARY})', text):
+        # Phase 1: case-insensitive. The text is casefolded, so before Phase 1 the terms 'I think', 'I suspect' and
+        # 'I am not sure' could never match: an English uncertainty was invisible and a kept one was a false alarm.
+        for match in regex.finditer(fr'(?<!{BOUNDARY})(?:{"|".join(terms)})(?!{BOUNDARY})', text, regex.I):
             markers.append((match.start(), category))
     return [category for _, category in sorted(markers)]
 
@@ -214,6 +216,45 @@ def digit_numbers(text):
     numbers += [str(MONTHS[month]) for month in re.findall(r'\b(' + '|'.join(
         m for m in MONTHS if m.isascii()) + r')\b', text)]
     return collections.Counter(numbers)
+
+
+# Phase 1: numbers written as words. digit_numbers() sees only digits, so before Phase 1 a Gujarati or Hindi number word
+# (બે, दो) dropped from the English, or a number the English invented, reached L2 and L3 unchecked. One (એક, एक, one) is
+# left out on purpose: it is also the indefinite article ("એક ઇસમ" = "a person").
+CLOCK_ENGLISH = regex.compile(r'(?<!\d)\d{1,2}:\d{2}(?!\d)|(?<!\d)\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?|o.clock)(?![a-z])', regex.I)
+
+
+def word_numbers(text):
+    """Values of numbers written as words ('બે' -> 2, 'twenty five' -> 25), ignoring every digit."""
+    letters = regex.sub(r'\p{Nd}+', ' ', TOKEN.sub(' ', text))
+    return collections.Counter(value for role, value in value_anchors(letters) if role == 'quantity' and value != '1')
+
+
+def all_numbers(text, skip_clock=False):
+    if skip_clock:
+        text = CLOCK_ENGLISH.sub(' ', text)
+    numbers = digit_numbers(text) + word_numbers(text)
+    numbers.pop('1', None)
+    return numbers
+
+
+def number_checks(source, candidate):
+    """L1: a number word in the source must reach the English (as a word or in digits), and the English may not
+    contain a number (two or more) that the source does not. Clock times in the English are left to the clock rule."""
+    source_all = all_numbers(source)
+    english_all = all_numbers(candidate)
+    lost = word_numbers(source) - english_all
+    added = all_numbers(candidate, skip_clock=True) - source_all
+    return [
+        {'name': 'Number words kept', 'ok': not lost,
+         'detail': 'Every number written as a word in the source appears in the English.' if not lost else
+                   'A number written as a word in the source is missing from the English: ' + ', '.join(sorted(lost)) + '.',
+         'expected': sorted(word_numbers(source).elements()), 'missing': sorted(lost.elements()), 'slot': 'quantity'},
+        {'name': 'No numbers added', 'ok': not added,
+         'detail': 'The English adds no number that the source does not contain.' if not added else
+                   'The English contains a number the source does not: ' + ', '.join(sorted(added)) + '.',
+         'added': sorted(added.elements()), 'slot': 'quantity'},
+    ]
 
 
 def money(text):
@@ -341,5 +382,6 @@ def check_anchors(source, candidate):
         {'name': 'Meaning markers', 'ok': not lost and not added,
          'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
          'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
+        *number_checks(source, candidate),
         *_wording_checks(source, candidate),
     ]
