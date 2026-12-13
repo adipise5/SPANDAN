@@ -107,6 +107,16 @@ def transcription_result(reason):
                    'reason': reason, 'question': 'Compare the text with the original before continuing.'})
 
 
+# Phase 1: the database records its schema version (PRAGMA user_version). 0 is any database from before Phase 1; the
+# migrations below bring it to SCHEMA_VERSION. A database written by a newer SPANDAN is refused instead of being
+# silently half-read by an older one.
+SCHEMA_VERSION = 1
+
+
+class SchemaTooNew(RuntimeError):
+    """The case database was written by a newer SPANDAN than this one."""
+
+
 class Store:
     def __init__(self, folder):
         self.folder = Path(folder).resolve()
@@ -175,9 +185,16 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS claim_decision_case ON claim_decisions(case_id);
             ''')
+            version = conn.execute('PRAGMA user_version').fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise SchemaTooNew(f'{self.database} has schema version {version}; this SPANDAN reads up to '
+                                   f'{SCHEMA_VERSION}. Use the newer version, or a new data folder.')
+            # Migration to 1 (v2-era databases lack the OCR flag); idempotent, so it is safe on any version-0 file.
             if 'ocr' not in {row['name'] for row in conn.execute('PRAGMA table_info(passages)')}:
                 conn.execute('ALTER TABLE passages ADD COLUMN ocr INTEGER NOT NULL DEFAULT 0')
             conn.executescript(EVIDENCE_SCHEMA)
+            if version < SCHEMA_VERSION:
+                conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
     @contextmanager
     def connection(self):
