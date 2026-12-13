@@ -9,7 +9,7 @@ from .brief import registration_numbers
 from .intake import MAX_PASSAGE, script_spans
 from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, NLIInputTooLong, Review, Translation,
                      models_available, single_model)
-from .rules import RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, value_anchors
+from .rules import LEARNED, RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, value_anchors
 
 # v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
 # neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
@@ -190,6 +190,10 @@ def passed_all_layers(result):
 
 
 CONTRADICTION_LIMIT = 0.8  # NLI contradiction probability that holds a passage
+if LEARNED and LEARNED['contradiction_limit'] is not None:  # Phase 2: an applied, accepted threshold proposal
+    CONTRADICTION_LIMIT = float(LEARNED['contradiction_limit'])
+
+
 def _prompt_digest():
     from .prompts import registry_digest
     return registry_digest()

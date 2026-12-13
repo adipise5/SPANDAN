@@ -1,0 +1,3 @@
+[{"category": "uncertainty", "lang": "gu", "terms": ["એવું લાગે છે"], "why": "fictional dev: 'I think' dropped from a Gujarati 'એવું લાગે છે' sentence escaped L1"},
+ {"category": "reported speech", "lang": "en", "terms": ["saw"], "why": "negative control: a verb of direct sight is not a reported-speech marker"},
+ {"category": "uncertainty", "lang": "gu", "terms": ["લાગે"], "why": "broader variant of the first proposal"}]

@@ -28,6 +28,14 @@ MARKERS = {
                         'જણાવ્યું કે|કહ્યું કે|જણાવ્યું|કહ્યું|સાંભળ્યું|મુજબની|મુજબનું|મુજબના|મુજબ|પ્રમાણે',
                         'told|said|reported|according to|as per|heard'),
 }
+# Phase 2: a learned overlay (spandan/learned.json, written only by `python -m spandan.learning apply` for a proposal
+# that passed the acceptance test) can add marker terms. The rules version then names the overlay.
+from .learning import extend_markers as _extend_markers, overlay as _overlay  # noqa: E402
+
+LEARNED = _overlay()
+if LEARNED:
+    MARKERS = _extend_markers(MARKERS, LEARNED['markers'])
+    RULES_VERSION = f"{RULES_VERSION}+learned-{LEARNED['digest'][:12]}"
 WORDS = {
     **dict(zip('शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस'.split(), range(21))),
     **dict(zip('શૂન્ય એક બે ત્રણ ચાર પાંચ છ સાત આઠ નવ દસ અગિયાર બાર તેર ચૌદ પંદર સોળ સત્તર અઢાર ઓગણીસ વીસ'.split(), range(21))),

@@ -11,4 +11,5 @@ bench/results/*
 !bench/results/summary.json
 !bench/results/brief_coverage.json
 !bench/results/phase1_*.json
+!bench/results/phase2_*_fictional.json*
 !bench/spandan_bench/data/
