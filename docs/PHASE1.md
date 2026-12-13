@@ -22,12 +22,17 @@ this branch), **measured** (a number from a run, with the command) or **proposed
 | Model-free gate evaluator with ablations and slices | implemented, measured | `bench/evaluate_symbolic.py` |
 | Real-model gate evaluator, baselines B0/B1/B2/B4, annotation scorer, stage profiler, passage maker | implemented (smoke-tested with scripted models only) | `bench/evaluate_gates.py`, `bench/run_baselines.py`, `bench/score_annotations.py`, `bench/profile_stages.py`, `bench/make_passages.py` |
 | Calibration refuses frozen-test documents | implemented | `bench/checklist/calibrate_trust.py --frozen` |
+| Reader trust: calibration asks the model exactly as the app does (same client, answer schema, seed, context, token budget); the table records the model digest and the app trusts it only for that build; "auto" needs the one-sided 95% lower bound on dev precision to reach 0.9 (v6 used the point estimate over 3 or more answers) | implemented, measured on the v6 counts | `spandan/reader.py`, `bench/checklist/read_cases.py`, `bench/checklist/calibrate_trust.py`, `spandan/reader_trust.json` |
+| Case database schema version (`PRAGMA user_version`); a database from a newer SPANDAN is refused | implemented | `spandan/store.py` |
+| Rule-gate (L0+L1) table for every tagged version v1.0 to v6.0 | measured (fictional) | `bench/evaluate_symbolic.py --repo` |
+| Gate table builder: the baselines-with-CIs table from the aggregate files, with what is missing | implemented | `bench/phase1_gate.py` |
 | Protocol: metrics, critical-error definitions, annotation guide, alpha/delta with clustering | implemented (document) | [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md) |
-| Baselines on real FIRs, per-version v1..v6 table, latency and memory on the target workstation | **proposed**: needs the authorised machine (section 3) | |
+| Baselines on real FIRs, per-version pipeline table, latency and memory on the target workstation, trust recalibration | **pending**: Aditya runs section 3 on the authorised machine | |
 | B3 (retrieval-augmented baseline) | proposed | |
 
 Version constants: `VALIDATOR_VERSION` typed-validator-v3 -> v3.2, `RULES_VERSION` typed-anchors-v2 -> v3.1,
-`EVIDENCE_VERSION` evidence-v2 -> v2.1, claims `VERSION` claims-v3 -> v3.1.
+`EVIDENCE_VERSION` evidence-v2 -> v2.1, claims `VERSION` claims-v3 -> v3.1, `READER_VERSION` reader-v6.0 -> v6.1,
+store `SCHEMA_VERSION` 0 -> 1.
 
 ## 2. Results in this branch (fictional data, no models)
 
@@ -42,6 +47,24 @@ these numbers. Small n: read the intervals in the JSON, not the point rates.
 | Critical escapes, all types | 39/80 | 33/80 |
 | Quantity escapes | 6/10 | 0/10 |
 | Polarity / evidentiality / speaker / entity escapes | 0/28, 2/6, 16/20, 15/16 | unchanged |
+
+Per version, same 28 pairs (`--repo <worktree of the tag>`; files `bench/results/phase1_symbolic_fictional_<tag>.json`):
+
+| Version | Clean false alarms | Critical escapes | Quantity | Speaker |
+|---|---|---|---|---|
+| v1.0, v2.0, v2.1, v3.0 | 1/28 | 42/80 | 6/10 | 19/20 |
+| v4.0, v5.0, v6.0 | 1/28 | 39/80 | 6/10 | 16/20 |
+| phase1 | 0/28 | 33/80 | 0/10 | 16/20 |
+
+Polarity (0/28), evidentiality (2/6) and entity (15/16) escapes are the same in every version. The v4.0 step is
+the rule checks added for mistranslations that passed v3 (speaker roles).
+
+Reader trust under the new rule, recomputed from the counts in the v6 table (measured; no model run): the v6 table
+let the model act alone on 20 fact/answer directions; with the 95% lower bound none qualifies (the best, 18 of 18
+right on `road_accident` = no, has a lower bound of 0.847; 29 of 29 is the minimum for 0.9). The shipped table also
+has no model digest and was measured with different decoding from the app, so until it is recalibrated (3.6) the
+app treats every reader answer as a suggestion. Expected effect: more officer questions per FIR than v6's 0.63
+actions; the size is measured by `run_benchmark.py --policy app` in 3.6.
 
 Adversarial slices (same command). Speaker and entity errors are left to the model gates by design, so the escape
 counts below are dominated by them.
@@ -189,7 +212,25 @@ done
 python bench/bench_pipeline.py --repo . --label phase1 --out bench/results/phase1_pipeline_phase1_$L.json $P/firs/*.pdf
 
 python bench/checklist/run_benchmark.py --texts $P/texts --label phase1 --out bench/checklist/results/phase1_$L.json
+
+# Reader trust, recalibrated under the app's own decoding (dev split only), then the officer burden it gives:
+python bench/checklist/read_cases.py --texts $P/texts --model qwen3:4b --private $P/out/readings_qwen3.json \
+    --out bench/checklist/results/readings_phase1_$L.json
+python bench/checklist/calibrate_trust.py --readings $P/out/readings_qwen3.json \
+    --frozen bench/spandan_bench/frozen_test.json --out spandan/reader_trust.json
+python bench/checklist/run_benchmark.py --texts $P/texts --readings $P/out/readings_qwen3.json --policy app \
+    --label phase1-app --out bench/checklist/results/phase1_app_$L.json
 ```
+
+### 3.6b The gate table
+
+```bash
+python bench/phase1_gate.py --label $L --out bench/results/phase1_gate_$L.md
+```
+
+It prints the baselines table (B0, B1, B2, B4: coverage, escape rate, exact 95% CI, the clustered upper bounds,
+whether alpha is met, AURC, seconds per passage) and says MET only when every baseline is scored and kappa is at
+least 0.6; otherwise it lists what is missing. Send this file with the other aggregates.
 
 ### 3.7 Before sending results back
 
@@ -200,8 +241,8 @@ git status --short bench/                        # only aggregate JSON files sho
 
 ## 4. Not verified here
 
-- Nothing in this branch has run against real FIRs or real Ollama models; the model-gate, baseline, profile and
-  per-version numbers do not exist yet.
+- Nothing in this branch has run against real FIRs or real Ollama models; the model-gate, baseline, profile,
+  per-version pipeline and recalibrated trust numbers are pending on the authorised machine.
 - The fictional pairs were written by the developer, not a native speaker; slice transforms (romanisation,
   code-mixing, OCR noise) are rule-based approximations of real input.
 - `tests/docker/isolation_check.sh` was run in a Linux sandbox (Docker 29.9.3, Compose 5.7.1) with a test image

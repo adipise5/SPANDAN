@@ -535,3 +535,7 @@ are checked by rule; two matching bugs are fixed (English uncertainty markers, t
 the benchmark processes refuse non-loopback connections and the Docker runtime Ollama has no route out; the
 benchmark kit (taxonomy, injected errors, statistics, frozen split, slices, baselines, profiler) is in `bench/`.
 What changed, the fictional-data numbers and the exact commands for the real-FIR runs: [PHASE1.md](PHASE1.md).
+Completing the phase: the reader's trust table now applies only to the model build it was measured on, is
+calibrated with the app's own decoding, and needs a 95% lower bound (not a point estimate) to let the model act
+alone; the shipped table therefore trusts nothing until it is recalibrated. The case database carries a schema
+version. `bench/phase1_gate.py` builds the gate table from the authorised machine's aggregates.
