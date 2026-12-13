@@ -110,7 +110,10 @@ def transcription_result(reason):
 # Phase 1: the database records its schema version (PRAGMA user_version). 0 is any database from before Phase 1; the
 # migrations below bring it to SCHEMA_VERSION. A database written by a newer SPANDAN is refused instead of being
 # silently half-read by an older one.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2 (Phase 2): hash-chained event log, spandan/events.py
+
+
+from . import events  # noqa: E402
 
 
 class SchemaTooNew(RuntimeError):
@@ -193,6 +196,14 @@ class Store:
             if 'ocr' not in {row['name'] for row in conn.execute('PRAGMA table_info(passages)')}:
                 conn.execute('ALTER TABLE passages ADD COLUMN ocr INTEGER NOT NULL DEFAULT 0')
             conn.executescript(EVIDENCE_SCHEMA)
+            # Migration to 2: the append-only event log and its triggers (tables other modules create later get their
+            # triggers on the next connection, see connection()).
+            self._untracked = events.install(conn)
+            if version < 2:
+                events.append(conn, 'log_started', None, {
+                    'schema_from': version, 'rows_before_log': {
+                        t: conn.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in events.TRACKED
+                        if t not in self._untracked}})
             if version < SCHEMA_VERSION:
                 conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -201,6 +212,12 @@ class Store:
         conn = sqlite3.connect(self.database, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys = ON')
+        events.register(conn)
+        if getattr(self, '_untracked', None):
+            # A tracked table created by another module since the last check gets its triggers now.
+            existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if existing & set(self._untracked):
+                self._untracked = events.install(conn)
         try:
             with conn:
                 yield conn

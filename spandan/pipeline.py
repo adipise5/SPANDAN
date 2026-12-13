@@ -31,6 +31,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
+from . import events
 from .claim_store import next_batch, save_batch
 from .case_commands import existing_outcome, finish, install as install_commands, pending
 from .claims import ClaimExtractor, failed_runs
@@ -437,21 +438,40 @@ def _gate(name):
     return node
 
 
+def _recorded(fn):
+    """Phase 2 (O1): every log entry a node returns is also appended to the case database's hash-chained event log,
+    which is never truncated (the checkpointed `log` keeps only the last 60 entries, for the workspace view)."""
+    import inspect
+    takes_runtime = len(inspect.signature(fn).parameters) > 1
+
+    def node(state: CaseState, runtime: Runtime[Context]):
+        result = fn(state, runtime) if takes_runtime else fn(state)
+        update = result.update if isinstance(result, Command) else result
+        entries = update.get('log') if isinstance(update, dict) else None
+        if entries:
+            with runtime.context.store.connection() as conn:
+                for entry in entries:
+                    events.append(conn, 'graph', state.get('case_id'), entry)
+        return result
+    node.__name__ = fn.__name__
+    return node
+
+
 def build():
     graph = StateGraph(CaseState, context_schema=Context)
     graph.add_node('route', route_node)
-    graph.add_node('brief', brief)
-    graph.add_node('read_case', read_case)
-    graph.add_node('translate', translate)
-    graph.add_node('check_translation', check_translation)
-    graph.add_node('extract_claims', extract_claims)
-    graph.add_node('extract_evidence', extract_evidence)
+    graph.add_node('brief', _recorded(brief))
+    graph.add_node('read_case', _recorded(read_case))
+    graph.add_node('translate', _recorded(translate))
+    graph.add_node('check_translation', _recorded(check_translation))
+    graph.add_node('extract_claims', _recorded(extract_claims))
+    graph.add_node('extract_evidence', _recorded(extract_evidence))
     for name in ACTIONS.values():
-        graph.add_node(name, _action_node(name))
+        graph.add_node(name, _recorded(_action_node(name)))
         graph.add_edge(name, 'route')
     for name in GATES:
         actions = tuple(ACTIONS[action] for action in ALLOWED.get(name, ()))
-        graph.add_node(name, _gate(name), destinations=('route', *actions))
+        graph.add_node(name, _recorded(_gate(name)), destinations=('route', *actions))
     graph.add_edge(START, 'route')
     graph.add_conditional_edges('route', next_gate,
                                  ['brief', 'read_case', 'translate', 'check_translation', 'extract_claims', 'extract_evidence',

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
+from spandan import events
 from spandan.app import create_app
 from spandan.brief import build_brief
 from spandan.claim_time import normalize_time
@@ -118,6 +119,9 @@ class WorkflowRepairTests(unittest.TestCase):
             with self.app.state.store.connection() as source, \
                     closing(sqlite3.connect(Path(restored) / 'complaints.sqlite3')) as backup:
                 source.backup(backup)
+                # Phase 2: the event-log triggers need SPANDAN's sha256 function, so a direct write to a restored
+                # database must register it (a plain sqlite3 shell write is refused: see spandan/events.py).
+                events.register(backup)
                 with backup:
                     backup.execute('INSERT INTO case_commands VALUES (?, ?, NULL, ?, ?, ?, ?, NULL)',
                                    (command_id, case_id, 'analyze', encode(command), version, now()))
