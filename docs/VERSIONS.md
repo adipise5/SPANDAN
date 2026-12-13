@@ -11,6 +11,7 @@ annotated tag on its last commit:
 | v4 | `v4` | `v4.0` | Source-backed evidence node, bilingual brief with rule English for the header, rule checks for mistranslations that passed v3 |
 | v5 | `v5` | `v5.0` | Investigation checklist from a situation model and cited rules: three-valued, asks when unsure, updates from the case file; benchmarked on real FIRs and chargesheets |
 | v6 | `v6` | `v6.0` | Generic reader: retrieval + one narrow question to a small model, per-fact trust measured on dev, officer sees untrusted readings as suggestions |
+| phase 1 | `phase1-measurement` | (none yet) | Fail-closed NLI checks, number-word anchors, local-only model enforcement, benchmark kit; see [PHASE1.md](PHASE1.md) |
 
 To run an old version next to the current one:
 
@@ -523,3 +524,14 @@ keeps the stronger mode one setting away, to be switched on when a larger model 
   `test_no_real_text.py`. The benchmark rerun after the fixes gives the same headline numbers.
 - Live against local Ollama on fictional FIRs: cases with no unknown fact need no model call; a fictional missing
   girl's age was misread by qwen3:4b and correctly stayed a question.
+
+---
+
+## Phase 1 (branch `phase1-measurement`, from `v6.0`)
+
+Not a product version: the research plan's measurement phase. Verification paths that passed when a check could
+not run now hold the passage (NLI down, NLI input too long, evidence NLI errors); number words and added numbers
+are checked by rule; two matching bugs are fixed (English uncertainty markers, the Gujarati month key); the app and
+the benchmark processes refuse non-loopback connections and the Docker runtime Ollama has no route out; the
+benchmark kit (taxonomy, injected errors, statistics, frozen split, slices, baselines, profiler) is in `bench/`.
+What changed, the fictional-data numbers and the exact commands for the real-FIR runs: [PHASE1.md](PHASE1.md).
