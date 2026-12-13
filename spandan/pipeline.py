@@ -13,6 +13,7 @@ graph position, so a restarted app continues each case where it stopped.
     analyze_sections, assess_impact -> route
 """
 
+import itertools
 import logging
 import operator
 import os
@@ -35,7 +36,6 @@ from .case_commands import existing_outcome, finish, install as install_commands
 from .claims import ClaimExtractor, failed_runs
 from .intake import MAX_PASSAGE
 from .rules import Masker
-from .store import now
 from .validation import QUESTIONS, VALIDATOR_VERSION, Validator, passed_all_layers
 
 LOGGER = logging.getLogger('spandan.pipeline')
@@ -247,8 +247,14 @@ def next_work(summary):
 
 # ---------------------------------------------------------------- nodes
 
+# Phase 1: log entries carry a millisecond time and a process-wide sequence number. With whole seconds, two nodes that
+# finished in the same second could not be ordered (and tests/test_v3_scheduler.py compared equal timestamps).
+_SEQUENCE = itertools.count(1)
+
+
 def _log(node, **detail):
-    return [{'node': node, 'at': now(), **detail}]
+    return [{'node': node, 'at': datetime.now(timezone.utc).isoformat(timespec='milliseconds'),
+             'seq': next(_SEQUENCE), **detail}]
 
 
 def _validate(validator, passage, peers):

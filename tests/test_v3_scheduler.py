@@ -30,7 +30,8 @@ class SchedulerTests(unittest.TestCase):
             short_case = client.post('/api/cases', files={'file': ('short.txt', b'I saw a red car.')}).json()['id']
             short = self.wait(client, short_case)
             long = self.wait(client, long_case)
-            finished = lambda status: max(e['at'] for e in status['log'] if e['node'] == 'extract_claims')
+            # Order by the log's sequence number, not wall-clock seconds: on a fast machine both cases finish in one second.
+            finished = lambda status: max(e['seq'] for e in status['log'] if e['node'] == 'extract_claims')
             self.assertLess(finished(short), finished(long))
             # the long case ran in several bounded passes rather than one
             self.assertGreater(sum(e['node'] == 'translate' for e in long['log']), 1)
