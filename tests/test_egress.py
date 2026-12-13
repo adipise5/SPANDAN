@@ -141,6 +141,76 @@ class StaticEgressTests(unittest.TestCase):
         self.assertIn('SPANDAN_ALLOWED_MODEL_HOSTS: ollama\n', text)
         self.assertIn('profiles: ["setup"]', text.split('ollama-setup:')[1])
 
+    @staticmethod
+    def _compose():
+        """docker-compose.yml as {section: {name: block text}} for the two top-level sections used here (no YAML
+        library in the runtime requirements, and the file keeps lists inline)."""
+        import re
+        text = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        out = {}
+        for section in ('services', 'networks'):
+            body = re.search(rf'^{section}:\n(.*?)(?=^\S|\Z)', text, re.M | re.S).group(1)
+            parts = re.split(r'^  ([\w-]+):[^\n]*\n', body, flags=re.M)
+            out[section] = {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+        return out
+
+    @staticmethod
+    def _list(block, key):
+        import re
+        match = re.search(rf'^    {key}: \[(.*?)\]', block, re.M)
+        return [x.strip().strip('"') for x in match.group(1).split(',')] if match else None
+
+    def test_compose_gives_no_runtime_container_but_the_gateway_a_route_out(self):
+        compose = self._compose()
+        networks, services = compose['networks'], compose['services']
+        internal = {name for name, block in networks.items() if 'internal: true' in block}
+        self.assertEqual(internal, {'models', 'web'})
+        self.assertEqual(set(networks), {'models', 'web', 'front', 'download'})
+        runtime = {name: b for name, b in services.items() if self._list(b, 'profiles') != ['setup']}
+        self.assertEqual(set(runtime), {'ollama', 'spandan', 'gateway'})
+        self.assertEqual(self._list(runtime['ollama'], 'networks'), ['models'])
+        self.assertEqual(set(self._list(runtime['spandan'], 'networks')), {'models', 'web'})
+        self.assertNotIn('ports:', runtime['spandan'])
+        self.assertNotIn('ports:', runtime['ollama'])
+        # The gateway is the only runtime container on a routed network, publishes on loopback only and is not on
+        # the models network.
+        self.assertEqual(set(self._list(runtime['gateway'], 'networks')), {'web', 'front'})
+        self.assertRegex(runtime['gateway'], r'ports:\n      - "127\.0\.0\.1:')
+        self.assertEqual(self._list(runtime['gateway'], 'command'), ['python', '-m', 'spandan.portforward'])
+        # Downloads only under the setup profile, on their own network.
+        for name in ('ollama-setup', 'setup'):
+            self.assertEqual(self._list(services[name], 'profiles'), ['setup'])
+            self.assertEqual(self._list(services[name], 'networks'), ['download'])
+
+    def test_port_gateway_forwards_to_the_app(self):
+        import asyncio
+        import importlib
+        import os
+        os.environ['SPANDAN_FORWARD_LISTEN'] = '127.0.0.1:0'
+        try:
+            forward = importlib.reload(importlib.import_module('spandan.portforward'))
+        finally:
+            del os.environ['SPANDAN_FORWARD_LISTEN']
+
+        async def scenario():
+            async def echo(reader, writer):
+                writer.write(b'app:' + await reader.read(100))
+                await writer.drain()
+                writer.close()
+            app = await asyncio.start_server(echo, '127.0.0.1', 0)
+            forward.TARGET = app.sockets[0].getsockname()[:2]
+            gate = await asyncio.start_server(forward._handle, '127.0.0.1', 0)
+            reader, writer = await asyncio.open_connection(*gate.sockets[0].getsockname()[:2])
+            writer.write(b'hello')
+            await writer.drain()
+            writer.write_eof()
+            data = await asyncio.wait_for(reader.read(100), 5)
+            writer.close()
+            gate.close()
+            app.close()
+            return data
+        self.assertEqual(asyncio.run(scenario()), b'app:hello')
+
 
 if __name__ == '__main__':
     unittest.main()

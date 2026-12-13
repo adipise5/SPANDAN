@@ -5,11 +5,15 @@
 #
 # NVIDIA GPU: add -f docker-compose.gpu.yml to both commands.
 #
-# Network policy (Phase 1, O5):
-# - `models` is an internal network: no route off the host. The runtime Ollama is attached to it only, so it can
-#   never reach the internet, and the app reaches it there by name (SPANDAN_ALLOWED_MODEL_HOSTS=ollama).
-# - `front` exists only so the app's port can be published on the host's loopback. The app process itself refuses
-#   every connection except loopback and the allow-listed Ollama address (spandan.netguard, on by default).
+# Network policy (Phase 1, O5). At runtime neither the app nor Ollama has a route off its internal networks:
+# - `models` (internal): the app and the runtime Ollama. The app reaches Ollama there by name
+#   (SPANDAN_ALLOWED_MODEL_HOSTS=ollama).
+# - `web` (internal): the app and the port gateway only.
+# - `front`: the port gateway only. Docker publishes ports only from a network with a route out, so a separate
+#   `gateway` container (the same image, running spandan/portforward.py) publishes 127.0.0.1:8765 and forwards to
+#   the app. It is not on `models`, so it cannot reach Ollama.
+# - The app process also refuses every connection except loopback and Ollama (spandan.netguard, on by default);
+#   that guard is a second layer, not the one the isolation depends on (tests/docker/isolation_check.sh).
 # - Model downloads happen only under the `setup` profile, through a separate `ollama-setup` container on the
 #   `download` network that shares the model volume. `docker compose up` never starts it.
 
@@ -36,8 +40,6 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${SPANDAN_PORT:-8765}:8765"   # loopback only: case data never leaves the workstation
     environment:
       SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
       SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
@@ -52,7 +54,26 @@ services:
     volumes:
       - spandan-v3-data:/data   # keeps the existing v3+ case volume
       - spandan-models:/models
-    networks: [models, front]
+    networks: [models, web]
+
+  # Publishes the app on the host's loopback; the only runtime container with a network that routes out.
+  gateway:
+    image: spandan:v6
+    restart: unless-stopped
+    depends_on: [spandan]
+    command: ["python", "-m", "spandan.portforward"]
+    environment:
+      SPANDAN_FORWARD_TARGET: spandan:8765
+    ports:
+      - "127.0.0.1:${SPANDAN_PORT:-8765}:8765"   # loopback only: case data never leaves the workstation
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 4).close()"]
+      interval: 30s
+      timeout: 5s
+    networks: [web, front]
 
   # One-off: downloads the Ollama models and the NLI model. The only step that needs the internet.
   ollama-setup:
@@ -86,6 +107,8 @@ services:
 
 networks:
   models:
+    internal: true
+  web:
     internal: true
   front: {}
   download: {}
