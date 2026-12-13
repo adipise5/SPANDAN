@@ -25,7 +25,7 @@ from collections import Counter
 
 import regex
 
-READER_VERSION = 'reader-v6.0'
+READER_VERSION = 'reader-v6.1'  # Phase 1: trust keyed by model digest, lower confidence bound
 TOP_K = 5
 MAX_SENTENCE = 320
 
@@ -306,11 +306,41 @@ EMBED_MODEL = _os.environ.get('SPANDAN_READER_EMBED', 'bge-m3')
 MODE = _os.environ.get('SPANDAN_READER_MODE', 'fill')
 
 
+APP_BUDGET = 240  # tokens per reader answer, in the app and in calibration (bench/checklist/read_cases.py)
+
+
+def answer_model():
+    """The structured answer the reader asks for: one definition for the app and for calibration, so the trust table
+    is measured under the decoding the app uses."""
+    from pydantic import Field
+
+    from .models import Response
+
+    class Answer(Response):
+        english: str = Field(default='', max_length=600)
+        answer: _Literal['yes', 'no', 'not_stated']
+        sentence: int = Field(ge=0, le=TOP_K)
+    return Answer
+
+
 def trust_table():
     try:
         return _json.loads(TRUST_FILE.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
+
+
+def trust_for(table, model, inventory):
+    """(facts table, reason). Phase 1: a trust table applies only to the exact model build it was measured on, so a
+    re-pulled or different model under the same name is never trusted to act alone."""
+    if not table or table.get('model') != model:
+        return {}, 'not measured for this model'
+    digest = table.get('model_digest')
+    if not digest:
+        return {}, 'trust table has no model digest; recalibrate (bench/checklist/calibrate_trust.py)'
+    if inventory.get(model) != digest:
+        return {}, 'installed model build differs from the one the trust table was measured on'
+    return table.get('facts', {}), 'measured on this model build'
 
 
 def latest_reading(conn, case_id):
@@ -340,17 +370,12 @@ class CaseReader:
         self.models = models
 
     def advance(self, store, case_id):
-        from pydantic import Field
-
         from .brief_api import case_documents, checklist_inputs
         from .checklist import evaluate
         from .component3_api import get_record, save
-        from .models import ModelError, Response
+        from .models import ModelError
 
-        class Answer(Response):
-            english: str = Field(default='', max_length=600)
-            answer: _Literal['yes', 'no', 'not_stated']
-            sentence: int = Field(ge=0, le=TOP_K)
+        Answer = answer_model()
 
         with store.connection() as conn:
             brief = get_record(conn, case_id, 'case_brief')
@@ -365,19 +390,18 @@ class CaseReader:
                      and (MODE != 'fill' or v['value'] is None)]
         inventory = self.models.inventory()
         model = self.models.b
-        table = trust_table()
-        trust = table.get('facts', {}) if table.get('model') == model else {}
+        trust, trust_reason = trust_for(trust_table(), model, inventory)
         embed_name = next((name for name in inventory if name.split(':')[0] == EMBED_MODEL), None)
         embed = (lambda texts: self.models.embed(embed_name, texts, inventory)) if embed_name else None
         trace = []
 
         def ask(instruction, data, schema=None):
-            return self.models.chat(model, 'reader', instruction, data, Answer, trace, inventory, budget=240).model_dump()
+            return self.models.chat(model, 'reader', instruction, data, Answer, trace, inventory, budget=APP_BUDGET).model_dump()
 
         labels = ', '.join(c[2] for c in (brief.get('offence_profile') or {}).get('cited') or [] if len(c) > 2)
         record = {'fingerprint': stamp, 'reader': READER_VERSION, 'mode': MODE, 'model': model,
                   'embed': embed_name or 'char-3gram',
-                  'trusted': bool(trust), 'asked': unsettled}
+                  'trusted': bool(trust), 'trust_reason': trust_reason, 'asked': unsettled}
         try:
             record['facts'] = read_facts(documents, ask, embed=embed, only=unsettled, offence=labels, trust=trust)
             record['status'] = 'error' if all(r['answer'] == 'error' for r in record['facts'].values()) and unsettled else 'read'

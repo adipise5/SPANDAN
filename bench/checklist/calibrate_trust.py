@@ -3,7 +3,8 @@
     python bench/checklist/calibrate_trust.py --readings <private readings file> --out spandan/reader_trust.json
 
 For each fact and each answer (yes / no): the model's precision on the dev FIRs. An answer direction is 'auto'
-when that precision is at least MIN_PRECISION over at least MIN_ANSWERS answers; otherwise 'suggest' (it becomes
+when the one-sided 95% lower bound on that precision is at least MIN_PRECISION (Phase 1; v6 used the point estimate
+over at least MIN_ANSWERS answers); otherwise 'suggest' (it becomes
 a question to the officer when it disagrees with the phrase lists). For steps done: the precision of the model's
 'yes' on the dev FIRs and dev chargesheets; below the bar its 'done' readings are not used. The output holds counts
 and precisions only.
@@ -20,6 +21,14 @@ from run_benchmark import EXCLUDED, GOLD, GOLD_CS, GOLD_DONE  # noqa: E402
 
 MIN_PRECISION = 0.9
 MIN_ANSWERS = 3
+# Phase 1: 'auto' needs the one-sided 95% Clopper-Pearson LOWER bound on dev precision to reach MIN_PRECISION, not the
+# point estimate (3 of 3 right is not evidence of 90%). With no errors this takes at least 29 dev answers.
+CONFIDENCE = 0.95
+
+
+def lower_bound(right, n):
+    from spandan_bench.stats import clopper_pearson
+    return clopper_pearson(right, n, 2 * CONFIDENCE - 1)[0] if n else 0.0
 
 
 def main():
@@ -50,8 +59,10 @@ def main():
         entry = {}
         for a in ('yes', 'no'):
             n, right = c[a], c[a + '_right']
-            entry[a] = 'auto' if n >= MIN_ANSWERS and right / n >= MIN_PRECISION else 'suggest'
+            low = lower_bound(right, n)
+            entry[a] = 'auto' if n >= MIN_ANSWERS and low >= MIN_PRECISION else 'suggest'
             entry[f'{a}_precision'] = round(right / n, 3) if n else None
+            entry[f'{a}_precision_lower95'] = round(low, 3) if n else None
             entry[f'n_{a}'] = n
         facts[fact] = entry
     done = Counter()
@@ -65,12 +76,17 @@ def main():
             done['yes'] += 1
             done['right'] += step in gold_ids
     precision = done['right'] / done['yes'] if done['yes'] else None
-    out = {'model': data['model'], 'reader': data['reader'], 'calibrated_on': 'dev split only',
-           'rule': f'auto when precision >= {MIN_PRECISION} over >= {MIN_ANSWERS} dev answers; else suggest',
+    done_low = lower_bound(done['right'], done['yes'])
+    if not data.get('model_digest'):
+        print('Warning: the readings carry no model digest (legacy decoding?); the app will not trust this table.')
+    out = {'model': data['model'], 'model_digest': data.get('model_digest'), 'decoding': data.get('decoding', 'legacy-v6'),
+           'reader': data['reader'], 'calibrated_on': 'dev split only',
+           'rule': f'auto when the one-sided {CONFIDENCE:.0%} lower bound on dev precision >= {MIN_PRECISION} '
+                   f'(and >= {MIN_ANSWERS} answers); else suggest. Applies only to the model build with model_digest.',
            'facts': facts,
-           'done': {'yes': 'auto' if precision is not None and done['yes'] >= MIN_ANSWERS and precision >= MIN_PRECISION
-                    else 'ignore', 'yes_precision': round(precision, 3) if precision is not None else None,
-                    'n_yes': done['yes']}}
+           'done': {'yes': 'auto' if done['yes'] >= MIN_ANSWERS and done_low >= MIN_PRECISION else 'ignore',
+                    'yes_precision': round(precision, 3) if precision is not None else None,
+                    'yes_precision_lower95': round(done_low, 3) if done['yes'] else None, 'n_yes': done['yes']}}
     Path(args.out).write_text(json.dumps(out, indent=1), encoding='utf-8')
     auto = {a: sum(1 for e in facts.values() if e[a] == 'auto') for a in ('yes', 'no')}
     print('facts auto on yes', auto['yes'], 'auto on no', auto['no'], 'of', len(facts), '| done', out['done'])

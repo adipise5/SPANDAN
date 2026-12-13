@@ -1,8 +1,11 @@
 {
  "model": "qwen3:4b",
+ "model_digest": null,
+ "decoding": "legacy-v6",
  "reader": "reader-v6.0",
  "calibrated_on": "dev split only",
- "rule": "auto when precision >= 0.9 over >= 3 dev answers; else suggest",
+ "rule": "auto when the one-sided 95% lower bound on dev precision >= 0.9 (and >= 3 answers); else suggest. Applies only to the model build with model_digest.",
+ "note": "Phase 1: recomputed from the v6 dev counts under the lower-bound rule. No model digest was recorded and the v6 readings used different decoding from the app, so the app trusts no answer until bench/checklist/calibrate_trust.py is rerun on readings from read_cases.py (app decoding).",
  "facts": {
   "accused_absconding": {
    "yes": "suggest",
@@ -10,7 +13,9 @@
    "n_yes": 2,
    "no": "suggest",
    "no_precision": 0.8,
-   "n_no": 10
+   "n_no": 10,
+   "yes_precision_lower95": 0.0,
+   "no_precision_lower95": 0.493
   },
   "accused_caught": {
    "yes": "suggest",
@@ -18,23 +23,29 @@
    "n_yes": 11,
    "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 2
+   "n_no": 2,
+   "yes_precision_lower95": 0.53,
+   "no_precision_lower95": 0.224
   },
   "accused_named": {
-   "yes": "auto",
+   "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 16,
    "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 2
+   "n_no": 2,
+   "yes_precision_lower95": 0.829,
+   "no_precision_lower95": 0.224
   },
   "accused_unknown": {
    "yes": "suggest",
    "yes_precision": 0.667,
    "n_yes": 6,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 11
+   "n_no": 11,
+   "yes_precision_lower95": 0.271,
+   "no_precision_lower95": 0.762
   },
   "alcohol": {
    "yes": "suggest",
@@ -42,63 +53,79 @@
    "n_yes": 7,
    "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 1
+   "n_no": 1,
+   "yes_precision_lower95": 0.479,
+   "no_precision_lower95": 0.05
   },
   "digital_evidence": {
    "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 8
+   "n_no": 8,
+   "yes_precision_lower95": 0.224,
+   "no_precision_lower95": 0.688
   },
   "financial_trail": {
    "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 5
+   "n_no": 5,
+   "yes_precision_lower95": 0.224,
+   "no_precision_lower95": 0.549
   },
   "group_offence": {
    "yes": "suggest",
    "yes_precision": 0.333,
    "n_yes": 3,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 5
+   "n_no": 5,
+   "yes_precision_lower95": 0.017,
+   "no_precision_lower95": 0.549
   },
   "hit_and_run": {
    "yes": "suggest",
    "yes_precision": 0.0,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 9
+   "n_no": 9,
+   "yes_precision_lower95": 0.0,
+   "no_precision_lower95": 0.717
   },
   "missing_person": {
    "yes": "suggest",
    "yes_precision": 0.5,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 9
+   "n_no": 9,
+   "yes_precision_lower95": 0.025,
+   "no_precision_lower95": 0.717
   },
   "multiple_accused": {
-   "yes": "auto",
+   "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 5,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 0.9,
-   "n_no": 10
+   "n_no": 10,
+   "yes_precision_lower95": 0.549,
+   "no_precision_lower95": 0.606
   },
   "police_complainant": {
-   "yes": "auto",
+   "yes": "suggest",
    "yes_precision": 0.923,
    "n_yes": 13,
    "no": "suggest",
    "no_precision": 0.6,
-   "n_no": 5
+   "n_no": 5,
+   "yes_precision_lower95": 0.684,
+   "no_precision_lower95": 0.189
   },
   "property_lost": {
    "yes": "suggest",
@@ -106,15 +133,19 @@
    "n_yes": 4,
    "no": "suggest",
    "no_precision": 0.857,
-   "n_no": 7
+   "n_no": 7,
+   "yes_precision_lower95": 0.013,
+   "no_precision_lower95": 0.479
   },
   "property_seized": {
    "yes": "suggest",
    "yes_precision": 0.5,
    "n_yes": 6,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 9
+   "n_no": 9,
+   "yes_precision_lower95": 0.153,
+   "no_precision_lower95": 0.717
   },
   "public_place": {
    "yes": "suggest",
@@ -122,47 +153,59 @@
    "n_yes": 11,
    "no": "suggest",
    "no_precision": null,
-   "n_no": 0
+   "n_no": 0,
+   "yes_precision_lower95": 0.53,
+   "no_precision_lower95": null
   },
   "road_accident": {
    "yes": "suggest",
    "yes_precision": null,
    "n_yes": 0,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 18
+   "n_no": 18,
+   "yes_precision_lower95": null,
+   "no_precision_lower95": 0.847
   },
   "threat": {
-   "yes": "auto",
+   "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 3,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 9
+   "n_no": 9,
+   "yes_precision_lower95": 0.368,
+   "no_precision_lower95": 0.717
   },
   "vehicle_involved": {
-   "yes": "auto",
+   "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 8,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 4
+   "n_no": 4,
+   "yes_precision_lower95": 0.688,
+   "no_precision_lower95": 0.473
   },
   "vehicle_stolen": {
    "yes": "suggest",
    "yes_precision": 0.5,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 11
+   "n_no": 11,
+   "yes_precision_lower95": 0.025,
+   "no_precision_lower95": 0.762
   },
   "victim_died": {
    "yes": "suggest",
    "yes_precision": null,
    "n_yes": 0,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 13
+   "n_no": 13,
+   "yes_precision_lower95": null,
+   "no_precision_lower95": 0.794
   },
   "victim_female": {
    "yes": "suggest",
@@ -170,15 +213,19 @@
    "n_yes": 1,
    "no": "suggest",
    "no_precision": 0.0,
-   "n_no": 1
+   "n_no": 1,
+   "yes_precision_lower95": 0.05,
+   "no_precision_lower95": 0.0
   },
   "victim_injured": {
    "yes": "suggest",
    "yes_precision": 1.0,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 7
+   "n_no": 7,
+   "yes_precision_lower95": 0.224,
+   "no_precision_lower95": 0.652
   },
   "victim_minor": {
    "yes": "suggest",
@@ -186,20 +233,25 @@
    "n_yes": 1,
    "no": "suggest",
    "no_precision": 0.75,
-   "n_no": 4
+   "n_no": 4,
+   "yes_precision_lower95": 0.05,
+   "no_precision_lower95": 0.249
   },
   "weapon_used": {
    "yes": "suggest",
    "yes_precision": 0.5,
    "n_yes": 2,
-   "no": "auto",
+   "no": "suggest",
    "no_precision": 1.0,
-   "n_no": 6
+   "n_no": 6,
+   "yes_precision_lower95": 0.025,
+   "no_precision_lower95": 0.607
   }
  },
  "done": {
   "yes": "ignore",
   "yes_precision": 0.227,
-  "n_yes": 22
+  "n_yes": 22,
+  "yes_precision_lower95": 0.094
  }
 }

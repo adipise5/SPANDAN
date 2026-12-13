@@ -7,6 +7,11 @@ Privacy: the documents go only to the Ollama server on this machine (the URL mus
 cloud models are refused). The readings with their quotes are written to --private, which must be outside the
 repository; --out gets the answers only (yes / no / not stated per fact and step), no text. Nothing from the
 documents is printed: progress lines show the document number, counts and seconds.
+
+Phase 1: by default the reader is asked exactly as the app asks it (spandan.models.LocalModels.chat with the app's
+answer schema, seed, context and token budget, through SPANDAN_OLLAMA_URL), and the output records the installed
+model digest, which calibrate_trust.py copies into the trust table; the app trusts a table only for that build.
+--legacy-decoding reproduces the v6 calibration requests (seed 7, 4096 context, 200 tokens), for comparison only.
 """
 
 import argparse
@@ -69,6 +74,39 @@ def backends(url, model, embed_model):
     return ask, (embed if embed_model else None), stats
 
 
+def app_backends(model, embed_model):
+    """Ask through the app's own client, so calibration sees the app's decoding. Returns (ask, embed, stats, digest)."""
+    from spandan.models import LocalModels
+    models = LocalModels()
+    inventory = models.inventory()
+    if model not in inventory:
+        sys.exit(f'Model {model} is not installed (or its digest differs from models/models.lock.json).')
+    Answer = R.answer_model()
+    stats = {'calls': 0, 'errors': 0, 'seconds': 0.0}
+    trace = []
+
+    def ask(instruction, data, schema=None):
+        start = time.perf_counter()
+        stats['calls'] += 1
+        try:
+            return models.chat(model, 'reader', instruction, data, Answer, trace, inventory,
+                               budget=R.APP_BUDGET).model_dump()
+        except Exception:
+            stats['errors'] += 1
+            raise
+        finally:
+            stats['seconds'] += time.perf_counter() - start
+
+    embed_name = next((name for name in inventory if embed_model and name.split(':')[0] == embed_model.split(':')[0]),
+                      None)
+    embed = None
+    if embed_name:
+        def embed(texts):
+            vectors = np.asarray(models.embed(embed_name, list(texts), inventory), float)
+            return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    return ask, embed, stats, inventory[model]
+
+
 def steps_to_check(result, rule_set):
     """The steps whose completion matters: those that apply or may apply, and evidence steps shown when done."""
     ids = {i['id'] for i in result['items']} | {i['id'] for i in rule_set['items'] if i.get('show_if_done')}
@@ -95,6 +133,7 @@ def main():
     parser.add_argument('--url', default='http://127.0.0.1:11434')
     parser.add_argument('--private', required=True, help='readings with quotes; must be outside the repository')
     parser.add_argument('--out', required=True, help='answers only, safe to commit')
+    parser.add_argument('--legacy-decoding', action='store_true', help='v6 calibration requests, for comparison only')
     args = parser.parse_args()
     if urllib.parse.urlparse(args.url).hostname not in LOCAL:
         sys.exit('Refusing: the model server must be on this machine (127.0.0.1 or localhost).')
@@ -106,9 +145,13 @@ def main():
 
     tables = load_tables()
     rule_set = K.rules()
-    ask, embed, stats = backends(args.url, args.model, args.embed)
-    out = {'model': args.model, 'embed': args.embed or 'char-3gram', 'reader': R.READER_VERSION, 'firs': {},
-           'chargesheets': {}}
+    if args.legacy_decoding:
+        ask, embed, stats = backends(args.url, args.model, args.embed)
+        digest = None
+    else:
+        ask, embed, stats, digest = app_backends(args.model, args.embed)
+    out = {'model': args.model, 'model_digest': digest, 'decoding': 'legacy-v6' if args.legacy_decoding else 'app',
+           'embed': args.embed or 'char-3gram', 'reader': R.READER_VERSION, 'firs': {}, 'chargesheets': {}}
     folder = Path(args.texts)
     for path in sorted(folder.glob('*.txt')):
         key = doc_key(path.name)
