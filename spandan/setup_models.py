@@ -8,10 +8,12 @@ import subprocess
 import httpx
 
 from .retrieval import DEFAULT_EMBED
-from .models import OLLAMA, NLI_DIR, NLI_FILES, NLI_REPO, NLI_REVISION, LocalModels
+from .models import (MODEL_LOCK, NLI_DIR, NLI_FILES, NLI_REPO, NLI_REVISION, NLI_SHA256, NLI_SUMS, OLLAMA, LocalModels,
+                     file_sha256)
 
 
 def main():
+    MODEL_LOCK.unlink(missing_ok=True)  # setup is the trusted step: re-record whatever it installs now
     ollama = shutil.which('ollama')
     models = LocalModels()
     try:
@@ -27,6 +29,9 @@ def main():
                     subprocess.run([ollama, 'pull', model], check=True)
                 else:  # Docker: the Ollama service runs in its own container
                     _pull(model)
+        wanted = {models.a, models.b, embed}
+        lock = {'ollama': {name: digest for name, digest in models.inventory().items()
+                           if name in wanted or name.split(':')[0] in wanted}}
     finally:
         models.close()
     NLI_DIR.mkdir(parents=True, exist_ok=True)
@@ -42,7 +47,17 @@ def main():
                 with temporary.open('wb') as target:
                     for chunk in response.iter_bytes():
                         target.write(chunk)
+            expected = NLI_SHA256.get(filename)
+            if expected and file_sha256(temporary) != expected:
+                temporary.unlink()
+                raise SystemExit(f'{remote} does not match its pinned sha256; refusing it.')
             temporary.replace(destination)
+    # Phase 1: record what was installed, so the running app can refuse a changed file or model build.
+    NLI_SUMS.write_text(json.dumps({name: file_sha256(NLI_DIR / name) for name in NLI_FILES}, indent=1), encoding='utf-8')
+    lock['nli'] = {'repo': NLI_REPO, 'revision': NLI_REVISION, 'files': json.loads(NLI_SUMS.read_text(encoding='utf-8'))}
+    MODEL_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    MODEL_LOCK.write_text(json.dumps(lock, indent=1, sort_keys=True), encoding='utf-8')
+    print(f'Recorded model digests in {MODEL_LOCK}', flush=True)
 
 
 def _reachable(models):

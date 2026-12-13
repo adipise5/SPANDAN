@@ -1,9 +1,17 @@
-# SPANDAN v3 runs in Docker only: the app and a local Ollama, nothing else.
+# SPANDAN runs in Docker: the app and a local Ollama, nothing else.
 #
 #   docker compose --profile setup run --rm setup   # once, online: pulls ~7 GB of models
 #   docker compose up -d                            # then offline: http://127.0.0.1:8765/
 #
 # NVIDIA GPU: add -f docker-compose.gpu.yml to both commands.
+#
+# Network policy (Phase 1, O5):
+# - `models` is an internal network: no route off the host. The runtime Ollama is attached to it only, so it can
+#   never reach the internet, and the app reaches it there by name (SPANDAN_ALLOWED_MODEL_HOSTS=ollama).
+# - `front` exists only so the app's port can be published on the host's loopback. The app process itself refuses
+#   every connection except loopback and the allow-listed Ollama address (spandan.netguard, on by default).
+# - Model downloads happen only under the `setup` profile, through a separate `ollama-setup` container on the
+#   `download` network that shares the model volume. `docker compose up` never starts it.
 
 services:
   ollama:
@@ -14,6 +22,7 @@ services:
       OLLAMA_MAX_LOADED_MODELS: "3"   # writer, checker and embedder stay resident together
     volumes:
       - ollama:/root/.ollama
+    networks: [models]
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 15s
@@ -22,7 +31,7 @@ services:
 
   spandan:
     build: .
-    image: spandan:v3
+    image: spandan:v6
     restart: unless-stopped
     depends_on:
       ollama:
@@ -33,28 +42,53 @@ services:
       SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
       SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
       SPANDAN_CPU_ONLY: ${SPANDAN_CPU_ONLY:-}
+      SPANDAN_OLLAMA_URL: http://ollama:11434
+      SPANDAN_ALLOWED_MODEL_HOSTS: ollama
+      SPANDAN_EGRESS_GUARD: "1"
       # v3 scheduling: passages per model pass, and how long an officer action waits for the worker.
       SPANDAN_TRANSLATE_BATCH: ${SPANDAN_TRANSLATE_BATCH:-4}
       SPANDAN_ACTION_WAIT: ${SPANDAN_ACTION_WAIT:-180}
       SPANDAN_IMPACT_LIMIT: ${SPANDAN_IMPACT_LIMIT:-24}
     volumes:
-      - spandan-v3-data:/data   # v3 keeps its own cases, apart from v2's spandan-data
+      - spandan-v3-data:/data   # keeps the existing v3+ case volume
       - spandan-models:/models
+    networks: [models, front]
 
   # One-off: downloads the Ollama models and the NLI model. The only step that needs the internet.
+  ollama-setup:
+    image: ollama/ollama:${OLLAMA_TAG:-0.35.1}
+    profiles: ["setup"]
+    volumes:
+      - ollama:/root/.ollama
+    networks: [download]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
   setup:
     build: .
-    image: spandan:v3
+    image: spandan:v6
     profiles: ["setup"]
     depends_on:
-      ollama:
+      ollama-setup:
         condition: service_healthy
     environment:
       SPANDAN_MODEL_A: ${SPANDAN_MODEL_A:-gemma3:4b}
       SPANDAN_MODEL_B: ${SPANDAN_MODEL_B:-qwen3:4b}
+      SPANDAN_OLLAMA_URL: http://ollama-setup:11434
+      SPANDAN_ALLOWED_MODEL_HOSTS: ollama-setup
     volumes:
       - spandan-models:/models
+    networks: [download]
     command: ["python", "-m", "spandan.setup_models"]
+
+networks:
+  models:
+    internal: true
+  front: {}
+  download: {}
 
 volumes:
   ollama:

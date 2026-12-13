@@ -18,6 +18,15 @@ if __name__ == '__main__':
           f'\n  Legal KB: {os.environ.get("SPANDAN_KB_DIR", "not configured")}'
           '\n  (Ollama serves its own API on 11434 and may open its own chat page; that is not SPANDAN.)\n',
           flush=True)
+    # Phase 1 (O5): from here on this process may connect only to loopback and the allow-listed model host.
+    if os.environ.get('SPANDAN_EGRESS_GUARD', '1') != '0':
+        from spandan import netguard
+        from spandan.models import OLLAMA
+        netguard.check_model_url(OLLAMA)
+        netguard.install()
+        print('  Network: runtime egress guard on (loopback'
+              + (', ' + os.environ['SPANDAN_ALLOWED_MODEL_HOSTS'] if os.environ.get('SPANDAN_ALLOWED_MODEL_HOSTS') else '')
+              + ' only)\n', flush=True)
     # Docker binds 0.0.0.0 inside the container; compose publishes the port on the host's loopback only.
     host = os.environ.get('SPANDAN_HOST', '127.0.0.1')
     uvicorn.run('spandan.app:app', host=host, port=port,

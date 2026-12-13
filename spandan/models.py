@@ -15,12 +15,35 @@ from tokenizers import Tokenizer
 
 from .rules import digest
 from .inference import serialized_inference
+from .netguard import check_model_url
 
 PROMPT_VERSION = 'typed-prompts-v2'
 NLI_REPO = 'cross-encoder/nli-MiniLM2-L6-H768'
 NLI_REVISION = 'b95119ce93d3e065de6214e38cd4a97b0f2f2c6d'
 NLI_FILES = {'tokenizer.json': 'tokenizer.json', 'model.onnx': 'onnx/model_quint8_avx2.onnx'}
 NLI_DIR = Path(os.environ.get('SPANDAN_NLI_DIR', 'models/nli'))
+# Phase 1 (O5, reproducibility): setup_models writes the sha256 of each NLI file and the digest of each Ollama model it
+# pulled. At runtime a file or model that no longer matches its recorded digest is refused. Pinned upstream hashes can
+# be added to NLI_SHA256 once they are confirmed on the authorised machine; until then the first download is recorded.
+NLI_SHA256 = {}
+NLI_SUMS = NLI_DIR / 'SHA256SUMS.json'
+MODEL_LOCK = Path(os.environ.get('SPANDAN_MODEL_LOCK', str(NLI_DIR.parent / 'models.lock.json')))
+
+
+def file_sha256(path):
+    import hashlib
+    digest_ = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for block in iter(lambda: handle.read(1 << 20), b''):
+            digest_.update(block)
+    return digest_.hexdigest()
+
+
+def recorded_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
 # Docker sets this to the ollama service; natively Ollama is on loopback.
 OLLAMA = os.environ.get('SPANDAN_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
 # Target workstations have no GPU. SPANDAN_CPU_ONLY=1 reproduces that on a machine that has one.
@@ -155,6 +178,7 @@ class LocalModels:
         # On a machine with a GPU, gemma3:12b and qwen3:8b translate noticeably better.
         self.a = os.environ.get('SPANDAN_MODEL_A', 'gemma3:4b')
         self.b = os.environ.get('SPANDAN_MODEL_B', 'qwen3:4b')
+        check_model_url(OLLAMA)  # Phase 1 (O5): loopback or SPANDAN_ALLOWED_MODEL_HOSTS only
         self.client = httpx.Client(base_url=OLLAMA, trust_env=False, timeout=httpx.Timeout(300, connect=2))
         self.cache = None  # a ResponseCache, attached by the app (v2)
 
@@ -185,8 +209,11 @@ class LocalModels:
         try:
             response = self.client.get('/api/tags', timeout=2)
             response.raise_for_status()
-            return {m['name']: m['digest'] for m in response.json()['models']
-                    if m.get('digest') and not (m.get('remote_host') or m.get('remote_model'))}
+            found = {m['name']: m['digest'] for m in response.json()['models']
+                     if m.get('digest') and not (m.get('remote_host') or m.get('remote_model'))}
+            locked = recorded_json(MODEL_LOCK).get('ollama', {})
+            # A model whose digest changed since setup is treated as not installed (calibration and trust are per build).
+            return {name: d for name, d in found.items() if name not in locked or locked[name] == d}
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             return {}
 
@@ -249,6 +276,11 @@ class LocalModels:
 
     @cached_property
     def nli_runtime(self):
+        recorded = {**recorded_json(NLI_SUMS), **NLI_SHA256}
+        for filename in NLI_FILES:
+            if filename in recorded and (NLI_DIR / filename).is_file() \
+                    and file_sha256(NLI_DIR / filename) != recorded[filename]:
+                raise ModelError(f'Local NLI file {filename} does not match its recorded sha256. Run the model setup again.')
         try:
             tokenizer = Tokenizer.from_file(str(NLI_DIR / 'tokenizer.json'))
             tokenizer.no_truncation()

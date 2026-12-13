@@ -13,6 +13,10 @@
 | `SPANDAN_EMBED_MODEL` | `bge-m3` | Embedding model for section retrieval; `none` turns dense retrieval off |
 | `SPANDAN_CACHE_DIR` | `models/retrieval-cache` | KB embeddings, computed once per machine on the first section analysis (a few minutes on a CPU) |
 | `SPANDAN_MODE` | `demo` | `pilot` turns on accounts and a signed KB |
+| `SPANDAN_OLLAMA_URL` | `http://127.0.0.1:11434` | Model server. Must be loopback, or a host named in `SPANDAN_ALLOWED_MODEL_HOSTS`; anything else is refused at start |
+| `SPANDAN_ALLOWED_MODEL_HOSTS` | empty (Docker image: `ollama`) | Comma-separated non-loopback host names the app may reach for models (the compose service on the internal network) |
+| `SPANDAN_EGRESS_GUARD` | `1` | The app refuses every outbound socket that is not loopback or an allowed model host (`spandan/netguard.py`). `0` turns it off for debugging only |
+| `SPANDAN_MODEL_LOCK` | `models/models.lock.json` | Model digests written by `spandan.setup_models`; models whose digest differs are refused at runtime |
 
 ## Legal knowledge base
 

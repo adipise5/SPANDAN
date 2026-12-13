@@ -16,8 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements.lock ./
+RUN pip install -r requirements.lock
 
 COPY spandan ./spandan
 COPY kb ./kb
@@ -35,7 +35,9 @@ ENV SPANDAN_HOST=0.0.0.0 \
     SPANDAN_DATA_DIR=/data \
     SPANDAN_NLI_DIR=/models/nli \
     SPANDAN_CACHE_DIR=/models/retrieval-cache \
-    SPANDAN_OLLAMA_URL=http://ollama:11434
+    SPANDAN_OLLAMA_URL=http://ollama:11434 \
+    SPANDAN_ALLOWED_MODEL_HOSTS=ollama \
+    SPANDAN_EGRESS_GUARD=1
 
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
