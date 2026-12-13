@@ -26,8 +26,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--readings', required=True)
     parser.add_argument('--out', required=True)
+    parser.add_argument('--frozen', help='frozen test manifest (bench/spandan_bench/splits.py); refuses its documents')
     args = parser.parse_args()
     data = json.loads(Path(args.readings).read_text(encoding='utf-8'))
+    # Phase 1 (rule 4): a tuning step never sees a frozen test document.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from spandan_bench.splits import tuning_ids
+    tuning_ids([k for k in data['firs'] if GOLD['split'].get(k) == 'dev'], args.frozen)
     counts = {}
     for key, reading in data['firs'].items():
         if GOLD['split'].get(key) != 'dev':

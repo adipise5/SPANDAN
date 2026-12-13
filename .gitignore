@@ -10,3 +10,5 @@ bench/results/*.log
 bench/results/*
 !bench/results/summary.json
 !bench/results/brief_coverage.json
+!bench/results/phase1_*.json
+!bench/spandan_bench/data/

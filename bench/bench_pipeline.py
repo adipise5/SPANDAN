@@ -33,6 +33,10 @@ def main():
     os.chdir(repo)
     os.environ.setdefault('SPANDAN_KB_DIR', str(repo / 'kb'))
     sys.stdout.reconfigure(encoding='utf-8')
+    # Phase 1 (O5): no non-loopback connection from any measured version, old ones included.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from spandan_bench.runner import install_egress_guard
+    install_egress_guard()
 
     from fastapi.testclient import TestClient
     from spandan import models as model_module

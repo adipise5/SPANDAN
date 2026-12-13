@@ -28,7 +28,8 @@ def strings(value, key=None):
 
 class NoRealTextTests(unittest.TestCase):
     def test_benchmark_files_hold_no_document_text(self):
-        files = sorted(BENCH.rglob('*.json'))
+        # Phase 1: the aggregate results of every bench script are covered too, not only the checklist benchmark.
+        files = sorted(BENCH.rglob('*.json')) + sorted((ROOT / 'bench' / 'results').rglob('*.json'))
         self.assertTrue(files)
         for path in files:
             data = json.loads(path.read_text(encoding='utf-8'))
