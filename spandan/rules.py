@@ -6,7 +6,7 @@ import unicodedata
 
 import regex
 
-RULES_VERSION = 'typed-anchors-v3'  # Phase 1: number words kept, no numbers added
+RULES_VERSION = 'typed-anchors-v3.1'  # Phase 1: number words kept, no numbers added; romanised number words
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -238,10 +238,42 @@ def all_numbers(text, skip_clock=False):
     return numbers
 
 
+# Phase 1: number words in romanised Gujarati or Hindi ("be", "tran", "paanch hajaar"), the way complaints are typed
+# on phones. Used only for a source with no Gujarati or Devanagari letters, and only on the lenient side: a number in
+# the English that one of these words accounts for is not "added". They never make "Number words kept" demand a
+# number, because several are also English words ("be", "do") and an English source would then raise false alarms.
+ROMAN_UNITS = {
+    'be': 2, 'bey': 2, 'do': 2, 'don': 2, 'tran': 3, 'tranh': 3, 'teen': 3, 'tin': 3, 'char': 4, 'chaar': 4,
+    'chār': 4, 'paanch': 5, 'panch': 5, 'pach': 5, 'paach': 5, 'chha': 6, 'chh': 6, 'chhah': 6, 'chhe': 6, 'saat': 7,
+    'sat': 7, 'aath': 8, 'aanth': 8, 'ath': 8, 'nav': 9, 'nau': 9, 'das': 10, 'dus': 10, 'agiyaar': 11, 'agyaar': 11,
+    'gyarah': 11, 'baar': 12, 'barah': 12, 'pandar': 15, 'pandrah': 15, 'vees': 20, 'bees': 20, 'trees': 30,
+    'tees': 30, 'chaalees': 40, 'chalis': 40, 'pachaas': 50, 'pachas': 50,
+}
+ROMAN_MULTIPLIERS = {'so': 100, 'sau': 100, 'hajaar': 1000, 'hajar': 1000, 'hazaar': 1000, 'hazar': 1000,
+                     'lakh': 100000, 'laakh': 100000}
+INDIC_LETTER = regex.compile(r'[\u0900-\u097f\u0a80-\u0aff]')
+
+
+def romanised_numbers(text):
+    """Values that romanised Gujarati / Hindi number words in `text` can stand for: each unit, and unit x multiplier
+    for a unit followed by a multiplier ('paanch hajaar' -> 5 and 5000). Empty for text with Indic letters."""
+    if INDIC_LETTER.search(text):
+        return collections.Counter()
+    words = regex.findall(r'\p{L}+', TOKEN.sub(' ', text).casefold())
+    values = collections.Counter()
+    for i, word in enumerate(words):
+        if word in ROMAN_UNITS:
+            unit = ROMAN_UNITS[word]
+            values[str(unit)] += 1
+            if i + 1 < len(words) and words[i + 1] in ROMAN_MULTIPLIERS:
+                values[str(unit * ROMAN_MULTIPLIERS[words[i + 1]])] += 1
+    return values
+
+
 def number_checks(source, candidate):
     """L1: a number word in the source must reach the English (as a word or in digits), and the English may not
     contain a number (two or more) that the source does not. Clock times in the English are left to the clock rule."""
-    source_all = all_numbers(source)
+    source_all = all_numbers(source) | romanised_numbers(source)
     english_all = all_numbers(candidate)
     lost = word_numbers(source) - english_all
     added = all_numbers(candidate, skip_clock=True) - source_all

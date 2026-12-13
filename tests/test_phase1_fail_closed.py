@@ -134,5 +134,41 @@ class NumberWordTests(unittest.TestCase):
         self.assertIn('No numbers added', names)
 
 
+
+class RomanisedNumberTests(unittest.TestCase):
+    """The four clean romanised Gujarati passages the Phase 1 number check held (fictional set, romanised slice)."""
+
+    CLEAN = [
+        ('taa. 12/03/2026 naa roj saanje saat vaagye hun bajaaramaanthee ghare aavato hato.',
+         'On 12/03/2026 at seven in the evening I was coming home from the market.'),
+        ('tyaare be ajaanyaa isamo motar saayakal par aavyaa ane maaro mobaail fon jhuntavee leedho.',
+         'Then two unknown persons came on a motorcycle and snatched my mobile phone.'),
+        ('gharamaanthee tran sonaanee bngadeeo gum thaee chhe.', 'Three gold bangles are missing from the house.'),
+        ('maaraa khaataamaanthee paanch hajaar roopiyaa beejaa khaataamaan traansafar thaee gayaa.',
+         'Five thousand rupees were transferred from my account to another account.'),
+    ]
+
+    def checks(self, source, english):
+        from spandan.rules import number_checks
+        return {c['name']: c['ok'] for c in number_checks(source, english)}
+
+    def test_clean_romanised_passages_are_not_held(self):
+        for source, english in self.CLEAN:
+            with self.subTest(source=source[:30]):
+                self.assertEqual(self.checks(source, english), {'Number words kept': True, 'No numbers added': True})
+
+    def test_added_numbers_are_still_caught(self):
+        source, english = self.CLEAN[1]
+        self.assertFalse(self.checks(source, english.replace('two', 'five'))['No numbers added'])
+        source, english = self.CLEAN[3]
+        self.assertFalse(self.checks(source, english.replace('Five thousand', 'Fifty thousand'))['No numbers added'])
+
+    def test_romanised_words_never_apply_to_indic_text_or_demand_numbers(self):
+        from spandan.rules import romanised_numbers
+        self.assertEqual(romanised_numbers('મારે be વાત'), {})
+        # 'be' is also English: an English source never makes the English owe a number.
+        self.assertTrue(self.checks('He will be there.', 'He will be there.')['Number words kept'])
+
+
 if __name__ == '__main__':
     unittest.main()
