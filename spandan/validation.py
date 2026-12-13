@@ -190,6 +190,11 @@ def passed_all_layers(result):
 
 
 CONTRADICTION_LIMIT = 0.8  # NLI contradiction probability that holds a passage
+def _prompt_digest():
+    from .prompts import registry_digest
+    return registry_digest()
+
+
 ENGLISH_SENTENCE = regex.compile(r'(?<=[.!?])\s+(?=\S)')
 
 
@@ -591,7 +596,7 @@ class Validator:
         source = masker.mask(original)
         record = {
             'validator_version': VALIDATOR_VERSION, 'rules_version': RULES_VERSION,
-            'prompt_version': PROMPT_VERSION, 'evidence': {'passage': passage['id'],
+            'prompt_version': PROMPT_VERSION, 'prompt_digest': _prompt_digest(), 'evidence': {'passage': passage['id'],
                 'start': passage['start'], 'end': passage['end'], 'page': passage['page'],
                 **({'source_method': 'officer_checked_transcription', 'offset_basis': 'ocr_draft'}
                    if passage.get('ocr') else {}),

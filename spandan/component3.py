@@ -16,6 +16,13 @@ from .models import ModelError, NLI_REVISION, Response, models_available
 from .retrieval import build_units, rank, rerank, tokens
 from .rules import digest
 
+# Phase 2: named so the prompt registry (spandan/prompts.py) can hash them; text unchanged.
+ELEMENT_PROPOSAL_PROMPT = ('For each element propose its status, exact claim IDs and a brief reason. '
+                           'Use missing when evidence is insufficient. Never decide a section.')
+ELEMENT_VERIFY_PROMPT = ('Judge each element independently. Cite an exact continuous quote and claim ID. '
+                         'Do not turn a denial, hearsay, suspicion or uncertainty into affirmative support. '
+                         'Return undetermined if unsure. Check stated inference bases.')
+
 VERSION = 'component3-v2'
 TOP_SECTIONS = 6  # re-ranked sections that go on to LLM element verification
 CUTOFF = date(2024, 7, 1)  # Project scope boundary.
@@ -147,14 +154,9 @@ def assess(rows, claims, models, trace, pilot=False):
                                   'inference_basis': row.get('inference_basis')} for row in pending.values()],
                        'claims': evidence}
             try:
-                proposals = models.chat(models.a, 'Element proposals',
-                                        'For each element propose its status, exact claim IDs and a brief reason. '
-                                        'Use missing when evidence is insufficient. Never decide a section.',
+                proposals = models.chat(models.a, 'Element proposals', ELEMENT_PROPOSAL_PROMPT,
                                         payload, Assessments, trace, inventory, 1200).items
-                verdicts = models.chat(models.b, 'Blind element verification',
-                                       'Judge each element independently. Cite an exact continuous quote and claim ID. '
-                                       'Do not turn a denial, hearsay, suspicion or uncertainty into affirmative support. '
-                                       'Return undetermined if unsure. Check stated inference bases.',
+                verdicts = models.chat(models.b, 'Blind element verification', ELEMENT_VERIFY_PROMPT,
                                        payload, Judgments, trace, inventory, 1200).items
                 for key, row in list(pending.items()):
                     p = [item for item in proposals if item.id == key]
