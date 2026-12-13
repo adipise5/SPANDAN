@@ -539,3 +539,12 @@ Completing the phase: the reader's trust table now applies only to the model bui
 calibrated with the app's own decoding, and needs a 95% lower bound (not a point estimate) to let the model act
 alone; the shipped table therefore trusts nothing until it is recalibrated. The case database carries a schema
 version. `bench/phase1_gate.py` builds the gate table from the authorised machine's aggregates.
+
+## Phase 2 (branch `phase2-verifiability`, from `phase1-measurement`)
+
+Not a product version: the verifiability and gated self-improvement phase. Every model call names the exact prompt
+it sent (prompt lock, `PROMPT_VERSION` typed-prompts-v3); every case-table write is in a hash-chained, append-only
+event log (schema version 2); every released English sentence points to its source span; a passage's checks can be
+replayed. Officer corrections are harvested as labelled records, and proposed rule or threshold changes are accepted
+only if critical escapes do not rise; accepted changes go live only through an explicit `apply`, which changes the
+rules version. Details, numbers and what got worse: [PHASE2.md](PHASE2.md).
