@@ -4,6 +4,7 @@ import unicodedata
 
 import regex
 
+from . import decision as decisions
 from .brief import registration_numbers
 
 from .intake import MAX_PASSAGE, script_spans
@@ -636,6 +637,7 @@ class Validator:
                       question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
         if verdict == 'review':
             record['officer_language'] = officer_language
+        record['decision'] = decisions.translation(record)  # v7.1: record only, no verdict changes
         return record
 
     def check(self, passage, masker, context, officer_language):
@@ -688,6 +690,8 @@ class Validator:
                                   question=QUESTIONS[officer_language]['quantity'])
                     continue
                 record['checked_english'] = restored
+        for record in records:
+            record['decision'] = decisions.translation(record)
         return records
 
     @staticmethod
