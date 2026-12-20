@@ -662,8 +662,9 @@ def protective_checks(source, english, context=None):
     # An accusation is never inferred: the English may name "the accused" or "a suspect" only where the source speaks of
     # an accused, a suspect, an allegation or a thief. The source side uses word stems (आरोप covers आरोपी and आरोप लगाया),
     # and the English side needs a determiner, so "I suspect" and "he accused me" are not mistaken for a named party.
+    from .transliterate import for_checks  # v8.5: a romanised 'aaropee' names an accused too
     invented = (ACCUSED_ENGLISH.search(TOKEN.sub(' ', english))
-                and not ACCUSED_SOURCE.search(TOKEN.sub(' ', source)))
+                and not ACCUSED_SOURCE.search(TOKEN.sub(' ', source) + ' ' + for_checks(source)))
     checks.append(_check('Roles not invented', not invented,
                          'The English names no accused party that the source does not.' if not invented else
                          'The English calls someone accused or a suspect, but the source does not.', 'actor'))

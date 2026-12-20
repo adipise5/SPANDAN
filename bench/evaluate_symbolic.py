@@ -51,10 +51,15 @@ from spandan_bench.stats import clopper_pearson, cluster_bootstrap  # noqa: E402
 DEFAULT_PAIRS = HERE / 'spandan_bench' / 'data' / 'fictional_dev.jsonl'
 
 
-def rule_checks(source, english):
-    """The same deterministic checks Validator._write applies, on masked text, as [(name, ok)]."""
+def rule_checks(source, english, lang=None):
+    """The same deterministic checks Validator._write applies, on masked text, as [(name, ok)]. v8.6: the pair's
+    language selects its word pack (Gujarati, Hindi and English use the same lists with or without it)."""
     masked_source, masked_english = mask_reference(source, english)
-    checks = [*_structure(masked_source, masked_english, 'P', 'P'), *check_anchors(masked_source, masked_english),
+    try:
+        anchors = check_anchors(masked_source, masked_english, lang)
+    except TypeError:  # --repo: a version before v7.9 has no language parameter
+        anchors = check_anchors(masked_source, masked_english)
+    checks = [*_structure(masked_source, masked_english, 'P', 'P'), *anchors,
               *protective_checks(masked_source, masked_english, [])]
     return [(check['name'], bool(check['ok'])) for check in checks]
 
@@ -93,8 +98,8 @@ def slice_cases(pairs, slice_name, seed=13):
 
 def evaluate(pairs, ablated=(), seed=13, slice_name=None):
     pairs, cases = slice_cases(pairs, slice_name, seed)
-    clean = [(p, rule_checks(p['source'], p['english'])) for p in pairs]
-    injected = [(c, rule_checks(c['source'], c['english'])) for c in cases]
+    clean = [(p, rule_checks(p['source'], p['english'], p.get('lang'))) for p in pairs]
+    injected = [(c, rule_checks(c['source'], c['english'], c.get('lang'))) for c in cases]
     result = {
         'false_alarm_clean': rate_block([int(held(ch, ablated)) for _, ch in clean], [p['doc'] for p, _ in clean]),
         'escape_by_type': {}, 'escape_by_language': {},

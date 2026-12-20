@@ -27,7 +27,7 @@ starting with 're:' is a raw regular expression (v8.1, for words that are only s
 import hashlib
 import json
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import regex
@@ -253,6 +253,26 @@ LANGUAGES = {lang.code: lang for lang in (
     Language('sat', 'Santali', ('Ol_Chiki',), {'Ol_Chiki': 'sat_Olck'}, None),
     Language('si', 'Sinhala', ('Sinhala',), {}, 'sin'),
 )}
+# v8.6: a reviewed pack lives in spandan/language_packs/<code>.json (written by bench/review_kit.py import-words) and
+# replaces the built-in word lists of that language; scripts and codes stay as above. Its digest is what a
+# `language_review` ledger entry names, so the review covers exactly the words in the file.
+PACK_DIR = Path(__file__).with_name('language_packs')
+
+
+def _with_pack(lang, path):
+    data = json.loads(path.read_text(encoding='utf-8'))
+    return replace(lang, numbers={k: int(v) for k, v in data.get('numbers', {}).items()},
+                   months=tuple(data.get('months', ())),
+                   markers={k: tuple(v) for k, v in data.get('markers', {}).items() if v},
+                   police_terms=data.get('police_terms', ''), romanised=frozenset(data.get('romanised', ())),
+                   first_person=tuple(data.get('first_person', ())),
+                   roles={k: tuple(v) for k, v in data.get('roles', {}).items() if v})
+
+
+for _code, _lang in list(LANGUAGES.items()):
+    if _code not in LEGACY and (PACK_DIR / f'{_code}.json').is_file():
+        LANGUAGES[_code] = _with_pack(_lang, PACK_DIR / f'{_code}.json')
+
 SCHEDULED = ('as', 'bn', 'brx', 'doi', 'gu', 'hi', 'kn', 'ks', 'kok', 'mai', 'ml', 'mni', 'mr', 'ne', 'or', 'pa',
              'sa', 'sat', 'sd', 'ta', 'te', 'ur')  # the 22 languages of the Eighth Schedule
 # Scripts used by exactly one accepted language in practice: the script alone decides (as Gujarati did before v7.9).

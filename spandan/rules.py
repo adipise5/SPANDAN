@@ -8,7 +8,7 @@ import regex
 
 from . import languages as _languages
 
-RULES_VERSION = 'typed-anchors-v4'  # v8.1 speaker and party roles; v8.2 names and objects; v7.9 language packs
+RULES_VERSION = 'typed-anchors-v4.1'  # v8.5 romanised read in script; v8.1 roles; v8.2 names/objects; v7.9 packs
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -332,12 +332,14 @@ def romanised_numbers(text):
     return values
 
 
-def number_checks(source, candidate, language=None):
+def number_checks(source, candidate, language=None, native=''):
     """L1: a number word in the source must reach the English (as a word or in digits), and the English may not
     contain a number (two or more) that the source does not. Clock times in the English are left to the clock rule."""
-    source_all = all_numbers(source, language=language) | romanised_numbers(source)
+    # v8.5: `native` is the script reading of a romanised source (transliterate.for_checks); its number words count.
+    words_source = source + '\n' + native if native else source
+    source_all = all_numbers(words_source, language=language) | romanised_numbers(source)
     english_all = all_numbers(candidate)
-    expected_words = word_numbers(source, language)
+    expected_words = word_numbers(words_source, language)
     lost = expected_words - english_all
     added = all_numbers(candidate, skip_clock=True) - source_all
     return [
@@ -546,13 +548,18 @@ def role_checks(source, candidate, language=None):
 
 def check_anchors(source, candidate, language=None):
     from . import entities as _entities  # v8.2 (imported here: entities imports languages only, rules is imported early)
+    from . import transliterate as _transliterate
+    # v8.5: a romanised source is also read in its own script ("n hato" -> "ન હતો"), so its negation, number words
+    # and party roles count. Digits and names are read from the original only.
+    native = _transliterate.for_checks(source, language)
+    words_source = source + '\n' + native if native else source
     """L1: no number written in digits may be dropped or changed, amounts keep their order, and meaning markers
     survive. A time or a police word that the English changes is held here too."""
     expected, observed = digit_numbers(source), digit_numbers(candidate)
     missing = expected - observed
     expected_money, observed_money = money(source), money(candidate)
     # v7.9: `language` (the identified source language) selects that language's word pack for the source side.
-    expected_markers, actual_markers = marker_anchors(source, language), marker_anchors(candidate)
+    expected_markers, actual_markers = marker_anchors(words_source, language), marker_anchors(candidate)
     lost = collections.Counter(expected_markers) - collections.Counter(actual_markers)
     added = {label: n for label, n in (collections.Counter(actual_markers) - collections.Counter(expected_markers)).items()
              if label in STRICT_MARKERS}
@@ -567,9 +574,9 @@ def check_anchors(source, candidate, language=None):
         {'name': 'Meaning markers', 'ok': not lost and not added,
          'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
          'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
-        *number_checks(source, candidate, language),
-        *role_checks(source, candidate, language),
+        *number_checks(source, candidate, language, native),
+        *role_checks(words_source, candidate, language),
         *_entities.name_checks(source, candidate, language),
-        *_entities.object_checks(source, candidate, language),
+        *_entities.object_checks(words_source, candidate, language),
         *_wording_checks(source, candidate),
     ]
