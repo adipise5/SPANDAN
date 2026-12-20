@@ -1,6 +1,6 @@
 {
- "prompt_version": "typed-prompts-v3",
- "digest": "4174ea8a2ddfa13a003b3915a785aa462cf2ec0d2a9ca754fbbcde080b64d489",
+ "prompt_version": "typed-prompts-v4",
+ "digest": "d700386edf645e540d42cdd1ee191485ca670d368d85374c025519ccb9905c85",
  "prompts": {
   "spandan.models.SYSTEM_SUFFIX": "a245b10c00323feb2639a86de6787a45db3e1e5e88dae2a12a656fef4c3f4ce7",
   "spandan.validation.LANGUAGE_PROMPT": "3fb6a09f3d45bfb02cb035fbd50cfe647960e8fa57c94ab1455be1a162e59d9d",
@@ -14,6 +14,7 @@
   "spandan.quality.ASK_PROMPT": "f7f67a09374e7b751b0a787cc4537c308d23b11af0cf0b8c13846cf66b393c2c",
   "spandan.component3.ELEMENT_PROPOSAL_PROMPT": "8ac5b6a5a379e3cdc9a568b28807dad0913989a78ccb584089f4ea09821ea0a3",
   "spandan.component3.ELEMENT_VERIFY_PROMPT": "d932f77189b4da00344af0bab9333ccc08d0e8542403262c84d345d4553b71ea",
+  "spandan.component3.COUNTER_PROMPT": "264e0637f74eafdf03d22300cf96d6a285f0e061994c5311fc28a9dbee21a903",
   "spandan.reader.FACT_INSTRUCTION": "12a7bcba1b1ec79ca4176f146f757062fed50a95d40057ec4480567a8a6b0467",
   "spandan.reader.DONE_INSTRUCTION": "759aacb09ee860570b8dfd837c0d6ea0dce87ce3bcfbce636b101ee38250f48b",
   "spandan.reader.CHOICE_INSTRUCTION": "0bbcb94fd98d1071fef5bcbaebcc5fe19d22f760684652a68c351f9216ef6dc2",

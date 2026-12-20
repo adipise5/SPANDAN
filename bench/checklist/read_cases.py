@@ -113,9 +113,9 @@ def steps_to_check(result, rule_set):
     return [{'id': i['id'], 'title': i['title']} for i in rule_set['items'] if i['id'] in ids and i['id'] != 'POLICE_REPORT']
 
 
-def read(docs, fields, found, tables, rule_set, ask, embed):
+def read(docs, fields, found, tables, rule_set, ask, embed, second_ask=None):
     labels = ', '.join(s['label'] for s in found)
-    facts = R.read_facts(docs, ask, embed=embed, offence=labels)
+    facts = R.read_facts(docs, ask, embed=embed, offence=labels, second_ask=second_ask)
     first = K.evaluate(docs, fields, found, tables, rule_set=rule_set)
     done = R.read_done(docs, ask, steps_to_check(first, rule_set), embed=embed)
     return {'facts': facts, 'done': done}
@@ -134,6 +134,7 @@ def main():
     parser.add_argument('--private', required=True, help='readings with quotes; must be outside the repository')
     parser.add_argument('--out', required=True, help='answers only, safe to commit')
     parser.add_argument('--legacy-decoding', action='store_true', help='v6 calibration requests, for comparison only')
+    parser.add_argument('--second-model', help='v7.5: a second reader model (different family) for every yes/no answer')
     args = parser.parse_args()
     if urllib.parse.urlparse(args.url).hostname not in LOCAL:
         sys.exit('Refusing: the model server must be on this machine (127.0.0.1 or localhost).')
@@ -150,8 +151,10 @@ def main():
         digest = None
     else:
         ask, embed, stats, digest = app_backends(args.model, args.embed)
+    second_ask = app_backends(args.second_model, args.embed)[0] if args.second_model else None
     out = {'model': args.model, 'model_digest': digest, 'decoding': 'legacy-v6' if args.legacy_decoding else 'app',
-           'embed': args.embed or 'char-3gram', 'reader': R.READER_VERSION, 'firs': {}, 'chargesheets': {}}
+           'embed': args.embed or 'char-3gram', 'reader': R.READER_VERSION,
+           'second_model': args.second_model, 'firs': {}, 'chargesheets': {}}
     folder = Path(args.texts)
     for path in sorted(folder.glob('*.txt')):
         key = doc_key(path.name)
@@ -162,7 +165,7 @@ def main():
         fields = B.extract_fields(text, path.name)
         found, _ = K.all_sections(fields, text)
         docs = [{'id': key, 'name': 'FIR', 'kind': 'complaint', 'text': text}]
-        out['firs'][key] = read(docs, {**fields, 'sections': found}, found, tables, rule_set, ask, embed)
+        out['firs'][key] = read(docs, {**fields, 'sections': found}, found, tables, rule_set, ask, embed, second_ask)
         print(key, f'{time.perf_counter() - start:.1f} s', 'calls', stats['calls'], 'errors', stats['errors'], flush=True)
     for entry in GOLD_CS['chargesheets']:
         path = folder / entry['file']

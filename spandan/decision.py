@@ -9,8 +9,9 @@ Every agent step in v7 ends with one of three decisions:
 
 plus `pending` while a step is waiting for its second phase (translation waits for the checker).
 
-v7.1 adds the record only; it changes no verdict. `p_ok` and `threshold` stay None (uncalibrated) until v7.5 fits a
-calibrator on development labels, so today `auto` simply means "every rule passed", exactly as before v7.
+v7.1 added the record; v7.2 the translation repair loop (validation.REPAIR_ROUNDS). `p_ok` and `threshold` stay
+None (uncalibrated) until a calibration is applied (v7.5, spandan/calibration.py); without one `auto` means "every
+rule passed", exactly as before v7.
 """
 
 DECISION_VERSION = 'decision-v1'
@@ -18,7 +19,8 @@ DECISION_VERSION = 'decision-v1'
 DECISIONS = ('auto', 'repair', 'ask', 'pending')
 
 # Passage verdicts (validation.py) -> decision. 'retry' is a transient service error that the validator retries once.
-_VERDICTS = {'pass': 'auto', 'clarify': 'ask', 'unresolved': 'ask', 'review': 'pending', 'retry': 'repair'}
+_VERDICTS = {'pass': 'auto', 'clarify': 'ask', 'unresolved': 'ask', 'review': 'pending', 'retry': 'repair',
+             'repair': 'repair'}
 
 
 def decide(hard_failures, p_ok=None, threshold=None, can_repair=False):
@@ -38,20 +40,32 @@ def _translation_signals(record):
     signals = {'checks': len(checks), 'checks_failed': sum(1 for c in checks if not c.get('ok')),
                'layers': sorted({c.get('layer') for c in checks if c.get('layer')}),
                'attempts': len(attempts), 'machine_ms': record.get('machine_ms')}
+    if (last.get('mt') or {}).get('contradiction') is not None:  # v7.7: dedicated MT agreement with model A
+        signals['mt_contradiction'] = last['mt']['contradiction']
     for check in checks:
+        if check.get('name') == 'Source-English NLI' and check.get('scores'):
+            signals['xnli_contradiction'] = round(max(s.get('contradiction', 0.0) for s in check['scores']), 4)
         if check.get('name') == 'Cross-translation consistency' and check.get('scores'):
             # Worst contradiction across directions/sentences, as validation.cross_translation_nli uses it.
             signals['nli_contradiction'] = round(max(s.get('contradiction', 0.0) for s in check['scores']), 4)
     return signals, [c.get('name') for c in checks if not c.get('ok')]
 
 
-def translation(record):
-    """Decision record for one passage result from validation.Validator. Returns a dict; changes nothing."""
+def translation(record, table=None):
+    """Decision record for one passage result from validation.Validator. Returns a dict; changes nothing itself.
+    v7.5: with an applied calibration for 'translation' (spandan/thresholds.json), p_ok and the certified threshold
+    are filled in, and a passing result below the threshold gets decision 'ask' (validation then holds it)."""
+    from . import calibration
     signals, failed = _translation_signals(record)
     verdict = record.get('verdict')
+    rounds = (record.get('repair') or {}).get('rounds', 0)
     decision = _VERDICTS.get(verdict, 'ask')
     if verdict == 'pass' and failed:  # cannot happen today; fail closed if it ever does
         decision = 'ask'
+    p_ok, threshold = calibration.p_ok('translation', signals, rounds, table)
+    if verdict == 'pass' and decision == 'auto':
+        decision = decide(failed, p_ok, threshold)
     return {'version': DECISION_VERSION, 'step': 'translation', 'decision': decision, 'verdict': verdict,
-            'slot': record.get('slot'), 'hard_failures': failed, 'p_ok': None, 'threshold': None,
-            'calibration': 'none', 'repair_rounds': 0, 'signals': signals}
+            'slot': record.get('slot'), 'hard_failures': failed, 'p_ok': p_ok, 'threshold': threshold,
+            'calibration': calibration.CALIBRATION_VERSION if p_ok is not None else 'none', 'repair_rounds': rounds,
+            'signals': signals}

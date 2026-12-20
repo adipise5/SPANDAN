@@ -33,7 +33,8 @@ from .workspace import router as workspace_router
 from .brief_api import router as brief_router
 from .case_views import router as case_views_router
 from .claims import VERSION as CLAIMS_VERSION
-from .component3_api import install as install_guidance, kb_release, router as guidance_router, run_analysis
+from .component3_api import (auto_analysis_request, install as install_guidance, kb_release, router as guidance_router,
+                             run_analysis)
 from .intake import IMAGE_SIGNATURES, MAX_PASSAGE, MAX_UPLOAD, IntakeError, UploadLanguage, extract, normalize, segment
 from .investigation import install as install_investigation, router as investigation_router
 from .impact import router as impact_router, run_impact_check
@@ -41,6 +42,7 @@ from .models import NLI_DIR, NLI_FILES, LocalModels, ResponseCache, models_avail
 from .pilot import Pilot
 from .pipeline import Busy, Pipeline, case_summary, describe as describe_pipeline, next_work
 from .quality import install as install_quality, router as quality_router
+from . import questions as question_card
 from .evidence_api import router as evidence_router
 from .store import Conflict, DOCUMENT_STATUSES, Store
 from .validation import LANGUAGES, VALIDATOR_VERSION, historical_translation_issue, passed_all_layers
@@ -86,6 +88,25 @@ class Review(BaseModel):
             raise ValueError('Only a clarification can change the effective source or language.')
         self.corrected_source = normalize(self.corrected_source)
         return self
+
+
+class CardAnswer(BaseModel):
+    """v7.3: one answer on the case question card (spandan/questions.py)."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    document_id: str = Field(min_length=1, max_length=64)
+    passage_id: str = Field(min_length=1, max_length=32)
+    revision: int = Field(ge=1)
+    action: Literal['confirm', 'clarify', 'unresolved', 'retry', 'choose']
+    version: Literal['A', 'B'] | None = None
+    answer: str = Field(default='', max_length=MAX_PASSAGE)
+    corrected_source: str = Field(default='', max_length=MAX_PASSAGE)
+    language: str = Field(default='', max_length=3)
+
+
+class CardAnswers(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    officer: str = Field(min_length=1, max_length=100)
+    answers: list[CardAnswer] = Field(min_length=1, max_length=200)
 
 
 class Feedback(BaseModel):
@@ -158,7 +179,8 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
             app.state.pipeline = Pipeline(store, models, {
                 'analyze': lambda case_id, request: run_analysis(app.state, case_id, request),
                 'check_impact': lambda case_id, request: run_impact_check(app.state, case_id, request),
-            }, kb=lambda: brief_tables(app.state))
+            }, kb=lambda: brief_tables(app.state),
+                auto=lambda case_id: auto_analysis_request(app.state, case_id))
             if app.state.kb_dir:  # v2: validate the KB once in the background, so the first brief does not wait for it
                 threading.Thread(target=lambda: _quiet(brief_tables, app.state), name='spandan-kb-warm', daemon=True).start()
             app.state.pipeline.start()
@@ -491,6 +513,42 @@ def create_app(data_dir=None, models_factory=LocalModels, kb_dir=None):
         if update is None:
             raise HTTPException(404, 'Passage not found.')
         return update
+
+    @app.get('/api/cases/{case_id}/questions')
+    def questions(request: Request, case_id: str):
+        with request.app.state.store.connection() as conn:
+            conn.execute('BEGIN')
+            card = question_card.compose(conn, case_id)
+        if card is None:
+            raise HTTPException(404, 'Case not found.')
+        return card
+
+    @app.post('/api/cases/{case_id}/questions/answers')
+    def question_answers(request: Request, case_id: str, body: CardAnswers):
+        store = request.app.state.store
+        officer = request.state.principal['id'] if request.app.state.pilot else body.officer
+        with store.connection() as conn:
+            conn.execute('BEGIN')
+            card = question_card.compose(conn, case_id)
+        if card is None:
+            raise HTTPException(404, 'Case not found.')
+        open_items = {(i['document_id'], i['passage_id']) for g in card['groups'] for i in g['items']}
+        results = []
+        for answer in body.answers:
+            key = {'document_id': answer.document_id, 'passage_id': answer.passage_id}
+            if (answer.document_id, answer.passage_id) not in open_items:
+                results.append({**key, 'ok': False, 'error': 'This item is not open on the case card. Reload it.'})
+                continue
+            try:
+                detail = Review(**question_card.review_from_answer(answer.model_dump(), officer)).model_dump()
+                detail['via'] = 'question_card'
+                if answer.action == 'confirm' and not answer.answer:
+                    detail['prefilled'] = True
+                update = store.review(answer.document_id, answer.passage_id, detail)
+                results.append({**key, 'ok': update is not None, **(update or {'error': 'Passage not found.'})})
+            except (ValueError, ValidationError, Conflict) as error:
+                results.append({**key, 'ok': False, 'error': str(error).replace('Value error, ', '')})
+        return {'results': results, 'applied': sum(r['ok'] for r in results)}
 
     @app.post('/api/cases/{case_id}/passages/{passage_id}/feedback', status_code=201)
     def feedback(request: Request, case_id: str, passage_id: str, body: Feedback):

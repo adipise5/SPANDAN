@@ -4,6 +4,7 @@ const caseStages = [
   ['overview', 'Overview'], ['brief', 'Brief and English'], ['documents', 'Documents'], ['case', 'Complaint text'],
   ['graph', 'Accounts and timeline'], ['guidance', 'FIR'], ['investigation', 'Investigation'],
   ['chargesheet', 'Chargesheet'], ['supervision', 'Review and court'], ['quality', 'Checks and questions'],
+  ['questions', 'Open questions'],
   ['pipeline', 'Pipeline'],
 ];
 
@@ -23,7 +24,8 @@ const caseSteps = [
   ['investigation', 'Investigation'], ['chargesheet', 'Report'], ['supervision', 'Court'],
 ];
 const caseMore = [
-  ['brief', 'English'], ['documents', 'Files'], ['quality', 'Questions'], ['pipeline', 'LangGraph'],
+  ['brief', 'English'], ['documents', 'Files'], ['questions', 'Open questions'], ['quality', 'Questions'],
+  ['pipeline', 'LangGraph'],
 ];
 
 function rememberedOfficer() {
@@ -105,7 +107,7 @@ function pipelineView(pipeline) {
 function overviewView(data, id) {
   const options = {
     review_text: ['Decide the wording that failed', 'Only the sections that failed a check are waiting. A draft is not used until it passes.',
-      caseAction('case', data.first_text_review?.document_id + '/' + data.first_text_review?.passage_id, 'Open the first one')],
+      caseAction('questions', id, 'Answer them on one card')],
     review_accounts: ['Decide what the accounts say', 'The graph has already checked the rest. Record the lines it could not settle.',
       caseAction('graph', id, 'Open the decisions')],
     retry_checks: ['Retry local checks', 'Local verification could not finish. Check that the models are ready, then retry.',

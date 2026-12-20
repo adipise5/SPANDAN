@@ -5,6 +5,10 @@
                                   [--frozen bench/spandan_bench/frozen_test.json]
     # a new L2 contradiction limit proposed from officer-labelled, recorded L2 scores
     python bench/learn.py threshold --harvest <private harvest.jsonl> --ledger <ledger.jsonl> [--min-labels 30]
+    # v7.5: calibrated p_ok and a Learn-then-Test threshold for one step (spandan/calibration.py)
+    python bench/learn.py calibrate --labels <dev labels.jsonl> --step translation --ledger <ledger.jsonl>
+    # v7.8: an exemplar set, from two gate runs over the same dev pairs (without and with the set)
+    python bench/learn.py exemplars --set <candidate.json> --before <run.json> --after <run.json> --ledger <ledger>
 
 terms.json: [{"category": "polarity", "lang": "gu", "terms": ["નહોતાં"], "why": "harvest: 3 polarity escapes"}, ...]
 
@@ -139,6 +143,40 @@ def run_threshold(args):
     return entry
 
 
+def run_calibrate(args):
+    """v7.5: fit p_ok and a Learn-then-Test threshold for one step on dev labels; accepted only if certified."""
+    from spandan import calibration
+    labels = [json.loads(line) for line in Path(args.labels).read_text(encoding='utf-8').splitlines() if line.strip()]
+    tuning_ids(sorted({r['doc'] for r in labels if r.get('doc')}), args.frozen)  # raises on frozen-test documents
+    result = calibration.fit(labels, args.step, args.alpha, args.delta, args.steps)
+    certified = result.get('threshold') is not None
+    reason = (f"threshold {result['threshold']} certified: P(risk > {result.get('alpha_step')}) <= {args.delta}"
+              if certified else result.get('reason') or 'no threshold could be certified at this alpha and delta')
+    ledger = learning.Ledger(args.ledger)
+    entry = ledger.append('step_threshold', result, {'labels': result['labels'], 'data': Path(args.labels).name},
+                          'accept' if certified else 'reject', reason)
+    print(f"#{entry['seq']} {args.step}: {entry['decision']} ({reason})")
+    return entry
+
+
+def run_exemplars(args):
+    """v7.8: accept a candidate exemplar set only if two benchmark aggregates over the same dev pairs (without and
+    with the set, e.g. evaluate_gates.py --repair [--exemplars SET]) show critical escapes do not rise in total or for
+    any type (the same rule as every other proposal)."""
+    from spandan import exemplars
+    candidate = exemplars.load(args.set)
+    before, after = (counts(json.loads(Path(p).read_text(encoding='utf-8'))) for p in (args.before, args.after))
+    if before['injected'] != after['injected'] or before['clean'] != after['clean']:
+        decision, reason = 'reject', 'the two runs are not over the same pairs'
+    else:
+        decision, reason = decide(before, after)
+    entry = learning.Ledger(args.ledger).append(
+        'exemplar_set', candidate, {'before': before, 'after': after, 'examples': len(candidate['examples']),
+                                    'data': [Path(args.before).name, Path(args.after).name]}, decision, reason)
+    print(f"#{entry['seq']} exemplar set {candidate['digest'][:12]}: {decision} ({reason})")
+    return entry
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -152,8 +190,22 @@ def main(argv=None):
     t.add_argument('--harvest', required=True)
     t.add_argument('--ledger', required=True)
     t.add_argument('--min-labels', type=int, default=30)
+    c = sub.add_parser('calibrate')
+    c.add_argument('--labels', required=True)
+    c.add_argument('--step', required=True)
+    c.add_argument('--ledger', required=True)
+    c.add_argument('--alpha', type=float, default=0.02)
+    c.add_argument('--delta', type=float, default=0.05)
+    c.add_argument('--steps', type=int, default=4)
+    c.add_argument('--frozen')
+    e = sub.add_parser('exemplars')
+    e.add_argument('--set', required=True)
+    e.add_argument('--before', required=True)
+    e.add_argument('--after', required=True)
+    e.add_argument('--ledger', required=True)
     args = parser.parse_args(argv)
-    return run_markers(args) if args.command == 'markers' else run_threshold(args)
+    return {'markers': run_markers, 'threshold': run_threshold, 'calibrate': run_calibrate,
+            'exemplars': run_exemplars}[args.command](args)
 
 
 if __name__ == '__main__':

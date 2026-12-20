@@ -142,6 +142,20 @@ def apply_entry(ledger, seq, path=None):
     entry = next((e for e in ledger.entries() if e['seq'] == seq), None)
     if entry is None or entry['decision'] != 'accept':
         raise ValueError(f'entry {seq} is not an accepted proposal')
+    if entry['kind'] == 'exemplar_set':  # v7.8: an accepted exemplar set becomes the live one
+        from . import exemplars
+        target = Path(path).with_name('exemplars.json') if path else exemplars.EXEMPLARS_FILE
+        target.write_text(json.dumps(entry['proposal'], indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        exemplars.load(target)  # validates the digest
+        return target
+    if entry['kind'] == 'step_threshold':  # v7.5: a certified Learn-then-Test threshold for one step
+        from . import calibration
+        target = Path(path).with_name('thresholds.json') if path else calibration.THRESHOLDS_FILE
+        table = calibration.load(target) if target.exists() else {}
+        table[entry['proposal']['step']] = entry['proposal']
+        target.write_text(json.dumps({'version': calibration.CALIBRATION_VERSION, 'steps': table}, indent=1) + '\n',
+                          encoding='utf-8')
+        return target
     current = overlay(path) or {'markers': {}, 'contradiction_limit': None}
     body = {'markers': current['markers'], 'contradiction_limit': current['contradiction_limit']}
     if entry['kind'] == 'marker_terms':

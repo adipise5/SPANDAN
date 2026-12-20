@@ -10,6 +10,11 @@ clean English and one injected error per type (bench/spandan_bench/inject.py) to
 written it; model B, the frames, the second translation and NLI then decide. A clean hold is a false alarm; an
 injected pass is an escape. Without --pairs it runs on the fictional dev set (a smoke test, not a result).
 
+v7.2 --repair: repair rounds go to the real model A instead of returning the injected English again. A pass whose
+final English is still the injected English is an escape. A pass after a repair changed the English
+("repaired_pass") is counted as an escape in `escape_all_critical` (conservative) and reported separately; its English
+goes to --private next to the reference so a person can adjudicate whether the repair really fixed the error.
+
 The aggregate holds counts, rates, intervals, latencies and model digests only. Case-level verdicts go to --private.
 """
 
@@ -54,6 +59,8 @@ def main():
     parser.add_argument('--limit', type=int)
     parser.add_argument('--seed', type=int, default=13)
     parser.add_argument('--slice', choices=SLICES, help='adversarial slice (bench/spandan_bench/slices.py)')
+    parser.add_argument('--repair', action='store_true', help='v7.2: let model A repair typed defects (see above)')
+    parser.add_argument('--exemplars', help='v7.8: candidate exemplar set used by model A in repair rounds')
     args = parser.parse_args()
     private = private_path(args.private)
     install_egress_guard()
@@ -78,8 +85,9 @@ def main():
 
     real = LocalModels()
     inventory = real.inventory()
-    fixed = FixedTranslationA(real)
-    validator = Validator(fixed)
+    fixed = FixedTranslationA(real, repair_with_model=args.repair)
+    from spandan import exemplars
+    validator = Validator(fixed, exemplar_set=exemplars.load(args.exemplars)) if args.exemplars else Validator(fixed)
     rows = []
     with private.open('w', encoding='utf-8') as out:
         for case in cases:
@@ -87,9 +95,18 @@ def main():
             result, seconds, checks = check_passage(validator, case, Masker)
             row = {'doc': case['doc'], 'id': case['id'], 'lang': case['lang'], 'error_type': case['error_type'],
                    'verdict': result['verdict'], 'slot': result.get('slot'), 'seconds': round(seconds, 2),
-                   'failed_checks': sorted({c['name'] for c in checks if not c.get('ok')})}
+                   'failed_checks': sorted({c['name'] for c in checks if not c.get('ok')}),
+                   'repair_rounds': (result.get('repair') or {}).get('rounds', 0)}
+            final = (result.get('attempts') or [{}])[-1].get('translations', {}).get('A')
+            row['repaired'] = bool(row['repair_rounds']) and final is not None and final != fixed.english
             rows.append(row)
-            out.write(json.dumps({**row, 'english': case['english']}, ensure_ascii=False) + '\n')
+            # v7.5: the private rows double as calibration labels (python bench/learn.py calibrate --labels ...)
+            label = {'step': 'translation', 'signals': (result.get('decision') or {}).get('signals'),
+                     'passed_rules': row['verdict'] == 'pass',
+                     'critical_error': None if row['repaired'] else bool(case['error_type'])}
+            out.write(json.dumps({**row, **label, 'english': case['english'], 'clean_english': case.get('clean_english'),
+                                  **({'repaired_english': final} if row['repaired'] else {})},
+                                 ensure_ascii=False) + '\n')
     clean = [r for r in rows if r['error_type'] is None]
     service = [r for r in rows if r['slot'] == 'service']
     report = {
@@ -98,7 +115,13 @@ def main():
         'models': {'a': real.a, 'b': real.b, 'digests': {k: v for k, v in inventory.items() if k in (real.a, real.b)},
                    'nli_revision': NLI_REVISION},
         'pairs': len(pairs), 'documents': len({p['doc'] for p in pairs}), 'seed': args.seed,
-        'split': args.split if args.split_file else 'unsplit', 'slice': args.slice,
+        'split': args.split if args.split_file else 'unsplit', 'slice': args.slice, 'repair': args.repair,
+        'repairs': {'attempted': sum(1 for r in rows if r['repair_rounds']),
+                    'repaired_pass_clean': sum(1 for r in rows if r['repaired'] and r['verdict'] == 'pass'
+                                               and r['error_type'] is None),
+                    'repaired_pass_injected': sum(1 for r in rows if r['repaired'] and r['verdict'] == 'pass'
+                                                  and r['error_type']),
+                    'note': 'repaired passes need human adjudication; injected ones count as escapes here'},
         'service_holds': len(service),
         'false_alarm_clean': block([int(r['verdict'] != 'pass') for r in clean], [r['doc'] for r in clean]),
         'escape_by_type': {}, 'held_by_check': dict(Counter(c for r in rows for c in r['failed_checks'])),

@@ -368,6 +368,19 @@ class Store:
                 conn.execute('INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?, ?)',
                              (*key, now(), passage['effective_source'], encode(result)))
 
+    def requeue_for_repair(self, passage, result):
+        """v7.2: the checker sent this passage back to the writer. It is queued again with its repair state (the
+        typed defects) in `result`; the translate node picks it up before anything reaches the officer."""
+        key = (passage['document_id'], passage['id'], passage['revision'])
+        with self.connection() as conn:
+            updated = conn.execute('''
+                UPDATE passages SET status='queued', result=?
+                WHERE document_id=? AND id=? AND revision=? AND status='running'
+            ''', (encode(result), *key)).rowcount
+            if updated:
+                conn.execute('INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?, ?)',
+                             (*key, now(), passage['effective_source'], encode(result)))
+
     def list(self, principal=None, *, station_scoped=False, station=None):
         with self.connection() as conn:
             rows = conn.execute('''

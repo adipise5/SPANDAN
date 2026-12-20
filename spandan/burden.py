@@ -73,7 +73,7 @@ def _cases(conn, tables):
 
 
 def _empty():
-    return {'passages': 0, 'holds': 0, 'holds_open': 0, 'holds_by_slot': Counter(), 'decisions': Counter(),
+    return {'passages': 0, 'holds': 0, 'holds_open': 0, 'holds_by_slot': Counter(), 'decisions': Counter(), 'repairs': Counter(),
             'touches': 0, 'typed': 0, 'clicks': 0, 'typed_chars': 0, 'touches_by_kind': Counter(),
             'wait_minutes': [], 'table_counts': Counter(), 'event_counts': Counter()}
 
@@ -99,6 +99,11 @@ def measure_case(conn, tables, case_id, docs):
         decision = (result.get('decision') or {}).get('decision')
         if decision:
             row['decisions'][decision] += 1
+        if (result.get('repair') or {}).get('rounds'):  # v7.2: the writer repaired typed defects before asking
+            row['repairs']['repaired'] += 1
+            row['repairs']['repaired_then_' + ('auto' if result.get('verdict') == 'pass' else
+                                               'ask' if result.get('verdict') in ('clarify', 'unresolved') else
+                                               'pending')] += 1
         if result.get('verdict') in ('clarify', 'unresolved'):
             row['holds'] += 1
             row['holds_by_slot'][result.get('slot') or 'unknown'] += 1
@@ -113,7 +118,10 @@ def measure_case(conn, tables, case_id, docs):
             f'WHERE document_id IN ({marks})', docs):
         detail = _json(detail)
         typed = (detail.get('answer') or '') + (detail.get('corrected_source') or '')
-        _touch(row, f'review:{action}', typed if action in _TYPED_REVIEW else None)
+        # v7.3: confirming the pre-filled English on the case question card is a click, not typing.
+        clicked = detail.get('via') == 'question_card' and detail.get('prefilled')
+        _touch(row, f'review:{action}' + (':card' if detail.get('via') == 'question_card' else ''),
+               typed if action in _TYPED_REVIEW and not clicked else None)
         row['table_counts']['reviews'] += 1
         start, end = holds_at.get((doc, passage, revision - 1)), _time(created)
         if start and end and end >= start:
@@ -184,13 +192,14 @@ def measure(conn):
                                    if per_fir['passages']['total'] else None),
         'holds_by_slot': dict(sorted(total('holds_by_slot').items())),
         'decisions': dict(sorted(total('decisions').items())),
+        'repairs': dict(sorted(total('repairs').items())),
         'touches_by_kind': dict(sorted(total('touches_by_kind').items())),
         'wait_minutes': {**_stats(waits), 'note': 'elapsed time from hold to review, not officer effort'},
         'event_log': {'checked_tables': list(_CHECKED_TABLES),
                       'cases_inconsistent': mismatches if 'events' in tables else None},
     }
     for r in rows:
-        for key in ('holds_by_slot', 'decisions', 'touches_by_kind', 'table_counts', 'event_counts'):
+        for key in ('holds_by_slot', 'decisions', 'repairs', 'touches_by_kind', 'table_counts', 'event_counts'):
             r[key] = dict(r[key])
         r['wait_minutes'] = [round(w, 2) for w in r['wait_minutes']]
     return summary, rows

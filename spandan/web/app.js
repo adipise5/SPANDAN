@@ -92,7 +92,7 @@ function notify(message) {
 
 function route() {
   const hash = location.hash;
-  const match = /^#(overview|brief|documents|case|graph|guidance|investigation|chargesheet|supervision|quality|pipeline)\/([a-f0-9]{32})(?:\/([\w:.-]+))?$/.exec(hash);
+  const match = /^#(overview|brief|documents|case|graph|guidance|investigation|chargesheet|supervision|quality|questions|pipeline)\/([a-f0-9]{32})(?:\/([\w:.-]+))?$/.exec(hash);
   if (hash === '#pipeline') return {key: 'pipeline', view: 'pipeline', passage: ''};
   return {key: match ? match[2] : hash === '#new' ? 'new' : 'home', view: match?.[1] || 'home', passage: match?.[3] || ''};
 }
@@ -156,7 +156,7 @@ async function refresh(force = false) {
       view === 'graph' ? graphView(data) : view === 'guidance' ? guidanceView(data, key) :
       view === 'investigation' ? investigationView(data, key) : view === 'chargesheet' ? chargesheetView(data, key) :
       view === 'supervision' ? supervisionView(data, key) :
-      view === 'quality' ? qualityView(data, key) : caseView(data);
+      view === 'quality' ? qualityView(data, key) : view === 'questions' ? questionsView(data, key) : caseView(data);
     const rootId = view === 'case' ? data.parent_case || key : key;
     const backToReport = reportOrigin?.id === rootId && reportOrigin.href === location.hash && view !== 'chargesheet' ?
       '<p class="actions"><a href="#chargesheet/' + safe(rootId) + '/report-evidence">Back to report readiness</a></p>' : '';

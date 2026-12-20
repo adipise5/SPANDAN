@@ -254,8 +254,14 @@ def _grounded(answer, n, context, picked):
     return out
 
 
-def read_facts(documents, ask, *, embed=None, only=None, offence='', style=None, english=None, trust=None):
-    """{fact: {answer: yes|no|not_stated|error, quote?, doc?}} for the facts in `only` (default: all)."""
+def read_facts(documents, ask, *, embed=None, only=None, offence='', style=None, english=None, trust=None,
+               second_ask=None):
+    """{fact: {answer: yes|no|not_stated|error, quote?, doc?}} for the facts in `only` (default: all).
+
+    v7.5 second reader: with `second_ask` (a different model), every yes/no answer is asked again on the same
+    sentences; `second` and `agree` are recorded. A disagreement is never trusted to act alone. An agreement uses the
+    trust measured for agreeing answers (`yes_agree` / `no_agree` in the table) when the table has it, otherwise the
+    single-reader trust: the second reader can only remove automation unless calibration shows agreement earns it."""
     from .checklist import FEATURES  # the A and B statements of each fact
     style = style or STYLE
     index = Index(sentences(documents, english), embed)
@@ -272,8 +278,19 @@ def read_facts(documents, ask, *, embed=None, only=None, offence='', style=None,
         else:
             q = question + (f' (Offence charged: {offence})' if offence else '')
             out[name] = _ask(ask, FACT_INSTRUCTION, q, definition, index.sents, picked)
-        if trust is not None and out[name]['answer'] in ('yes', 'no'):
-            out[name]['trust'] = trust.get(name, {}).get(out[name]['answer'], 'suggest')
+        answer = out[name]['answer']
+        if second_ask is not None and answer in ('yes', 'no') and style != 'choice':
+            q = question + (f' (Offence charged: {offence})' if offence else '')
+            second = _ask(second_ask, FACT_INSTRUCTION, q, definition, index.sents, picked)
+            out[name].update(second=second['answer'], agree=second['answer'] == answer)
+        if trust is not None and answer in ('yes', 'no'):
+            entry = trust.get(name, {})
+            if out[name].get('agree') is False:
+                out[name]['trust'] = 'suggest'
+            elif out[name].get('agree') and f'{answer}_agree' in entry:
+                out[name]['trust'] = entry[f'{answer}_agree']
+            else:
+                out[name]['trust'] = entry.get(answer, 'suggest')
     return out
 
 
@@ -304,6 +321,9 @@ EMBED_MODEL = _os.environ.get('SPANDAN_READER_EMBED', 'bge-m3')
 # 'fill' (default): the model settles only facts the rules left unknown. 'calibrated': it also reads facts the
 # phrase lists read; meant for a stronger model once the benchmark shows it lowers officer actions (docs/v6).
 MODE = _os.environ.get('SPANDAN_READER_MODE', 'fill')
+# v7.5: ask model A as a second reader of every yes/no answer (off by default: one more call per unsettled fact;
+# turn on together with a trust table calibrated on second-reader readings, read_cases.py --second-model).
+SECOND_READER = _os.environ.get('SPANDAN_SECOND_READER', '0') == '1'
 
 
 APP_BUDGET = 240  # tokens per reader answer, in the app and in calibration (bench/checklist/read_cases.py)
@@ -398,12 +418,20 @@ class CaseReader:
         def ask(instruction, data, schema=None):
             return self.models.chat(model, 'reader', instruction, data, Answer, trace, inventory, budget=APP_BUDGET).model_dump()
 
+        second_model = self.models.a if SECOND_READER and self.models.a != model else None
+
+        def second_ask(instruction, data, schema=None):
+            return self.models.chat(second_model, 'second reader', instruction, data, Answer, trace, inventory,
+                                    budget=APP_BUDGET).model_dump()
+
         labels = ', '.join(c[2] for c in (brief.get('offence_profile') or {}).get('cited') or [] if len(c) > 2)
         record = {'fingerprint': stamp, 'reader': READER_VERSION, 'mode': MODE, 'model': model,
                   'embed': embed_name or 'char-3gram',
-                  'trusted': bool(trust), 'trust_reason': trust_reason, 'asked': unsettled}
+                  'trusted': bool(trust), 'trust_reason': trust_reason, 'asked': unsettled,
+                  **({'second_model': second_model} if second_model else {})}
         try:
-            record['facts'] = read_facts(documents, ask, embed=embed, only=unsettled, offence=labels, trust=trust)
+            record['facts'] = read_facts(documents, ask, embed=embed, only=unsettled, offence=labels, trust=trust,
+                                         second_ask=second_ask if second_model else None)
             record['status'] = 'error' if all(r['answer'] == 'error' for r in record['facts'].values()) and unsettled else 'read'
         except ModelError as error:
             record.update(status='error', error=str(error), facts={})

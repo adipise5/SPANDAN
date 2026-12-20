@@ -238,6 +238,32 @@ def assert_unregistered(conn, case_id):
         raise HTTPException(409, 'The registered FIR is frozen.')
 
 
+AUTO_OFFICER = 'SPANDAN (automatic)'
+
+
+def auto_analysis_request(state, case_id):
+    """v7.6: the section analysis the officer used to start by hand, requested automatically once the accounts are
+    settled (demo mode only; in pilot mode the officer binds the incident, which is a legal choice). Returns a
+    pipeline request, or None when nothing should run. The officer still accepts, rejects or adds every section."""
+    from uuid import uuid4
+    if state.pilot or os.environ.get('SPANDAN_AUTO_SECTIONS', '1') == '0' or not state.kb_dir:
+        return None
+    with state.store.connection() as conn:
+        conn.execute('BEGIN')
+        graph = snapshot(conn, case_id)
+        if get_record(conn, case_id, 'registration'):
+            return None
+        previous = get_record(conn, case_id, 'analysis')
+    if previous and previous.get('graph_version') == graph['version']:
+        return None
+    try:
+        assert_cleared(graph, False)
+    except HTTPException:
+        return None
+    return {'id': uuid4().hex, 'action': 'analyze', 'body': {'officer': AUTO_OFFICER}, 'officer': AUTO_OFFICER,
+            'target': case_id, 'version': graph['version'], 'automatic': True}
+
+
 def assert_cleared(graph, pilot):
     """Refuse while intake, claim or conflict reviews are outstanding."""
     blocking = [p for p in graph['pending'] if pilot or p['status'] != 'unresolved']
@@ -520,11 +546,17 @@ def make_draft(request: Request, case_id: str, body: Review):
         if any(key not in {row['id'] for row in run['fir_fields']} or len(value) > 2000
                for key, value in body.fields.items()):
             raise HTTPException(422, 'Use template field IDs and keep entries under 2,000 characters.')
+        facts = evidence_facts(conn, case_id)
         try:
             value = draft(graph, run, selected, {k: v.strip() for k, v in body.fields.items()},
-                          brief=brief, facts=evidence_facts(conn, case_id))
+                          brief=brief, facts=facts)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+        from .component3 import verify_draft
+        value['verification'] = verify_draft(value, graph, facts)  # v7.6: every system sentence traced to evidence
+        if not value['verification']['ok']:
+            value['missing'].append('Some system-written draft text is not supported by checked evidence. Correct the '
+                                    'case facts and draft again before approval.')
         from .evidence import current_revision
         record = save(conn, case_id, 'draft', {**value, 'review_id': review['id'], 'run_id': run['id'],
                       'evidence_revision': current_revision(conn, case_id),

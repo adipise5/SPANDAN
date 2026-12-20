@@ -32,6 +32,7 @@ REGISTRY = (
     ('spandan.quality', 'ASK_PROMPT'),
     ('spandan.component3', 'ELEMENT_PROPOSAL_PROMPT'),
     ('spandan.component3', 'ELEMENT_VERIFY_PROMPT'),
+    ('spandan.component3', 'COUNTER_PROMPT'),
     ('spandan.reader', 'FACT_INSTRUCTION'),
     ('spandan.reader', 'DONE_INSTRUCTION'),
     ('spandan.reader', 'CHOICE_INSTRUCTION'),

@@ -53,6 +53,10 @@ class GuidanceModels(WorkflowModels):
                  'claim_id': data['claims'][0]['id'], 'quote': data['claims'][0]['quote']}
                 for row in data['items']
             ]})
+        if role == 'Counter-argument':  # v7.6: no claim contradicts an element in these fixtures
+            return schema.model_validate({'items': [
+                {'id': row['id'], 'objection': 'none', 'claim_id': None, 'quote': None, 'reason': 'No objection.'}
+                for row in data['items']]})
         return super().chat(model, role, instruction, data, schema, trace, inventory, budget)
 
 

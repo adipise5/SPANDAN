@@ -14,7 +14,7 @@ from .kb.io import content_digest, load_tables
 from .kb.validate import validate_kb
 from .models import ModelError, NLI_REVISION, Response, models_available
 from .retrieval import build_units, rank, rerank, tokens
-from .rules import digest
+from .rules import digest, digit_numbers
 
 # Phase 2: named so the prompt registry (spandan/prompts.py) can hash them; text unchanged.
 ELEMENT_PROPOSAL_PROMPT = ('For each element propose its status, exact claim IDs and a brief reason. '
@@ -22,6 +22,12 @@ ELEMENT_PROPOSAL_PROMPT = ('For each element propose its status, exact claim IDs
 ELEMENT_VERIFY_PROMPT = ('Judge each element independently. Cite an exact continuous quote and claim ID. '
                          'Do not turn a denial, hearsay, suspicion or uncertainty into affirmative support. '
                          'Return undetermined if unsure. Check stated inference bases.')
+
+# v7.6 counter-argument agent: model B argues against each possible section; only a verified objection counts.
+COUNTER_PROMPT = ('You argue against a proposed legal section. For each element, look in the claims for evidence '
+                  'that the element is contradicted: a denial, a different actor, object, time or place, or a statement '
+                  'that the act did not happen. Cite one exact continuous quote and its claim ID. Return none when no '
+                  'claim contradicts the element. Never invent facts and never decide the section.')
 
 VERSION = 'component3-v2'
 TOP_SECTIONS = 6  # re-ranked sections that go on to LLM element verification
@@ -128,6 +134,72 @@ class Judgments(Response):
     items: list[Judgment] = Field(max_length=8)
 
 
+class Objection(Response):
+    id: str
+    objection: Literal['contradicted', 'none']
+    claim_id: str | None
+    quote: str | None = Field(max_length=1200)
+    reason: str = Field(max_length=400)
+
+
+class Objections(Response):
+    items: list[Objection] = Field(max_length=12)
+
+
+def counter_check(findings, claims, models, trace, limit=.75):
+    """v7.6: try to break each possible finding. Model B proposes, for each element, a claim that contradicts it;
+    the objection counts only if its quote is an exact part of that claim and the NLI model finds the claim
+    contradicts the element (>= `limit`, the element check's own contradiction bar). A verified objection turns the
+    finding into a question to resolve; it never adds or accepts a section. Returns a summary for the record."""
+    summary = {'checked': 0, 'objections': 0, 'unverified': 0, 'status': 'not_run'}
+    targets = [f for f in findings if f['outcome'] in POSSIBLE]
+    if not targets or not claims:
+        return summary
+    inventory = models.inventory()
+    if not models_available(models, inventory):
+        return {**summary, 'status': 'unavailable'}
+    evidence = [{'id': c['id'], 'quote': c['quote'], 'polarity': c['polarity']} for c in list(claims.values())[:24]]
+    summary['status'] = 'run'
+    for finding in targets:
+        rows = [item for item in finding['elements'] if item.get('rule')][:12]
+        payload = {'section': finding['provision'].get('title'),
+                   'items': [{'id': item['rule']['id'], 'statement': item['rule']['element']} for item in rows],
+                   'claims': evidence}
+        try:
+            answer = models.chat(models.b, 'Counter-argument', COUNTER_PROMPT, payload, Objections, trace,
+                                 inventory, 1200).items
+        except ModelError:
+            finding['counter'] = {'status': 'unavailable'}
+            continue
+        summary['checked'] += 1
+        statements = {item['rule']['id']: item['rule']['element'] for item in rows}
+        verified, unverified = [], []
+        for item in answer:
+            if item.objection != 'contradicted' or item.id not in statements:
+                continue
+            claim = claims.get(item.claim_id or '')
+            if not claim or not item.quote or item.quote not in claim['quote']:
+                unverified.append({'element': item.id, 'reason': 'quote not found in the cited claim'})
+                continue
+            try:
+                score = models.entailment([(claim['quote'], statements[item.id])])[0]
+            except ModelError:
+                unverified.append({'element': item.id, 'reason': 'NLI unavailable'})
+                continue
+            entry = {'element': item.id, 'claim_id': claim['id'], 'quote': item.quote, 'reason': item.reason,
+                     'contradiction': round(score['contradiction'], 4)}
+            (verified if score['contradiction'] >= limit else unverified).append(entry)
+        finding['counter'] = {'status': 'run', 'verified': verified, 'unverified': unverified}
+        summary['objections'] += len(verified)
+        summary['unverified'] += len(unverified)
+        if verified:
+            finding['outcome'] = 'question_to_resolve'
+            finding['reason'] = ('Counter-argument: a checked claim contradicts an element ('
+                                 + '; '.join(f"\"{v['quote']}\"" for v in verified[:2]) + ').')
+            finding['questions'].append('A statement appears to contradict this section. Which account is correct?')
+    return summary
+
+
 def assess(rows, claims, models, trace, pilot=False):
     limit = 24
     omitted = max(0, len(claims) - limit)
@@ -229,7 +301,8 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
               'pipeline_version': VERSION, 'nli_version': NLI_REVISION, 'law_gate': gate,
               'findings': [], 'questions': [], 'retrieval': [], 'model_calls': [],
               'section_relevance': {'cited': [], 'supported': [], 'weak_trace': []},
-              'special_laws': [], 'similar_cases': [], 'routes': [], 'jurisdiction': jurisdiction}
+              'special_laws': [], 'similar_cases': [], 'routes': [], 'jurisdiction': jurisdiction,
+              'counter_arguments': {'checked': 0, 'objections': 0, 'unverified': 0, 'status': 'not_run'}}
     if gate['status'] != 'in_scope':
         if gate.get('question'):
             result['questions'].append(gate['question'])
@@ -336,6 +409,9 @@ def analyze(graph, release, models, confirmed_date=None, exact=(), jurisdiction=
             similar.append((score, row))
     result['similar_cases'] = [row for _, row in sorted(similar, key=lambda pair: (
         not pair[1]['sections_confirmed_by_expert'], pair[1]['outcome'] == 'unknown', -pair[0], pair[1]['case_id']))[:5]]
+    result['counter_arguments'] = counter_check(result['findings'], claims, models, result['model_calls'])
+    result['questions'].extend(q for f in result['findings'] if f.get('counter', {}).get('verified')
+                               for q in f['questions'][-1:])
     result['questions'] = list(dict.fromkeys(result['questions']))
     result['section_relevance'] = section_relevance(result['findings'], cited_by, fused, ordered)
     result['routes'] = routing(result['findings'], rows('procedure/procedure_rules.jsonl'), jurisdiction)
@@ -511,6 +587,41 @@ def fact_narrative(facts, claims, ordered, graph, incident):
     position = {claim_id: n for n, claim_id in enumerate(ordered)}
     rows.sort(key=lambda row: position.get(row['claim_ids'][0], len(position)) if row['claim_ids'] else len(position))
     return rows
+
+
+DRAFT_VERIFIER = 'draft-verifier-v1'
+
+
+def verify_draft(value, graph, facts=None):
+    """v7.6 draft verifier: every system-written narrative row must rest on a cleared claim or an accepted fact
+    whose text contains the quoted words, and must carry no number that its support does not contain. Fields the
+    officer typed are listed as officer-supplied (not machine-checked). Returns {ok, unsupported, officer_supplied}."""
+    claims = {c['id']: c for c in graph.get('claims', [])}
+    accepted = accepted_facts(facts) if facts is not None else []
+    unsupported = []
+    for n, row in enumerate(value.get('narrative') or []):
+        support = [claims[i]['quote'] for i in row.get('claim_ids') or [] if i in claims]
+        support += [f['value'] for f in accepted if f['value'] == row.get('quote')
+                    and f.get('document_id') == row.get('document_id', f.get('document_id'))]
+        quote = row.get('quote') or ''
+        if not support or not any(quote in text for text in support):
+            unsupported.append({'row': n, 'reason': 'no cleared claim or accepted fact contains the quoted words'})
+            continue
+        extra = digit_numbers(row.get('text') or '') - digit_numbers(' '.join(support))
+        reporter_numbers = digit_numbers(' '.join(claims[i].get('reporter') or '' for i in row.get('claim_ids') or []
+                                                  if i in claims))
+        extra -= reporter_numbers
+        if extra:
+            unsupported.append({'row': n, 'reason': 'a number is not in the supporting evidence',
+                                'numbers': sorted(extra)})
+    for field in value.get('fields') or []:
+        if field.get('basis') == 'occurrence_place' and isinstance(field.get('value'), str):
+            support = ' '.join(claims[i]['quote'] for i in field.get('claim_ids') or [] if i in claims)
+            if digit_numbers(field['value']) - digit_numbers(support):
+                unsupported.append({'field': field['rule']['id'], 'reason': 'a number is not in the supporting claims'})
+    officer = [f['rule']['id'] for f in value.get('fields') or [] if f.get('basis') == 'officer' and f.get('value')]
+    return {'version': DRAFT_VERIFIER, 'ok': not unsupported, 'rows': len(value.get('narrative') or []),
+            'unsupported': unsupported, 'officer_supplied': officer}
 
 
 def untrusted_fields(frozen):

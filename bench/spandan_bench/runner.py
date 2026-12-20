@@ -55,15 +55,20 @@ class FixedTranslationA:
     Everything else (language id, frames, independent review, translation B, NLI) goes to the real local models, so
     the hold/pass decision is the real gate stack's decision on that English."""
 
-    def __init__(self, models):
+    def __init__(self, models, repair_with_model=False):
+        # v7.2: with repair_with_model, a repair request (retry_feedback set) goes to the real model A, so the
+        # benchmark measures whether the repair loop fixes the injected error; otherwise the fixed English is
+        # returned every round and the benchmark measures detection only, as before v7.
         self._models = models
         self.english = None
+        self.repair_with_model = repair_with_model
 
     def __getattr__(self, name):
         return getattr(self._models, name)
 
     def chat(self, model, role, instruction, data, schema, trace, inventory, budget=700):
-        if role == 'Translation A' and self.english is not None:
+        if role == 'Translation A' and self.english is not None and not (
+                self.repair_with_model and data.get('retry_feedback')):
             return schema.model_validate({'id': data['id'], 'english': self.english})
         return self._models.chat(model, role, instruction, data, schema, trace, inventory, budget)
 

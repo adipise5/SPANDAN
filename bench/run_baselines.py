@@ -85,6 +85,7 @@ def main():
     parser.add_argument('--limit', type=int)
     parser.add_argument('--slice', choices=SOURCE_SLICES, help='perturb the source (bench/spandan_bench/slices.py)')
     parser.add_argument('--seed', type=int, default=13)
+    parser.add_argument('--exemplars', help='v7.8: a candidate exemplar set for B4 (spandan/exemplars.py)')
     args = parser.parse_args()
     private = private_path(args.private)
     install_egress_guard()
@@ -92,7 +93,8 @@ def main():
     from spandan.validation import VALIDATOR_VERSION, Validator
     models = LocalModels()
     inventory = models.inventory()
-    validator = Validator(models)
+    from spandan import exemplars
+    validator = Validator(models, exemplar_set=exemplars.load(args.exemplars)) if args.exemplars else Validator(models)
     items = [i for i in load_jsonl(args.passages) if i.get('lang') != 'en']
     items = items[:args.limit] if args.limit else items
     if args.slice:

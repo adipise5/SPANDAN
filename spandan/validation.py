@@ -1,10 +1,13 @@
 import collections
+import json
 import time
 import unicodedata
 
 import regex
 
 from . import decision as decisions
+from . import exemplars as exemplar_memory
+from . import normalise
 from .brief import registration_numbers
 
 from .intake import MAX_PASSAGE, script_spans
@@ -14,7 +17,7 @@ from .rules import LEARNED, RULES_VERSION, TOKEN, WORDS, check_anchors, digest, 
 
 # v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
 # neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
-VALIDATOR_VERSION = 'typed-validator-v3.2'  # Phase 1: cross-translation NLI fails closed; number-word anchors
+VALIDATOR_VERSION = 'typed-validator-v3.3'  # v7: typed-defect repair (k <= 2); romanised sources; look-alike folding
 REQUIRED_LAYERS = {'L0', 'L1', 'L2', 'L3'}
 LANGUAGE_MINIMUM = 0.85
 LANGUAGES = {'en', 'hi', 'gu', 'bn', 'mr', 'pa', 'ur', 'ta', 'te', 'kn', 'ml', 'or',
@@ -178,6 +181,48 @@ def _tidy(english):
 def _layer(record, layer, *checks):
     record['checks'].extend({'layer': layer, **check} for check in checks)
     return all(check['ok'] for check in checks)
+
+
+# v7.2 repair loop. A failed check that the writer can fix (a dropped number, a lost negation reported by the
+# checker, a placeholder that did not survive) becomes a typed defect; model A translates again with only those
+# defects as feedback, and the WHOLE verifier stack runs again (no partial credit). At most REPAIR_ROUNDS per passage
+# revision, then the officer is asked. Never repaired: language, length, service failures, the checker's own
+# statement extraction (L3), and an officer's chosen English, which only the officer may change.
+REPAIR_ROUNDS = 2
+NOT_REPAIRABLE_SLOTS = {'language', 'length', 'service', 'transcription'}
+REPAIRABLE_REVIEW_CHECKS = {'Independent review', 'Self-review (one model)', 'Cross-translation consistency',
+                            'Placeholders restored', 'Source-English NLI'}
+
+
+def typed_defects(checks):
+    """Failed checks as typed defects: {check, slot, detail, plus any value lists the check recorded}."""
+    defects = []
+    for check in checks:
+        if check.get('ok'):
+            continue
+        defect = {'check': check['name'], 'slot': check.get('slot', 'statement'), 'detail': str(check['detail'])[:300]}
+        for key in ('missing', 'added', 'lost', 'expected', 'observed', 'source', 'leftover', 'issues'):
+            if check.get(key):
+                defect[key] = check[key][:8] if isinstance(check[key], list) else check[key]
+        defects.append(defect)
+    return defects
+
+
+def repair_feedback(defects):
+    """The writer's repair instruction: the defects only, never a free-form "try again"."""
+    lines = [f'{n}. [{d["slot"]}] {d["check"]}: {d["detail"]}' + ''.join(
+        f' {key}: {", ".join(map(str, d[key])) if isinstance(d[key], list) else d[key]}.'
+        for key in ('missing', 'added', 'lost', 'source') if d.get(key)) + ''.join(
+        f' The checker says ({issue.get("slot")}): {issue.get("detail")}.' for issue in d.get('issues') or []
+        if isinstance(issue, dict)) for n, d in enumerate(defects, 1)]
+    return ('A checker found these defects in your previous English. Fix each one against the source, and keep '
+            'everything else as faithful as before: ' + ' '.join(lines))
+
+
+def _repairable(checks, allowed_names=None):
+    failed = [c for c in checks if not c.get('ok')]
+    return bool(failed) and all(c.get('slot', 'statement') not in NOT_REPAIRABLE_SLOTS and
+                                (allowed_names is None or c['name'] in allowed_names) for c in failed)
 
 
 def passed_all_layers(result):
@@ -589,9 +634,38 @@ def protective_checks(source, english, context=None):
     return checks
 
 
+def _gujarati_hint(source):
+    """Transliterate a masked romanised source, leaving the protected-value tokens untouched. (hint, round_trip_ok)."""
+    pieces, tokens = TOKEN.split(source), TOKEN.findall(source)
+    converted = [normalise.gujarati_from_roman(piece) for piece in pieces]
+    out = converted[0][0] + ''.join(token + text for token, (text, _) in zip(tokens, converted[1:]))
+    return out, all(ok for _, ok in converted)
+
+
+def _queued_repair(result):
+    """The repair state of a passage the checker sent back to the writer (stored result with verdict 'repair')."""
+    if not result:
+        return None
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return None
+    return result.get('repair') if result.get('verdict') == 'repair' and result.get('repair') else None
+
+
+def _repair_step(number, stage, item):
+    english = (item.get('translations') or {}).get('A')
+    return {'round': number, 'stage': stage, 'defects': [d['check'] for d in item.get('repair_defects', [])],
+            'slots': sorted({d['slot'] for d in item.get('repair_defects', [])}),
+            'english_sha256': digest(english) if english else None}
+
+
 class Validator:
-    def __init__(self, models):
+    def __init__(self, models, exemplar_set=False):
         self.models = models
+        # v7.8: the applied exemplar set (spandan/exemplars.json), or a candidate set for the benchmark; None = none.
+        self.exemplars = exemplar_memory.active() if exemplar_set is False else exemplar_set
 
     def run(self, passage, masker, context, officer_language):
         """Phase A (model A, the writer): language, translation, then the rule checks L0 and L1.
@@ -613,13 +687,17 @@ class Validator:
                                                if token in masker.vault},
             'script_spans': script_spans(original), 'language': None, 'attempts': [],
         }
+        prior = passage.get('repair_state') or _queued_repair(passage.get('result'))
+        repair = {'rounds': prior['rounds'], 'history': list(prior['history'])} if prior else None
         started = time.monotonic()
-        feedback = None
+        feedback = repair_feedback(prior['defects']) if prior else None
         for attempt in range(1, 3):
             item = {'number': attempt, 'checks': [], 'calls': [], 'translations': {}, 'frames': {}}
             record['attempts'].append(item)
+            rounds = repair['rounds'] if repair else 0
             try:
-                verdict, slot, reason = self._write(passage, source, context, item, record, feedback, masker)
+                verdict, slot, reason = self._write(passage, source, context, item, record, feedback, masker,
+                                                    can_repair=attempt == 1 and rounds < REPAIR_ROUNDS)
             except ModelOutputLimit:
                 verdict, slot, reason = 'clarify', 'length', 'The model could not finish the passage at a safe sentence boundary.'
                 _layer(item, 'Runtime', _check('Translation length', False, reason, slot))
@@ -631,7 +709,13 @@ class Validator:
             item.update(verdict=verdict, reason=reason)
             if verdict != 'retry':
                 break
+            if item.get('repair_defects'):
+                repair = repair or {'rounds': 0, 'history': []}
+                repair['rounds'] += 1
+                repair['history'].append(_repair_step(repair['rounds'], 'rules', item))
             feedback = reason
+        if repair:
+            record['repair'] = {**repair, 'defects': []}
         record.update(verdict=verdict, reason=reason, slot=slot,
                       machine_ms=round(1000 * (time.monotonic() - started)),
                       question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
@@ -641,16 +725,19 @@ class Validator:
         return record
 
     def check(self, passage, masker, context, officer_language):
-        """Run one passage through both phases."""
+        """Run one passage through both phases, including any repair rounds the checker asks for."""
         record = self.run(passage, masker, context, officer_language)
         self.review([record])
+        while record['verdict'] == 'repair':
+            record = self.run({**passage, 'repair_state': record['repair']}, masker, context, officer_language)
+            self.review([record])
         return record
 
     def review(self, records):
         """Phase B (model B, the checker): L3 source comparison and L2 independent review.
 
         Called once for a whole batch so an 8 GB GPU loads model B once rather than once per passage."""
-        inventory = None
+        inventory, languages = None, {}
         for record in records:
             if record['verdict'] != 'review':
                 continue
@@ -669,6 +756,7 @@ class Validator:
                 verdict, slot, reason = 'clarify', 'service', str(error)
             item.update(verdict=verdict, reason=reason)
             officer_language = record.pop('officer_language', 'en')
+            languages[id(record)] = officer_language
             record.update(verdict=verdict, slot=slot, reason=reason,
                           machine_ms=record['machine_ms'] + round(1000 * (time.monotonic() - started)),
                           question=QUESTIONS[officer_language][slot] if verdict == 'clarify' else None)
@@ -691,8 +779,39 @@ class Validator:
                     continue
                 record['checked_english'] = restored
         for record in records:
+            self._schedule_repair(record)
             record['decision'] = decisions.translation(record)
+            if record['verdict'] == 'pass' and record['decision']['decision'] == 'ask':
+                # v7.5: every rule passed, but the calibrated confidence is below the certified threshold.
+                record.pop('checked_english', None)
+                reason = (f"Calibrated confidence {record['decision']['p_ok']} is below the certified threshold "
+                          f"{record['decision']['threshold']}.")
+                record.update(verdict='clarify', slot='statement', reason=reason,
+                              question=QUESTIONS[languages.get(id(record), 'en')]['statement'])
+                record['attempts'][-1].update(verdict='clarify', reason=reason)
+                record['decision'] = decisions.translation(record)
         return records
+
+    @staticmethod
+    def _schedule_repair(record):
+        """v7.2: a checker failure the writer can fix goes back to model A (verdict 'repair') instead of the officer."""
+        if record['verdict'] != 'clarify' or not record.get('attempts'):
+            return
+        item = record['attempts'][-1]
+        rounds = (record.get('repair') or {}).get('rounds', 0)
+        if (rounds >= REPAIR_ROUNDS or item.get('translation_method') in (None, 'officer_choice')
+                or item['translation_method'].startswith('English source')
+                or not _repairable(item['checks'], REPAIRABLE_REVIEW_CHECKS)):
+            return
+        defects = typed_defects(item['checks'])
+        history = list((record.get('repair') or {}).get('history', []))
+        history.append(_repair_step(rounds + 1, 'checker', {**item, 'repair_defects': defects}))
+        record['repair'] = {'rounds': rounds + 1, 'history': history, 'defects': defects}
+        record.pop('checked_english', None)
+        record.update(verdict='repair', question=None,
+                      reason=f'Repair round {rounds + 1}: the translation goes back to the writer with '
+                             f'{len(defects)} typed defect(s), then every check runs again.')
+        item.update(verdict='repair', reason=record['reason'])
 
     @staticmethod
     def _officer_choice_failure(record, item):
@@ -753,6 +872,7 @@ class Validator:
             return 'pass', 'statement', 'Every required layer passed.'
         single = single_model(self.models)
         language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
+        self._mt_candidate(record, item, source, english, code)
         # With one model the review is a self-review: weaker, so the check name says so.
         reviewer = 'Self-review (one model)' if single else 'Independent review'
         result = chat(None, 'Independent review', REVIEW_PROMPT,
@@ -767,6 +887,9 @@ class Validator:
                                   issues=issues))
         if not ok:
             return 'clarify', slot, 'Independent review: ' + (issues[0]['detail'] if issues else 'the English is not faithful.')
+        held = self._source_english_check(item, source, english)
+        if held:
+            return held
         if single:
             return 'pass', 'statement', 'Every required layer passed.'
         # Second opinion that does not rest on one yes/no judgement: model B writes its own English and the NLI model
@@ -791,7 +914,40 @@ class Validator:
                                             'record what the person actually said.')
         return 'pass', 'statement', 'Every required layer passed.'
 
-    def _write(self, passage, source, context, item, record, feedback, masker):
+    def _source_english_check(self, item, source, english):
+        """v7.7: with the optional cross-lingual NLI model installed, the original passage must not contradict the
+        English (either direction). Fails closed when the model cannot run. Returns a hold, or None."""
+        xnli = getattr(self.models, 'xnli', None)
+        if xnli is None:
+            return None
+        try:
+            scores = xnli.entailment([(source, english), (english, source)])
+            worst = max(score['contradiction'] for score in scores)
+            ok, slot, detail = worst < CONTRADICTION_LIMIT, 'statement', (
+                f'The original and the English do not contradict each other (worst {worst:.2f}).' if worst <
+                CONTRADICTION_LIMIT else f'The original and the English contradict each other ({worst:.2f}).')
+        except NLIInputTooLong:
+            scores, ok, slot, detail = [], False, 'length', 'The passage is too long for the source-English NLI check.'
+        except ModelError as error:
+            scores, ok, slot, detail = [], False, 'service', f'The source-English NLI check could not run: {error}'
+        if _layer(item, 'L2', _check('Source-English NLI', ok, detail, slot, scores=scores)):
+            return None
+        return 'clarify', slot, 'Source-English NLI: ' + detail
+
+    def _mt_candidate(self, record, item, source, english, code):
+        """v7.7: the optional dedicated translation model writes a reference English (C). It is shown to the
+        officer and its agreement with model A is a calibration signal; it never passes or holds a passage."""
+        mt = getattr(self.models, 'mt', None)
+        if mt is None:
+            return
+        try:
+            candidate = _tidy(mt.translate(source, code))
+            agreement = self.models.entailment([(english, candidate), (candidate, english)])
+            item['mt'] = {'english': candidate, 'contradiction': round(min(s['contradiction'] for s in agreement), 4)}
+        except (ModelError, NLIInputTooLong) as error:
+            item['mt'] = {'error': str(error)[:200]}
+
+    def _write(self, passage, source, context, item, record, feedback, masker, can_repair=False):
         if len(passage['effective_source']) > MAX_PASSAGE:
             return 'clarify', 'length', 'The passage exceeds the supported verification window.'
         if TOKEN.search(passage['effective_source']):
@@ -799,14 +955,19 @@ class Validator:
         models = self.models.inventory()
         trace = item['calls']
 
+        # v7.4: romanised Gujarati/Hindi is Latin script but not English; before v7 it was carried through untranslated.
+        romanised = None if passage['language_override'] else normalise.romanised_language(TOKEN.sub(' ', source))
         if passage['language_override']:
             language = Language(language=passage['language_override'], confidence=1.0)
+        elif romanised in ('gu', 'hi'):
+            language = Language(language=romanised, confidence=0.9)
         else:
-            language = _script_language(record['script_spans']) or self.models.chat(
+            language = (None if romanised else _script_language(record['script_spans'])) or self.models.chat(
                 self.models.a, 'Language identification', LANGUAGE_PROMPT,
                 {'passage': source, 'scripts': sorted({span['script'] for span in record['script_spans']
                                                        if span['script'] != 'Common'})}, Language, trace, models, 100)
-        record['language'] = {**language.model_dump(), 'confirmed': bool(passage['language_override'])}
+        record['language'] = {**language.model_dump(), 'confirmed': bool(passage['language_override']),
+                              **({'romanised': True, 'method': normalise.NORMALISE_VERSION} if romanised else {})}
         valid_language = language.language in LANGUAGES and language.confidence >= LANGUAGE_MINIMUM
         if language.language == 'en' and regex.search(r'[^\p{Script=Latin}\p{Common}\p{Inherited}]', TOKEN.sub('', source)):
             valid_language = False
@@ -824,6 +985,17 @@ class Validator:
             label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
             data = {'id': passage['id'], 'source': source, 'language': label,
                     'language_code': language.language, 'retry_feedback': feedback}
+            chosen = exemplar_memory.select(self.exemplars, source, language.language)
+            if chosen:  # v7.8: de-identified, officer-corrected examples; added only when an exemplar set is applied
+                data['examples'] = [{'source': e['source'], 'english': e['english']} for e in chosen]
+                item['exemplars'] = {'set': self.exemplars['digest'][:16], 'ids': [e['id'] for e in chosen]}
+            if romanised:  # v7.4: say so; added only for romanised sources, so other cached requests are unchanged
+                data['source_form'] = f'{label} written in Latin letters (romanised), not English'
+                if language.language == 'gu' and normalise.transliteration_enabled():
+                    hint, ok = _gujarati_hint(source)
+                    if ok:
+                        data['gujarati_script_hint'] = hint
+                        item['transliteration_hint'] = True
             try:
                 translation = self.models.chat(self.models.a, 'Translation A', TRANSLATION_PROMPT, data,
                                                Translation, trace, models, 900)
@@ -847,6 +1019,12 @@ class Validator:
                 item['translation_method'] = 'Model A with sentence split after output limit'
                 item['effective_source_spans'] = [[0, split], [split, len(original)]]
 
+        folded, changed = normalise.fold_homoglyphs(translation.english)
+        if changed:  # v7.4: look-alike Cyrillic/Greek letters would blind the spelling-based rules below
+            translation = Translation(id=translation.id, english=folded)
+            _layer(item, 'L0', _check('Look-alike characters folded', True,
+                                      f'{changed} Cyrillic or Greek look-alike letter(s) were replaced by Latin ones '
+                                      'before the rule checks.', folded=changed))
         item['translations'] = {'A': _tidy(translation.english)}
         if item['translations']['A'] != translation.english:
             # Phase 1: the repair is recorded, not silent. It removes only a stray JSON tail (see JSON_TAIL).
@@ -864,14 +1042,16 @@ class Validator:
                             *protective_checks(source, translation.english, context))]
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
-            if language.language != 'en' and feedback is None:
-                repair = next((check for check in l1 if not check['ok'] and check['name'] in (
-                    'Path A · Vehicle registrations', 'Path A · Placeholder integrity')), None)
-                if repair:
-                    hints = [repair['detail']]
-                    if repair.get('source'):
-                        hints.append('Copy these exact registrations: ' + ', '.join(repair['source']) + '.')
-                    return 'retry', repair['slot'], ' '.join(hints)
+            if language.language != 'en' and can_repair and _repairable(l1):
+                # v7.2: every rule failure is a typed defect for the writer (before v7 only vehicle registrations
+                # and placeholder integrity were retried); the whole stack runs again on the repaired English.
+                defects = typed_defects(l1)
+                item['repair_defects'] = defects
+                hints = [repair_feedback(defects)]
+                plates = next((c for c in l1 if not c['ok'] and c['name'] == 'Path A · Vehicle registrations'), None)
+                if plates and plates.get('source'):
+                    hints.append('Copy these exact registrations: ' + ', '.join(plates['source']) + '.')
+                return 'retry', failure['slot'], ' '.join(hints)
             return 'clarify', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
         return 'review', 'statement', 'Waiting for the independent check.'
 

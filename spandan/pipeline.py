@@ -31,7 +31,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
-from . import events
+from . import events, shadow
 from .claim_store import next_batch, save_batch
 from .case_commands import existing_outcome, finish, install as install_commands, pending
 from .claims import ClaimExtractor, failed_runs
@@ -306,7 +306,7 @@ def translate(state: CaseState, runtime: Runtime[Context]):
 def check_translation(state: CaseState, runtime: Runtime[Context]):
     """Model B (the checker) and the NLI model review every translated passage in one pass (L3, L2, second
     translation). Running all of model A's work first, then all of model B's, keeps model swaps to a minimum."""
-    ctx, checked, rounds = runtime.context, {'passed': 0, 'held': 0}, 0
+    ctx, checked, rounds = runtime.context, {'passed': 0, 'held': 0, 'repairing': 0}, 0
     if ctx.worked:
         ctx.worked(state['case_id'])
     while not ctx.stopping.is_set() and rounds < REVIEW_BATCHES and (batch := ctx.store.claim_review(state['case_id'])):
@@ -319,8 +319,15 @@ def check_translation(state: CaseState, runtime: Runtime[Context]):
             if result['verdict'] == 'review':  # review did not complete
                 result.update(verdict='clarify', slot='service', question=QUESTIONS[passage['officer_language']]['service'],
                               reason='The independent review could not complete. Recheck this passage.')
+            if result['verdict'] == 'repair':  # v7.2: back to the writer with typed defects, not to the officer
+                ctx.store.requeue_for_repair(passage, result)
+                checked['repairing'] += 1
+                continue
             ctx.store.finish(passage, result)
             checked['passed' if result['verdict'] == 'pass' else 'held'] += 1
+            if shadow.active():  # v7.8: what an accepted, not yet applied change would have decided (logged only)
+                with ctx.store.connection() as conn:
+                    shadow.record(conn, state['case_id'], passage['id'], result, shadow.active())
     update = {'stage': 'check_translation'}
     if any(checked.values()):
         update['log'] = _log('check_translation', **checked)
@@ -494,7 +501,7 @@ class Busy(RuntimeError):
 class Pipeline:
     """Runs case graphs: in the background after uploads and officer actions, or inline for AI actions."""
 
-    def __init__(self, store, models, actions, path=None, kb=None):
+    def __init__(self, store, models, actions, path=None, kb=None, auto=None):
         from .evidence import ENABLED, EvidenceExtractor
         from .reader import ENABLED as READER_ENABLED, CaseReader
         self.store = store
@@ -512,6 +519,8 @@ class Pipeline:
         self.saver = SqliteSaver(connection)
         self.graph = build().compile(checkpointer=self.saver)
         self.locks = defaultdict(threading.Lock)
+        # v7.6: callable(case_id) -> request or None, for actions the officer used to start by hand (section analysis)
+        self.auto, self.auto_tried = auto, set()
         self.queue, self.queued = queue.Queue(), set()
         self.guard = threading.Lock()
         self.thread = threading.Thread(target=self._loop, name='spandan-pipeline', daemon=True)
@@ -676,8 +685,30 @@ class Pipeline:
                     self.notify(case_id)  # back of the queue: the waiting case or officer action goes first
                 elif not self.stopping.is_set():
                     self._run_command(case_id)
+                    self._run_auto(case_id)
             except Exception:
                 LOGGER.exception('Case pipeline failed for one case.')
+
+    def _run_auto(self, case_id):
+        """v7.6: once per case version, start the automatic action the gate allows (see component3_api)."""
+        if not self.auto:
+            return
+        snapshot = self.graph.get_state(self._config(case_id))
+        stage = next((item.value['stage'] for item in snapshot.interrupts), None)
+        if stage != 'review_fir':
+            return
+        request = self.auto(case_id)
+        if not request or (case_id, request.get('version')) in self.auto_tried:
+            return
+        self.auto_tried.add((case_id, request.get('version')))
+        try:
+            outcome = self._act(case_id, request, timeout=0)
+        except Busy:
+            self.auto_tried.discard((case_id, request.get('version')))
+            self.notify(case_id)
+            return
+        if 'error' in outcome:
+            LOGGER.warning('Automatic section analysis did not run (%s).', outcome['error'].get('status'))
 
     def _run_command(self, case_id):
         with self.store.connection() as conn:

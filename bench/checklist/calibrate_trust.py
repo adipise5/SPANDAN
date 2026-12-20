@@ -54,6 +54,9 @@ def main():
             c = counts.setdefault(fact, Counter())
             c[a] += 1
             c[a + '_right'] += (a == 'yes') == bool(g)
+            if r.get('agree'):  # v7.5: readings taken with a second reader (read_cases.py --second-model)
+                c[a + '_agree'] += 1
+                c[a + '_agree_right'] += (a == 'yes') == bool(g)
     facts = {}
     for fact, c in sorted(counts.items()):
         entry = {}
@@ -64,6 +67,12 @@ def main():
             entry[f'{a}_precision'] = round(right / n, 3) if n else None
             entry[f'{a}_precision_lower95'] = round(low, 3) if n else None
             entry[f'n_{a}'] = n
+            if c[a + '_agree']:
+                n2, right2 = c[a + '_agree'], c[a + '_agree_right']
+                low2 = lower_bound(right2, n2)
+                entry[f'{a}_agree'] = 'auto' if n2 >= MIN_ANSWERS and low2 >= MIN_PRECISION else 'suggest'
+                entry[f'{a}_agree_precision_lower95'] = round(low2, 3)
+                entry[f'n_{a}_agree'] = n2
         facts[fact] = entry
     done = Counter()
     dev_done = [(GOLD_DONE['firs'].get(k, []), r['done']) for k, r in data['firs'].items() if GOLD['split'].get(k) == 'dev']
