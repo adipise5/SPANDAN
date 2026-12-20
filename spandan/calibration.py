@@ -24,6 +24,7 @@ critical_error = injected error that passed or clean text that is wrong.
 """
 
 import argparse
+import collections
 import json
 import math
 import sys
@@ -146,18 +147,23 @@ def learn_then_test(items, alpha_step, delta, grid=None):
     return {'threshold': chosen, 'needed_for_zero_errors': needed, 'tested': tested}
 
 
-def fit(labels, step, alpha=0.02, delta=0.05, steps=4, frozen=None):
+def fit(labels, step, alpha=0.02, delta=0.05, steps=4, frozen=None, language=None):
     # Only outputs that passed every hard rule can be released, so only they are calibrated; rows whose label is
     # unknown (a repaired English nobody has adjudicated) are left out.
     rows = [r for r in labels if r.get('step') == step and r.get('passed_rules', True)
-            and r.get('critical_error') is not None]
+            and r.get('critical_error') is not None and (language is None or r.get('lang') == language)]
+    # v7.9: a threshold fitted with --language is stored as '<step>:<language>' and used only for that language;
+    # a pooled fit records which languages its labels came from, and decision.translation asks the officer for a
+    # language that is not among them (a threshold certified on Gujarati says nothing about Tamil).
+    key = f'{step}:{language}' if language else step
+    languages = dict(sorted(collections.Counter(r.get('lang') or 'unknown' for r in rows).items()))
     if frozen:
         frozen_docs = set(json.loads(Path(frozen).read_text(encoding='utf-8')).get('test_ids', []))
         if any(r.get('doc') in frozen_docs for r in rows):
             raise SystemExit('Refusing: the labels contain frozen-test documents (tuning never sees them).')
     if len(rows) < 30:
-        return {'version': CALIBRATION_VERSION, 'step': step, 'labels': len(rows), 'threshold': None,
-                'reason': f'{len(rows)} labels; at least 30 are needed to fit anything'}
+        return {'version': CALIBRATION_VERSION, 'step': key, 'labels': len(rows), 'threshold': None,
+                'languages': languages, 'reason': f'{len(rows)} labels; at least 30 are needed to fit anything'}
     x = [features(r.get('signals'), r.get('repair_rounds', 0)) for r in rows]
     y = [0 if r['critical_error'] else 1 for r in rows]
     weights = [round(w, 6) for w in fit_logistic(x, y)]  # thresholds are tested on the weights that are stored
@@ -165,7 +171,7 @@ def fit(labels, step, alpha=0.02, delta=0.05, steps=4, frozen=None):
     alpha_step = alpha / steps
     result = learn_then_test([(p, bool(r['critical_error']), r.get('doc')) for p, r in zip(probs, rows)],
                              alpha_step, delta)
-    return {'version': CALIBRATION_VERSION, 'step': step, 'labels': len(rows),
+    return {'version': CALIBRATION_VERSION, 'step': key, 'labels': len(rows), 'languages': languages,
             'documents': len({r.get('doc') for r in rows}), 'features': list(FEATURES),
             'weights': weights, 'alpha': alpha, 'alpha_step': alpha_step, 'delta': delta,
             'steps': steps, 'threshold': result['threshold'], 'needed_for_zero_errors': result['needed_for_zero_errors'],
@@ -183,12 +189,33 @@ def load(path=None):
     return data.get('steps', data)
 
 
-def p_ok(step, signals, repair_rounds=0, table=None):
+def entry(step, language=None, table=None):
+    """The applied calibration for a step: the per-language one ('translation:ta') if there is one, else pooled."""
+    table = table if table is not None else load()
+    found = table.get(f'{step}:{language}') if language else None
+    return found if found and found.get('weights') else table.get(step)
+
+
+def covers(step, language, table=None):
+    """None when the step has no calibration at all (v7.5 behaviour: uncalibrated); True when a calibration applies
+    to this language; False when there is one, but it was fitted without any labels in this language."""
+    table = table if table is not None else load()
+    scoped = table.get(f'{step}:{language}') if language else None
+    if scoped and scoped.get('weights'):
+        return True
+    pooled = table.get(step)
+    if not pooled or not pooled.get('weights'):
+        return None
+    seen = pooled.get('languages')
+    return True if seen is None or language is None else bool(seen.get(language))
+
+
+def p_ok(step, signals, repair_rounds=0, table=None, language=None):
     """(p_ok, threshold) for a step, or (None, None) when that step has no applied calibration."""
-    entry = (table if table is not None else load()).get(step)
-    if not entry or not entry.get('weights'):
+    entry_ = entry(step, language, table)
+    if not entry_ or not entry_.get('weights'):
         return None, None
-    return round(predict(entry['weights'], features(signals, repair_rounds)), 4), entry.get('threshold')
+    return round(predict(entry_['weights'], features(signals, repair_rounds)), 4), entry_.get('threshold')
 
 
 def main(argv=None):
@@ -202,6 +229,7 @@ def main(argv=None):
     f.add_argument('--delta', type=float, default=0.05)
     f.add_argument('--steps', type=int, default=4, help='steps sharing the end-to-end alpha (Bonferroni)')
     f.add_argument('--frozen')
+    f.add_argument('--language', help='fit on this language only; stored as <step>:<language>')
     s = sub.add_parser('show')
     s.add_argument('--thresholds', default=str(THRESHOLDS_FILE))
     args = parser.parse_args(argv)
@@ -209,7 +237,7 @@ def main(argv=None):
         print(json.dumps(load(args.thresholds), indent=1))
         return
     labels = [json.loads(line) for line in Path(args.labels).read_text(encoding='utf-8').splitlines() if line.strip()]
-    result = fit(labels, args.step, args.alpha, args.delta, args.steps, args.frozen)
+    result = fit(labels, args.step, args.alpha, args.delta, args.steps, args.frozen, args.language)
     Path(args.out).write_text(json.dumps(result, indent=1) + '\n', encoding='utf-8')
     print(json.dumps({k: result.get(k) for k in ('step', 'labels', 'threshold', 'brier_in_sample', 'ece_in_sample',
                                                   'reason')}, indent=1))

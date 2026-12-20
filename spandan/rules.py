@@ -6,7 +6,9 @@ import unicodedata
 
 import regex
 
-RULES_VERSION = 'typed-anchors-v3.1'  # Phase 1: number words kept, no numbers added; romanised number words
+from . import languages as _languages
+
+RULES_VERSION = 'typed-anchors-v3.2'  # v7.9: per-language word packs (languages.py) for the other Indic languages
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -59,11 +61,57 @@ CLOCK_SUFFIX = r'(?:a\.?m\.?|p\.?m\.?|o.clock|बजे|વાગ્યે|વ�
 # Police forms write clock times as 'ક. 18/30' or 'કલાક 18:30' (hours/minutes).
 FORM_CLOCK = r'(?:ક\.|કલાક|कलाक|घंटे)\s*:?\s*([01]?\d|2[0-3])\s*[/:.]\s*([0-5]\d)(?!\d)'
 # Line-leading list enumerators ('1)', '(2)', '3.', 'ક)') are layout, not facts.
-ENUMERATOR = regex.compile(r'(?m)^[ 	]*[(\[]?(?:\d{1,2}|[a-z]|\p{Gujarati}{1,2}|\p{Devanagari}{1,2})[)\].][ 	]+')
+# v7.9: a one- or two-letter enumerator in any Indic script (before v7.9 Gujarati and Devanagari only).
+ENUMERATOR = regex.compile(r'(?m)^[ 	]*[(\[]?(?:\d{1,2}|[a-z]|' + _languages.INDIC_LETTER.pattern + '{1,2})[)\\].][ 	]+')
 NUMBER = r'\d+(?:[,.]\d+)*(?:st|nd|rd|th)?'
 BOUNDARY = r'[\p{L}\p{M}\p{N}]'
 QUANTITY = regex.compile(fr'(?<!{BOUNDARY})(?:{NUMBER}|{NUMBER_TOKEN})(?!{BOUNDARY})(?!-wheeler)', regex.I)
 CURRENCIES = r'₹|Rs\.?|INR|rupees?|रुपये|रुपए|रुपया|रु\.?|રૂપિયા|રૂપિયો'
+
+
+class _Words:
+    """Number words, month names and marker patterns for one language. LEGACY (Gujarati + Hindi + English, as
+    before v7.9) is used for gu, hi, en, code-mixed text, unknown languages and registry-only languages."""
+
+    def __init__(self, words, months, markers):
+        self.words, self.months = words, months
+        self.month_token = '|'.join(map(re.escape, months))
+        number_token = '|'.join(sorted(map(re.escape, words), key=len, reverse=True))
+        self.quantity = regex.compile(fr'(?<!{BOUNDARY})(?:{NUMBER}|{number_token})(?!{BOUNDARY})(?!-wheeler)', regex.I)
+        self.markers = markers  # category -> compiled pattern
+
+
+def _legacy_markers():
+    return {category: regex.compile(fr'(?<!{BOUNDARY})(?:{"|".join(terms)})(?!{BOUNDARY})', regex.I)
+            for category, terms in MARKERS.items()}
+
+
+_ENGLISH_MONTHS = {m: v for m, v in MONTHS.items() if m.isascii()}
+_PACKS = {}
+
+
+def _words(language=None):
+    lang = _languages.get(language) if language not in (None, *_languages.LEGACY) else None
+    key = language if lang and lang.has_words else None
+    cached = _PACKS.get(key)
+    # Rebuilt when MARKERS or WORDS is replaced (a learned overlay, learn.markers_with, shadow mode).
+    if cached is not None and cached.source[0] is MARKERS and cached.source[1] is WORDS:
+        return cached
+    if key is None:
+        _PACKS[None] = _Words(WORDS, MONTHS, _legacy_markers())
+    else:
+        months = {**_ENGLISH_MONTHS, **{unicodedata.normalize('NFC', m): i + 1 for i, m in enumerate(lang.months)}}
+        markers = {}
+        for category, terms in MARKERS.items():
+            english = terms[-1]  # the English alternation, so an English word in the source still counts
+            own = _languages.marker_pattern(lang.markers.get(category, ()), BOUNDARY)
+            markers[category] = regex.compile(
+                (own + '|' if own else '') + fr'(?<!{BOUNDARY})(?:{english})(?!{BOUNDARY})', regex.I)
+        english_words = {w: v for w, v in WORDS.items() if w.isascii()}
+        _PACKS[key] = _Words({**english_words, **{unicodedata.normalize('NFC', w): v
+                                                  for w, v in lang.numbers.items()}}, months, markers)
+    _PACKS[key].source = (MARKERS, WORDS)
+    return _PACKS[key]
 
 
 def digest(value):
@@ -132,19 +180,20 @@ def _word_number(parts):
     return str(total + current)
 
 
-def value_anchors(text):
+def value_anchors(text, language=None):
+    pack = _words(language)
     text = ENUMERATOR.sub(' ', _ascii_digits(TOKEN.sub(' ', text))).casefold()
     text = re.sub(r'(?<=\d)\.(?=\d{2}\s*(?:[ap]\.?m\.?))', ':', text)
     anchors = []
     # Recognize explicit roles first. Each matched span is consumed exactly once.
-    date_word = fr'(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH_TOKEN})(?:[\s,]+(\d{{4}}))?(?!{BOUNDARY})'
-    month_first = fr'(?<!{BOUNDARY})({MONTH_TOKEN})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:[\s,]+(\d{{4}}))?(?!{BOUNDARY})'
+    date_word = fr'(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({pack.month_token})(?:[\s,]+(\d{{4}}))?(?!{BOUNDARY})'
+    month_first = fr'(?<!{BOUNDARY})({pack.month_token})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:[\s,]+(\d{{4}}))?(?!{BOUNDARY})'
     clock = fr'(?<!\d)(\d{{1,2}})(?::(\d{{2}}))?\s*({CLOCK_SUFFIX})(?!{BOUNDARY})'
     clock24 = r'(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)'
     numeric_date = r'(?<!\d)(\d{1,4})[/\-](\d{1,2})[/\-](\d{2,4})(?!\d)'
 
     def named_date(match, day, month):
-        return f'{match[3] or "?"}-{MONTHS[match[month]]:02}-{int(match[day]):02}'
+        return f'{match[3] or "?"}-{pack.months[match[month]]:02}-{int(match[day]):02}'
 
     def raw_date(match):
         year, month, day = (match[1], match[2], match[3]) if len(match[1]) == 4 else (match[3], match[2], match[1])
@@ -187,17 +236,17 @@ def value_anchors(text):
     rest = ''.join(' ' if used[i] else character for i, character in enumerate(text))
     pending = []
     pending_end = 0
-    for match in QUANTITY.finditer(rest):
+    for match in pack.quantity.finditer(rest):
         word = match[0]
         gap = text[pending_end:match.start()]
         continuation = pending and regex.fullmatch(r'[\s-]*(?:and\s+)?', gap) and (
-            WORDS.get(word, 0) >= 100 or pending[-1][1] >= 20
+            pack.words.get(word, 0) >= 100 or pending[-1][1] >= 20
         )
         if pending and not continuation:
             anchors.append((pending[0][0], 'quantity', _word_number([value for _, value in pending])))
             pending = []
-        if word in WORDS:
-            pending.append((match.start(), WORDS[word]))
+        if word in pack.words:
+            pending.append((match.start(), pack.words[word]))
             pending_end = match.end()
         else:
             anchors.append((match.start(), 'quantity', _number(word)))
@@ -206,13 +255,15 @@ def value_anchors(text):
     return [(role, value) for _, role, value in sorted(anchors)]
 
 
-def marker_anchors(text):
+def marker_anchors(text, language=None):
     markers = []
     text = text.casefold().replace('’', "'")
-    for category, terms in MARKERS.items():
+    if language not in (None, *_languages.LEGACY):
+        text = unicodedata.normalize('NFC', text)
+    for category, pattern in _words(language).markers.items():
         # Phase 1: case-insensitive. The text is casefolded, so before Phase 1 the terms 'I think', 'I suspect' and
         # 'I am not sure' could never match: an English uncertainty was invisible and a kept one was a false alarm.
-        for match in regex.finditer(fr'(?<!{BOUNDARY})(?:{"|".join(terms)})(?!{BOUNDARY})', text, regex.I):
+        for match in pattern.finditer(text):
             markers.append((match.start(), category))
     return [category for _, category in sorted(markers)]
 
@@ -232,16 +283,19 @@ def digit_numbers(text):
 CLOCK_ENGLISH = regex.compile(r'(?<!\d)\d{1,2}:\d{2}(?!\d)|(?<!\d)\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?|o.clock)(?![a-z])', regex.I)
 
 
-def word_numbers(text):
+def word_numbers(text, language=None):
     """Values of numbers written as words ('બે' -> 2, 'twenty five' -> 25), ignoring every digit."""
     letters = regex.sub(r'\p{Nd}+', ' ', TOKEN.sub(' ', text))
-    return collections.Counter(value for role, value in value_anchors(letters) if role == 'quantity' and value != '1')
+    if language not in (None, *_languages.LEGACY):
+        letters = unicodedata.normalize('NFC', letters)
+    return collections.Counter(value for role, value in value_anchors(letters, language)
+                               if role == 'quantity' and value != '1')
 
 
-def all_numbers(text, skip_clock=False):
+def all_numbers(text, skip_clock=False, language=None):
     if skip_clock:
         text = CLOCK_ENGLISH.sub(' ', text)
-    numbers = digit_numbers(text) + word_numbers(text)
+    numbers = digit_numbers(text) + word_numbers(text, language)
     numbers.pop('1', None)
     return numbers
 
@@ -259,7 +313,7 @@ ROMAN_UNITS = {
 }
 ROMAN_MULTIPLIERS = {'so': 100, 'sau': 100, 'hajaar': 1000, 'hajar': 1000, 'hazaar': 1000, 'hazar': 1000,
                      'lakh': 100000, 'laakh': 100000}
-INDIC_LETTER = regex.compile(r'[\u0900-\u097f\u0a80-\u0aff]')
+INDIC_LETTER = _languages.INDIC_LETTER  # v7.9: every Indic script, not only Devanagari and Gujarati
 
 
 def romanised_numbers(text):
@@ -278,18 +332,19 @@ def romanised_numbers(text):
     return values
 
 
-def number_checks(source, candidate):
+def number_checks(source, candidate, language=None):
     """L1: a number word in the source must reach the English (as a word or in digits), and the English may not
     contain a number (two or more) that the source does not. Clock times in the English are left to the clock rule."""
-    source_all = all_numbers(source) | romanised_numbers(source)
+    source_all = all_numbers(source, language=language) | romanised_numbers(source)
     english_all = all_numbers(candidate)
-    lost = word_numbers(source) - english_all
+    expected_words = word_numbers(source, language)
+    lost = expected_words - english_all
     added = all_numbers(candidate, skip_clock=True) - source_all
     return [
         {'name': 'Number words kept', 'ok': not lost,
          'detail': 'Every number written as a word in the source appears in the English.' if not lost else
                    'A number written as a word in the source is missing from the English: ' + ', '.join(sorted(lost)) + '.',
-         'expected': sorted(word_numbers(source).elements()), 'missing': sorted(lost.elements()), 'slot': 'quantity'},
+         'expected': sorted(expected_words.elements()), 'missing': sorted(lost.elements()), 'slot': 'quantity'},
         {'name': 'No numbers added', 'ok': not added,
          'detail': 'The English adds no number that the source does not contain.' if not added else
                    'The English contains a number the source does not: ' + ', '.join(sorted(added)) + '.',
@@ -401,13 +456,14 @@ def failed_wording(source, english):
     return failed['detail'] if failed else None
 
 
-def check_anchors(source, candidate):
+def check_anchors(source, candidate, language=None):
     """L1: no number written in digits may be dropped or changed, amounts keep their order, and meaning markers
     survive. A time or a police word that the English changes is held here too."""
     expected, observed = digit_numbers(source), digit_numbers(candidate)
     missing = expected - observed
     expected_money, observed_money = money(source), money(candidate)
-    expected_markers, actual_markers = marker_anchors(source), marker_anchors(candidate)
+    # v7.9: `language` (the identified source language) selects that language's word pack for the source side.
+    expected_markers, actual_markers = marker_anchors(source, language), marker_anchors(candidate)
     lost = collections.Counter(expected_markers) - collections.Counter(actual_markers)
     added = {label: n for label, n in (collections.Counter(actual_markers) - collections.Counter(expected_markers)).items()
              if label in STRICT_MARKERS}
@@ -422,6 +478,6 @@ def check_anchors(source, candidate):
         {'name': 'Meaning markers', 'ok': not lost and not added,
          'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
          'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
-        *number_checks(source, candidate),
+        *number_checks(source, candidate, language),
         *_wording_checks(source, candidate),
     ]

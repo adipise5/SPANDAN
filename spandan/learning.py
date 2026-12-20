@@ -148,6 +148,17 @@ def apply_entry(ledger, seq, path=None):
         target.write_text(json.dumps(entry['proposal'], indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
         exemplars.load(target)  # validates the digest
         return target
+    if entry['kind'] == 'language_review':  # v7.9: a native speaker reviewed one language's word pack
+        from . import languages
+        lang = languages.get(entry['proposal']['language'])
+        if not lang or lang.digest() != entry['proposal']['digest']:
+            raise ValueError('the language pack changed after this review; review the current pack again')
+        target = Path(path).with_name('language_reviews.json') if path else languages.REVIEWS_FILE
+        table = languages.reviews(target)
+        table[lang.code] = {k: entry['proposal'][k] for k in ('digest', 'reviewer', 'notes')} | {'seq': entry['seq']}
+        target.write_text(json.dumps({'version': languages.REGISTRY_VERSION, 'languages': table}, indent=1,
+                                     ensure_ascii=False) + '\n', encoding='utf-8')
+        return target
     if entry['kind'] == 'step_threshold':  # v7.5: a certified Learn-then-Test threshold for one step
         from . import calibration
         target = Path(path).with_name('thresholds.json') if path else calibration.THRESHOLDS_FILE

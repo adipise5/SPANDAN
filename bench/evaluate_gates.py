@@ -102,6 +102,7 @@ def main():
             rows.append(row)
             # v7.5: the private rows double as calibration labels (python bench/learn.py calibrate --labels ...)
             label = {'step': 'translation', 'signals': (result.get('decision') or {}).get('signals'),
+                     'coverage': (result.get('decision') or {}).get('coverage'),
                      'passed_rules': row['verdict'] == 'pass',
                      'critical_error': None if row['repaired'] else bool(case['error_type'])}
             out.write(json.dumps({**row, **label, 'english': case['english'], 'clean_english': case.get('clean_english'),

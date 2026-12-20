@@ -23,13 +23,17 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from . import languages
 from .models import ModelError, NLIInputTooLong, file_sha256, recorded_json
 
 XNLI_REPO = 'MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7'
 XNLI_FILES = {'tokenizer.json': 'tokenizer.json', 'config.json': 'config.json', 'model.onnx': 'onnx/model.onnx'}
 MT_REPO = 'ai4bharat/indictrans2-indic-en-dist-200M'
-MT_CODES = {'gu': 'guj_Gujr', 'hi': 'hin_Deva', 'mr': 'mar_Deva', 'bn': 'ben_Beng', 'pa': 'pan_Guru',
-            'ta': 'tam_Taml', 'te': 'tel_Telu', 'kn': 'kan_Knda', 'ml': 'mal_Mlym', 'or': 'ory_Orya', 'ur': 'urd_Arab'}
+# v7.9: every IndicTrans2 direction comes from the language registry (all 22 scheduled languages, with the script
+# variants for Kashmiri, Sindhi and Manipuri); before v7.9 only 11 languages had a code here.
+MT_CODES = {code: lang.mt[lang.scripts[0]] for code, lang in languages.LANGUAGES.items()
+            if code != 'en' and lang.mt.get(lang.scripts[0])}
+
 
 
 def xnli_dir():
@@ -131,7 +135,7 @@ class IndicMT:
         return self._runtime
 
     def translate(self, text, language):
-        code = MT_CODES.get(language)
+        code = languages.mt_code(language, languages.main_script(text))
         if not code:
             raise ModelError(f'No translation model direction for {language}.')
         tokenizer, model, processor, torch = self.runtime()

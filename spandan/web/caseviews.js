@@ -43,7 +43,7 @@ function readerBlock(doc, p) {
   return '<div class="reader-block' + (p.brief_facts ? ' facts' : '') + (p.status === 'form' ? ' form' : '') + '" id="line-' + safe(doc.id) + '-' + safe(p.id) + '">' +
     '<div class="reader-original"><a class="tx-id" href="' + passageUrl(doc.id, p.id) + '" aria-label="Open line ' + safe(p.id) + '">' + safe(p.id) + '</a>' +
     (p.brief_facts ? '<span class="status form">Brief facts</span>' : '') +
-    '<p dir="auto"' + (p.language === 'gu' ? ' lang="gu"' : '') + '>' + safe(p.effective_source || p.source) + '</p>' + destinationList(p) + '</div>' +
+    '<p dir="auto"' + (p.language && p.language !== 'mul' ? ' lang="' + safe(p.language) + '"' : '') + '>' + safe(p.effective_source || p.source) + '</p>' + destinationList(p) + '</div>' +
     '<div class="reader-english">' + englishCell(p, doc.id) + '</div></div>';
 }
 

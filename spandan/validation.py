@@ -7,6 +7,7 @@ import regex
 
 from . import decision as decisions
 from . import exemplars as exemplar_memory
+from . import languages as language_registry
 from . import normalise
 from .brief import registration_numbers
 
@@ -431,6 +432,15 @@ def _transliterated(text):
     return marked / len(words) > 0.15 or function / len(words) > 0.2
 
 
+def _police_terms(code):
+    """v7.9: the language pack's police glossary as request data, for languages other than Gujarati and Hindi (whose
+    terms are in the prompt text). Added only when the pack has one, so Gujarati and Hindi requests are unchanged."""
+    lang = language_registry.get(code)
+    if code in language_registry.LEGACY or not lang or not lang.police_terms:
+        return {}
+    return {'police_terms': lang.police_terms}
+
+
 def _script_language(spans):
     """Decide the language from the script when it is unambiguous; otherwise return None and ask model A."""
     counts = collections.Counter()
@@ -444,7 +454,12 @@ def _script_language(spans):
         return Language(language='gu', confidence=0.95)
     if counts['Latin'] / total >= 0.98:
         return Language(language='en', confidence=0.95)
-    return None  # Devanagari can be Hindi, Marathi or Nepali; mixed text needs a model
+    # v7.9: every other script that one accepted language owns (Tamil, Telugu, Kannada, Malayalam, Odia, Gurmukhi,
+    # Ol Chiki, Meetei Mayek, Sinhala). Before v7.9 these always went to model A.
+    script, count = max(counts.items(), key=lambda pair: pair[1])
+    if script in language_registry.SCRIPT_LANGUAGE and count / total >= 0.6:
+        return Language(language=language_registry.SCRIPT_LANGUAGE[script], confidence=0.95)
+    return None  # Devanagari, Bengali and Arabic are shared by several languages; mixed text needs a model
 
 
 def _structure(source, english, candidate_id, passage_id):
@@ -784,8 +799,10 @@ class Validator:
             if record['verdict'] == 'pass' and record['decision']['decision'] == 'ask':
                 # v7.5: every rule passed, but the calibrated confidence is below the certified threshold.
                 record.pop('checked_english', None)
-                reason = (f"Calibrated confidence {record['decision']['p_ok']} is below the certified threshold "
-                          f"{record['decision']['threshold']}.")
+                # v7.5: below the certified threshold; v7.9: or a language without reviewed rule words.
+                reason = record['decision'].get('reason') or (
+                    f"Calibrated confidence {record['decision']['p_ok']} is below the certified threshold "
+                    f"{record['decision']['threshold']}.")
                 record.update(verdict='clarify', slot='statement', reason=reason,
                               question=QUESTIONS[languages.get(id(record), 'en')]['statement'])
                 record['attempts'][-1].update(verdict='clarify', reason=reason)
@@ -829,7 +846,7 @@ class Validator:
                     **({'ok': True, 'officer_confirmed': True,
                         'detail': check['detail'] + ' Held by the word rule; confirmed by the officer.'}
                        if check['name'] == 'Meaning markers' and not check['ok'] else {})}
-                   for check in check_anchors(source, english)]
+                   for check in check_anchors(source, english, (record.get('language') or {}).get('language'))]
         # The officer's chosen English gets the same protections as a model translation: a confirmed word-rule marker
         # does not excuse a damaged placeholder, a moved party, a changed code or a copied neighbour value.
         anchors += [{**check, 'name': f'Officer choice · {check["name"]}'}
@@ -871,12 +888,13 @@ class Validator:
             _layer(item, 'L2', _check('Independent review', True, 'English source is carried through unchanged.'))
             return 'pass', 'statement', 'Every required layer passed.'
         single = single_model(self.models)
-        language = {'gu': 'Gujarati', 'hi': 'Hindi'}.get(code, code)
+        language = language_registry.name(code)
         self._mt_candidate(record, item, source, english, code)
         # With one model the review is a self-review: weaker, so the check name says so.
         reviewer = 'Self-review (one model)' if single else 'Independent review'
         result = chat(None, 'Independent review', REVIEW_PROMPT,
-                      {'language': language, 'source': source, 'english': english, 'glossary': glossary}, Review, 500)
+                      {'language': language, 'source': source, 'english': english, 'glossary': glossary,
+                       **_police_terms(code)}, Review, 500)
         issues = [issue.model_dump() for issue in result.issues]
         ok = result.faithful and not issues
         slot = issues[0]['slot'] if issues else 'statement'
@@ -959,7 +977,7 @@ class Validator:
         romanised = None if passage['language_override'] else normalise.romanised_language(TOKEN.sub(' ', source))
         if passage['language_override']:
             language = Language(language=passage['language_override'], confidence=1.0)
-        elif romanised in ('gu', 'hi'):
+        elif romanised and romanised != 'mul':
             language = Language(language=romanised, confidence=0.9)
         else:
             language = (None if romanised else _script_language(record['script_spans'])) or self.models.chat(
@@ -967,7 +985,8 @@ class Validator:
                 {'passage': source, 'scripts': sorted({span['script'] for span in record['script_spans']
                                                        if span['script'] != 'Common'})}, Language, trace, models, 100)
         record['language'] = {**language.model_dump(), 'confirmed': bool(passage['language_override']),
-                              **({'romanised': True, 'method': normalise.NORMALISE_VERSION} if romanised else {})}
+                              **({'romanised': True, 'method': normalise.NORMALISE_VERSION} if romanised else {}),
+                              'coverage': language_registry.coverage(language.language)}  # v7.9
         valid_language = language.language in LANGUAGES and language.confidence >= LANGUAGE_MINIMUM
         if language.language == 'en' and regex.search(r'[^\p{Script=Latin}\p{Common}\p{Inherited}]', TOKEN.sub('', source)):
             valid_language = False
@@ -982,9 +1001,9 @@ class Validator:
             # Verify model IDs as well as names so a local alias cannot impersonate independence.
             if not models_available(self.models, models):
                 raise ModelError('The configured local models are unavailable, or model B duplicates model A.')
-            label = {'gu': 'Gujarati', 'hi': 'Hindi', 'mr': 'Marathi', 'mul': 'Code mixed'}.get(language.language, language.language)
+            label = language_registry.name(language.language)  # v7.9: a name for every language, not only gu/hi/mr
             data = {'id': passage['id'], 'source': source, 'language': label,
-                    'language_code': language.language, 'retry_feedback': feedback}
+                    'language_code': language.language, 'retry_feedback': feedback, **_police_terms(language.language)}
             chosen = exemplar_memory.select(self.exemplars, source, language.language)
             if chosen:  # v7.8: de-identified, officer-corrected examples; added only when an exemplar set is applied
                 data['examples'] = [{'source': e['source'], 'english': e['english']} for e in chosen]
@@ -1038,7 +1057,7 @@ class Validator:
             return 'retry', failure['slot'], f'{failure["name"]}: {failure["detail"]}'
 
         l1 = [{**check, 'name': f'Path A · {check["name"]}'}
-              for check in (*check_anchors(source, translation.english),
+              for check in (*check_anchors(source, translation.english, language.language),
                             *protective_checks(source, translation.english, context))]
         if not _layer(item, 'L1', *l1):
             failure = next(check for check in l1 if not check['ok'])
@@ -1057,8 +1076,7 @@ class Validator:
 
     @staticmethod
     def _frames(chat, label, text, language, glossary, item, missed=None):
-        language_name = {'hi': 'Hindi', 'gu': 'Gujarati', 'mr': 'Marathi',
-                         'en': 'English', 'mul': 'Code mixed'}.get(language, language)
+        language_name = language_registry.name(language)
         data = {'passage': text, 'language': language_name,
                 'glossary': {t: glossary[t] for t in TOKEN.findall(text) if t in glossary}}
         if missed:

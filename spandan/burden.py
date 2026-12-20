@@ -74,6 +74,7 @@ def _cases(conn, tables):
 
 def _empty():
     return {'passages': 0, 'holds': 0, 'holds_open': 0, 'holds_by_slot': Counter(), 'decisions': Counter(), 'repairs': Counter(),
+            'runs_by_language': Counter(), 'holds_by_language': Counter(),
             'touches': 0, 'typed': 0, 'clicks': 0, 'typed_chars': 0, 'touches_by_kind': Counter(),
             'wait_minutes': [], 'table_counts': Counter(), 'event_counts': Counter()}
 
@@ -97,6 +98,10 @@ def measure_case(conn, tables, case_id, docs):
             docs):
         result = _json(result)
         decision = (result.get('decision') or {}).get('decision')
+        language = (result.get('language') or {}).get('language') or 'unknown'  # v7.9: burden per language
+        row['runs_by_language'][language] += 1
+        if result.get('verdict') in ('clarify', 'unresolved'):
+            row['holds_by_language'][language] += 1
         if decision:
             row['decisions'][decision] += 1
         if (result.get('repair') or {}).get('rounds'):  # v7.2: the writer repaired typed defects before asking
@@ -193,13 +198,16 @@ def measure(conn):
         'holds_by_slot': dict(sorted(total('holds_by_slot').items())),
         'decisions': dict(sorted(total('decisions').items())),
         'repairs': dict(sorted(total('repairs').items())),
+        'runs_by_language': dict(sorted(total('runs_by_language').items())),
+        'holds_by_language': dict(sorted(total('holds_by_language').items())),
         'touches_by_kind': dict(sorted(total('touches_by_kind').items())),
         'wait_minutes': {**_stats(waits), 'note': 'elapsed time from hold to review, not officer effort'},
         'event_log': {'checked_tables': list(_CHECKED_TABLES),
                       'cases_inconsistent': mismatches if 'events' in tables else None},
     }
     for r in rows:
-        for key in ('holds_by_slot', 'decisions', 'repairs', 'touches_by_kind', 'table_counts', 'event_counts'):
+        for key in ('holds_by_slot', 'decisions', 'repairs', 'touches_by_kind', 'table_counts', 'event_counts',
+                    'runs_by_language', 'holds_by_language'):
             r[key] = dict(r[key])
         r['wait_minutes'] = [round(w, 2) for w in r['wait_minutes']]
     return summary, rows

@@ -20,6 +20,8 @@ import os
 
 import regex
 
+from . import languages
+
 NORMALISE_VERSION = 'normalise-v1'
 
 # Cyrillic and Greek letters that render like a Latin letter (lower and upper case).
@@ -67,7 +69,11 @@ HINDI_WORDS = {'hai', 'hain', 'tha', 'thi', 'aur', 'ki', 'ka', 'ke', 'ko', 'se',
 ENGLISH_WORDS = {'the', 'main', 'he', 'me', 'my', 'in', 'on', 'to', 'a', 'an', 'is', 'was', 'be', 'pan', 'man', 'hoy',
                  'no', 'em', 'tab', 'rite', 'ka', 'ki', 'mane', 'ma'}
 _WORD = regex.compile(r'[A-Za-z]+')
-INDIC = regex.compile(r'[\p{Script=Gujarati}\p{Script=Devanagari}]')
+INDIC = languages.INDIC_LETTER  # v7.9: text already in any Indic script is not romanised
+# v7.9: romanised function words from the other language packs (Tamil 'illai', Bengali 'achhe'...). Words that
+# are Gujarati, Hindi or English markers above are dropped, so they cannot change a Gujarati/Hindi decision.
+OTHER_WORDS = {lang.code: set(lang.romanised) - GUJARATI_WORDS - HINDI_WORDS - ENGLISH_WORDS
+               for lang in languages.LANGUAGES.values() if lang.romanised and lang.code not in languages.LEGACY}
 
 
 def _plain(word):
@@ -76,8 +82,9 @@ def _plain(word):
 
 
 def romanised_language(text, minimum_words=5):
-    """'gu' or 'hi' when `text` reads as romanised Gujarati or Hindi, 'mul' when it is romanised Indic but the two
-    cannot be told apart, else None (English, too short, or already in an Indic script)."""
+    """'gu' or 'hi' when `text` reads as romanised Gujarati or Hindi (v7.9: or another language with romanised words
+    in its pack), 'mul' when it is romanised Indic but the languages cannot be told apart, else None (English, too
+    short, or already in an Indic script)."""
     if INDIC.search(text or ''):
         return None
     words = [w.lower() for w in _WORD.findall(text or '')]
@@ -86,13 +93,16 @@ def romanised_language(text, minimum_words=5):
     words_ = [w for w in words if w not in ENGLISH_WORDS]
     gu = sum(w in GUJARATI_WORDS or _plain(w) in GUJARATI_WORDS for w in words_)
     hi = sum(w in HINDI_WORDS or _plain(w) in HINDI_WORDS for w in words_)
-    if max(gu, hi) / len(words) < 0.1:
+    scores = {'gu': gu, 'hi': hi, **{code: sum(w in vocab or _plain(w) in vocab for w in words_)
+                                     for code, vocab in OTHER_WORDS.items()}}
+    ranked = sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+    (best, top), (_, second) = ranked[0], ranked[1]
+    if top / len(words) < 0.1:
         return None
-    if gu >= 2 * hi:
-        return 'gu'
-    if hi >= 2 * gu:
-        return 'hi'
-    return 'mul'
+    # With only Gujarati and Hindi words present this is the v7.4 rule (gu >= 2 hi -> gu; hi >= 2 gu -> hi).
+    if best in ('gu', 'hi') and not any(scores[code] for code in OTHER_WORDS):
+        return 'gu' if gu >= 2 * hi else 'hi' if hi >= 2 * gu else 'mul'
+    return best if top >= 2 * second else 'mul'
 
 
 # Rule table for romanised Gujarati -> Gujarati script (longest match first). Phone-typed romanisation has no

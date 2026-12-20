@@ -15,6 +15,7 @@ import regex
 import httpx
 from pypdf import PdfReader
 
+from . import languages
 from .inference import serialized_inference
 
 MAX_UPLOAD = 10 * 1024 * 1024
@@ -24,7 +25,8 @@ IMAGE_SIGNATURES = {
     '.png': b'\x89PNG\r\n\x1a\n', '.jpg': b'\xff\xd8\xff',
     '.jpeg': b'\xff\xd8\xff',
 }
-UploadLanguage = Literal['', 'en', 'hi', 'gu', 'mr', 'bn', 'as', 'pa', 'ta', 'te', 'kn', 'ml', 'or', 'ne', 'ur']
+UploadLanguage = Literal['', 'en', 'hi', 'gu', 'mr', 'bn', 'as', 'pa', 'ta', 'te', 'kn', 'ml', 'or', 'ne', 'ur',
+                         'kok', 'mai', 'sa', 'sd', 'ks', 'doi', 'brx', 'mni', 'sat']  # v7.9: all 22 scheduled
 OCR_LANGUAGES = {
     'en': ('English', 'eng', 'Latin'), 'hi': ('Hindi', 'hin', 'Devanagari'),
     'gu': ('Gujarati', 'guj', 'Gujarati'), 'mr': ('Marathi', 'mar', 'Devanagari'),
@@ -34,6 +36,11 @@ OCR_LANGUAGES = {
     'ml': ('Malayalam', 'mal', 'Malayalam'), 'or': ('Odia', 'ori', 'Oriya'),
     'ne': ('Nepali', 'nep', 'Devanagari'), 'ur': ('Urdu', 'urd', 'Arabic'),
 }
+# v7.9: the other scheduled languages, from the registry. Tesseract has a language model for Sanskrit and Sindhi
+# and a script model for Devanagari and Arabic; Manipuri (Meetei Mayek) and Santali (Ol Chiki) have none, so
+# their scans use the vision model when one is configured, else manual transcription.
+OCR_LANGUAGES.update({code: (languages.name(code), languages.ocr_code(code), languages.get(code).scripts[0])
+                      for code in ('kok', 'mai', 'sa', 'sd', 'ks', 'doi', 'brx', 'mni', 'sat')})
 WORD = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 SCRIPTS = ('Devanagari', 'Gujarati', 'Bengali', 'Gurmukhi', 'Oriya', 'Tamil', 'Telugu',
            'Kannada', 'Malayalam', 'Sinhala', 'Arabic', 'Meetei_Mayek', 'Ol_Chiki', 'Latin')
@@ -47,8 +54,8 @@ INDIC_ABBREVIATION = regex.compile(r'(?:^|[\s(.])(?:તા|નં|પો|સ્�
 GUJARATI_SHORT = regex.compile(r'(?:^|[\s(.,\-])(?!(?:છે|છુ|છું|છો|હતો|હતી|હતા|હતુ|હતું|નથી|થયું|થયુ|ગયો|ગયા|ગઈ|ગઇ|કર્યું|આવ્યો)\.$)'
                                r'\p{Gujarati}{1,4}\.$')
 LIST_NUMBER = re.compile(r'(?:^|\n)\s*\(?\d{1,3}\.$')
-TERMINAL = re.compile(r'[.।॥!?][”’"\']*$')
-INDIC = regex.compile(r'[\p{Gujarati}\p{Devanagari}]')
+TERMINAL = re.compile(r'[.!?' + languages.SENTENCE_ENDS + r'][”’"\']*$')
+INDIC = languages.INDIC_LETTER  # v7.9: every Indic script (before: Gujarati and Devanagari only)
 SHORT_FRAGMENT = 60
 
 
@@ -201,7 +208,7 @@ def _ocr(path, language, *, pdf_page=None):
         text = _vision_ocr(path, language)
         if text:
             return text
-        if not tesseract or not language:
+        if not tesseract or not language or not OCR_LANGUAGES[language][1]:
             return ''
         result = subprocess.run([tesseract, str(path), 'stdout', '-l',
                                  OCR_LANGUAGES[language][1], '--psm', '6', 'tsv'],
@@ -371,7 +378,7 @@ def segment(blocks, *, scanned_pages=()):
             continue
         boundaries = []
         start = 0
-        for match in re.finditer(r'[।॥!?]+[\u201d\u2019\"\']*|\.(?=\s|$)|\n\s*\n', block):
+        for match in re.finditer(r'[!?' + languages.SENTENCE_ENDS + r']+[\u201d\u2019\"\']*|\.(?=\s|$)|\n\s*\n', block):
             end = match.end()
             if match.group() == '.' and any(rule.search(block[max(0, end - 12):end])
                                             for rule in (ABBREVIATION, INDIC_ABBREVIATION, GUJARATI_SHORT, LIST_NUMBER)):

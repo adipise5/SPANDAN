@@ -265,7 +265,8 @@ function statementDateControl() {
 
 function sourceLanguageControl() {
   return '<label class="field">Document language<select name="source_language"><option value="">Detect automatically</option>' +
-    ['en', 'hi', 'gu', 'mr', 'bn', 'as', 'pa', 'ta', 'te', 'kn', 'ml', 'or', 'ne', 'ur'].map(code =>
+    ['en', 'hi', 'gu', 'mr', 'bn', 'as', 'pa', 'ta', 'te', 'kn', 'ml', 'or', 'ne', 'ur',
+     'kok', 'mai', 'sa', 'sd', 'ks', 'doi', 'brx', 'mni', 'sat'].map(code =>
       '<option value="' + code + '">' + safe(languageNames.of(code)) + '</option>').join('') +
     '</select><small>For scans and photos, choose the language to help read the text.</small></label>';
 }
@@ -343,7 +344,10 @@ function passageView(doc, p, base) {
   const result = p.result;
   const attempt = result?.attempts?.at(-1);
   const meta = [p.page ? 'Page ' + p.page : '', result?.language && result.slot !== 'language' ?
-    (p.language_override ? 'Language confirmed: ' : 'Language detected: ') + languageNames.of(result.language.language) : ''].filter(Boolean);
+    (p.language_override ? 'Language confirmed: ' : 'Language detected: ') + languageNames.of(result.language.language) : '',
+    // v7.9: languages whose rule words are not native-speaker reviewed always come to the officer
+    result?.language?.coverage && result.language.coverage.status !== 'reviewed' ?
+    'Rule words for this language are ' + result.language.coverage.status + ', so an officer confirms every section' : ''].filter(Boolean);
   let section = '<section class="card" id="' + safe(p.id) + '"><div class="card-title"><h2>Section ' + safe(p.id) + ' ' + badge(p.status) + '</h2>' +
     (meta.length ? '<p>' + safe(meta.join(' · ')) + '</p>' : '') + reviewPager(doc, p) + '</div><div class="card-body">' +
     '<div class="comparison">' +

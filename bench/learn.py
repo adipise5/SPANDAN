@@ -148,14 +148,33 @@ def run_calibrate(args):
     from spandan import calibration
     labels = [json.loads(line) for line in Path(args.labels).read_text(encoding='utf-8').splitlines() if line.strip()]
     tuning_ids(sorted({r['doc'] for r in labels if r.get('doc')}), args.frozen)  # raises on frozen-test documents
-    result = calibration.fit(labels, args.step, args.alpha, args.delta, args.steps)
+    result = calibration.fit(labels, args.step, args.alpha, args.delta, args.steps, language=args.language)
     certified = result.get('threshold') is not None
     reason = (f"threshold {result['threshold']} certified: P(risk > {result.get('alpha_step')}) <= {args.delta}"
               if certified else result.get('reason') or 'no threshold could be certified at this alpha and delta')
     ledger = learning.Ledger(args.ledger)
     entry = ledger.append('step_threshold', result, {'labels': result['labels'], 'data': Path(args.labels).name},
                           'accept' if certified else 'reject', reason)
-    print(f"#{entry['seq']} {args.step}: {entry['decision']} ({reason})")
+    print(f"#{entry['seq']} {result['step']}: {entry['decision']} ({reason})")
+    return entry
+
+
+def run_review_language(args):
+    """v7.9: record that a native speaker reviewed one language's word pack (numbers, months, markers, police
+    terms; print it with `python -m spandan.languages show <code>`). The entry names the pack digest it covers, so a
+    later edit to the pack needs a new review. Apply it with `python -m spandan.learning apply --seq N`."""
+    from spandan import languages
+    lang = languages.get(args.language)
+    if not lang or not lang.has_words:
+        raise SystemExit(f'{args.language}: no word pack to review (registry only); write one first')
+    if not args.reviewer.strip():
+        raise SystemExit('--reviewer is required (the native speaker who checked every word)')
+    proposal = {'language': lang.code, 'digest': lang.digest(), 'reviewer': args.reviewer.strip(),
+                'notes': args.notes or ''}
+    entry = learning.Ledger(args.ledger).append(
+        'language_review', proposal, {'pack': {k: len(v) for k, v in lang.pack().items()}}, 'accept',
+        f'native-speaker review of the {lang.name} pack {proposal["digest"][:12]} by {proposal["reviewer"]}')
+    print(f"#{entry['seq']} {lang.name} pack {proposal['digest'][:12]}: review recorded")
     return entry
 
 
@@ -198,6 +217,12 @@ def main(argv=None):
     c.add_argument('--delta', type=float, default=0.05)
     c.add_argument('--steps', type=int, default=4)
     c.add_argument('--frozen')
+    c.add_argument('--language', help='v7.9: fit on this language only (stored as <step>:<language>)')
+    r = sub.add_parser('review-language')
+    r.add_argument('--language', required=True)
+    r.add_argument('--reviewer', required=True)
+    r.add_argument('--notes')
+    r.add_argument('--ledger', required=True)
     e = sub.add_parser('exemplars')
     e.add_argument('--set', required=True)
     e.add_argument('--before', required=True)
@@ -205,7 +230,7 @@ def main(argv=None):
     e.add_argument('--ledger', required=True)
     args = parser.parse_args(argv)
     return {'markers': run_markers, 'threshold': run_threshold, 'calibrate': run_calibrate,
-            'exemplars': run_exemplars}[args.command](args)
+            'exemplars': run_exemplars, 'review-language': run_review_language}[args.command](args)
 
 
 if __name__ == '__main__':

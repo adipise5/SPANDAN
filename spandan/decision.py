@@ -12,9 +12,13 @@ plus `pending` while a step is waiting for its second phase (translation waits f
 v7.1 added the record; v7.2 the translation repair loop (validation.REPAIR_ROUNDS). `p_ok` and `threshold` stay
 None (uncalibrated) until a calibration is applied (v7.5, spandan/calibration.py); without one `auto` means "every
 rule passed", exactly as before v7.
+
+v7.9 adds a language gate: a passage in a language whose word pack is not native-speaker reviewed
+(languages.coverage: 'draft' or 'registry'), or that an applied calibration was not fitted on, is never 'auto'.
+The L1 word checks for such a language are drafted or empty, so 'every rule passed' says little about it.
 """
 
-DECISION_VERSION = 'decision-v1'
+DECISION_VERSION = 'decision-v2'  # v7.9: language coverage gate
 
 DECISIONS = ('auto', 'repair', 'ask', 'pending')
 
@@ -56,16 +60,30 @@ def translation(record, table=None):
     v7.5: with an applied calibration for 'translation' (spandan/thresholds.json), p_ok and the certified threshold
     are filled in, and a passing result below the threshold gets decision 'ask' (validation then holds it)."""
     from . import calibration
+    from . import languages
     signals, failed = _translation_signals(record)
+    language = (record.get('language') or {}).get('language')
+    coverage = (record.get('language') or {}).get('coverage') or (languages.coverage(language) if language else None)
     verdict = record.get('verdict')
     rounds = (record.get('repair') or {}).get('rounds', 0)
     decision = _VERDICTS.get(verdict, 'ask')
     if verdict == 'pass' and failed:  # cannot happen today; fail closed if it ever does
         decision = 'ask'
-    p_ok, threshold = calibration.p_ok('translation', signals, rounds, table)
+    p_ok, threshold = calibration.p_ok('translation', signals, rounds, table, language)
+    reason = None
     if verdict == 'pass' and decision == 'auto':
         decision = decide(failed, p_ok, threshold)
+        if decision == 'ask':
+            reason = f'Calibrated confidence {p_ok} is below the certified threshold {threshold}.'
+    if verdict == 'pass' and decision == 'auto' and coverage and coverage['status'] != 'reviewed':
+        decision = 'ask'
+        reason = (f"The {languages.name(language)} rule words are {coverage['status']} (not reviewed by a native "
+                  'speaker), so every rule passing is not enough to release it without an officer.')
+    elif verdict == 'pass' and decision == 'auto' and calibration.covers('translation', language, table) is False:
+        decision = 'ask'
+        reason = f'The applied calibration was fitted without {languages.name(language)} labels.'
     return {'version': DECISION_VERSION, 'step': 'translation', 'decision': decision, 'verdict': verdict,
+            'language': language, 'coverage': (coverage or {}).get('status'), 'reason': reason,
             'slot': record.get('slot'), 'hard_failures': failed, 'p_ok': p_ok, 'threshold': threshold,
             'calibration': calibration.CALIBRATION_VERSION if p_ok is not None else 'none', 'repair_rounds': rounds,
             'signals': signals}
