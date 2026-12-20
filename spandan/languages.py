@@ -21,7 +21,8 @@ digest, and the language falls back to `draft`.
 Marker terms are regular-expression fragments. A leading '-' marks a suffix (no word boundary before it; Dravidian
 negation such as Tamil 'செய்யவில்லை' ends in '-வில்லை'); a trailing '-' marks a stem (no boundary after it).
 Terms that are also common words in the same language were left out where a wrong match would hide a negation;
-where a wrong match only causes an extra question (a number word that is also a noun) the term was kept.
+where a wrong match only causes an extra question (a number word that is also a noun) the term was kept. A term
+starting with 're:' is a raw regular expression (v8.1, for words that are only sometimes the marker).
 """
 import hashlib
 import json
@@ -56,11 +57,15 @@ class Language:
     markers: dict = field(default_factory=dict)   # category -> tuple of term fragments
     police_terms: str = ''
     romanised: frozenset = frozenset()            # function words typed in Latin letters (v7.4 detection)
+    first_person: tuple = ()                      # v8.1: I / me / my / we / our, as term fragments
+    roles: dict = field(default_factory=dict)     # v8.1: accused / complainant / witness -> term fragments
 
     def pack(self):
         return {'numbers': self.numbers, 'months': list(self.months),
                 'markers': {k: list(v) for k, v in sorted(self.markers.items())},
-                'police_terms': self.police_terms, 'romanised': sorted(self.romanised)}
+                'police_terms': self.police_terms, 'romanised': sorted(self.romanised),
+                **({'first_person': list(self.first_person)} if self.first_person else {}),
+                **({'roles': {k: list(v) for k, v in sorted(self.roles.items())}} if self.roles else {})}
 
     def digest(self):
         return hashlib.sha256(json.dumps(self.pack(), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -89,6 +94,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('सुमारे', 'जवळपास', 'अंदाजे', 'साधारण'),
                  'uncertainty': ('कदाचित', 'मला वाटते', 'शंका'),
                  'reported speech': ('सांगितले', 'म्हणाला', 'म्हणाली', 'म्हणाले', 'ऐकले', '-नुसार', 'प्रमाणे')},
+        first_person=('मी', 'मला', 'माझा', 'माझी', 'माझे', 'माझ्या', 'आम्ही', 'आमचा', 'आमची', 'आमचे', 'आमच्या'),
+        roles={'accused': ('आरोपी-',), 'complainant': ('फिर्यादी-',), 'witness': ('साक्षीदार-', 'साक्षी-')},
         police_terms='Marathi: फिर्यादी = complainant; आरोपी = accused; साक्षीदार = witness; कलम = section; '
                      'पोलीस ठाणे = police station; पंचनामा = panchnama (spot record).',
         romanised=frozenset({'aahe', 'ahe', 'hota', 'hoti', 'mhanala', 'sangitle', 'kaay', 'mala', 'tyala', 'aani',
@@ -103,6 +110,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('প্রায়', 'আনুমানিক', 'মোটামুটি', 'আশেপাশে'),
                  'uncertainty': ('হয়তো', 'সম্ভবত', 'মনে হয়', 'সন্দেহ'),
                  'reported speech': ('বলল', 'বলেছে', 'বলেছেন', 'জানাল', 'জানিয়েছে', 'শুনেছি', 'অনুযায়ী', 'মতে')},
+        first_person=('আমি', 'আমার', 'আমাকে', 'আমরা', 'আমাদের'),
+        roles={'accused': ('অভিযুক্ত-',), 'complainant': ('অভিযোগকারী-',), 'witness': ('সাক্ষী-',)},
         police_terms='Bengali: অভিযোগকারী = complainant; অভিযুক্ত = accused; সাক্ষী = witness; ধারা = section; '
                      'থানা = police station.',
         romanised=frozenset({'ami', 'amar', 'tumi', 'achhe', 'ache', 'chhilo', 'chilo', 'bollo', 'kintu', 'ebong',
@@ -116,6 +125,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('প্ৰায়', 'আনুমানিক'),
                  'uncertainty': ('হয়তো', 'সম্ভৱতঃ', 'বোধহয়'),
                  'reported speech': ('ক\'লে', 'কৈছিল', 'জনালে', 'শুনিছিলোঁ', 'অনুসৰি', 'মতে')},
+        first_person=('মই', 'মোৰ', 'মোক', 'আমি', 'আমাৰ'),
+        roles={'accused': ('অভিযুক্ত-',), 'complainant': ('অভিযোগকাৰী-',), 'witness': ('সাক্ষী-',)},
         police_terms='Assamese: অভিযোগকাৰী = complainant; অভিযুক্ত = accused; সাক্ষী = witness; ধাৰা = section; '
                      'থানা = police station.'),
     Language(
@@ -127,6 +138,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('ਲਗਭਗ', 'ਤਕਰੀਬਨ', 'ਕਰੀਬ'),
                  'uncertainty': ('ਸ਼ਾਇਦ', 'ਸ਼ੱਕ', 'ਮੈਨੂੰ ਲੱਗਦਾ'),
                  'reported speech': ('ਦੱਸਿਆ', 'ਕਿਹਾ', 'ਸੁਣਿਆ', 'ਅਨੁਸਾਰ', 'ਮੁਤਾਬਕ')},
+        first_person=('ਮੈਂ', 'ਮੈਨੂੰ', 'ਮੇਰਾ', 'ਮੇਰੀ', 'ਮੇਰੇ', 'ਅਸੀਂ', 'ਸਾਡਾ', 'ਸਾਡੀ', 'ਸਾਡੇ'),
+        roles={'accused': ('ਦੋਸ਼ੀ-',), 'complainant': ('ਸ਼ਿਕਾਇਤਕਰਤਾ-',), 'witness': ('ਗਵਾਹ-',)},
         police_terms='Punjabi: ਸ਼ਿਕਾਇਤਕਰਤਾ = complainant; ਦੋਸ਼ੀ = accused; ਗਵਾਹ = witness; ਧਾਰਾ = section; '
                      'ਥਾਣਾ = police station.',
         romanised=frozenset({'nahin', 'sanu', 'tuhanu', 'mainu', 'gaya', 'ohne', 'dassiya', 'kiha', 'naal', 'vich'})),
@@ -138,6 +151,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('تقریباً', 'تقریبا', 'لگ بھگ', 'قریب'),
                  'uncertainty': ('شاید', 'ممکن ہے', 'مجھے لگتا ہے', 'شک'),
                  'reported speech': ('بتایا', 'کہا', 'سنا', 'مطابق', 'بقول')},
+        first_person=('مجھے', 'میرا', 'میری', 'میرے', 'ہم', 'ہمارا', 'ہماری', 'ہمارے'),
+        roles={'accused': ('ملزم-',), 'complainant': ('مدعی-',), 'witness': ('گواہ-',)},
         police_terms='Urdu: مدعی = complainant; ملزم = accused; گواہ = witness; دفعہ = section; تھانہ = police station.'),
     Language(
         'ta', 'Tamil', ('Tamil',), {'Tamil': 'tam_Taml'}, 'tam',
@@ -149,6 +164,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'uncertainty': ('ஒருவேளை', 'சந்தேகம்', 'இருக்கலாம்'),
                  'reported speech': ('கூறினார்', 'கூறினான்', 'கூறினாள்', 'சொன்னார்', 'சொன்னான்', 'சொன்னாள்',
                                      'தெரிவித்தார்', 'கேள்விப்பட்டேன்', '-ின்படி')},
+        first_person=('நான்', 'என்', 'எனது', 'என்னை', 'எனக்கு', 'நாங்கள்', 'எங்கள்'),
+        roles={'accused': ('குற்றம் சாட்டப்பட்ட-',), 'complainant': ('புகார்தாரர்-',), 'witness': ('சாட்சி-',)},
         police_terms='Tamil: புகார்தாரர் = complainant; குற்றம் சாட்டப்பட்டவர் = accused; சாட்சி = witness; '
                      'பிரிவு = section; காவல் நிலையம் = police station.',
         romanised=frozenset({'naan', 'avan', 'aval', 'illai', 'illa', 'enna', 'sonnaan', 'sonnar', 'vandhaan',
@@ -163,6 +180,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'uncertainty': ('బహుశా', 'అనుమానం', 'అనిపిస్తుంది'),
                  'reported speech': ('చెప్పాడు', 'చెప్పింది', 'చెప్పారు', 'అన్నాడు', 'అన్నారు', 'విన్నాను',
                                      'ప్రకారం', 'తెలిపారు')},
+        first_person=('నేను', 'నా', 'నాకు', 'నన్ను', 'మేము', 'మా'),
+        roles={'accused': ('నిందితు-',), 'complainant': ('ఫిర్యాదుదారు-',), 'witness': ('సాక్షి-',)},
         police_terms='Telugu: ఫిర్యాదుదారు = complainant; నిందితుడు = accused; సాక్షి = witness; సెక్షన్ = section; '
                      'పోలీస్ స్టేషన్ = police station.',
         romanised=frozenset({'nenu', 'vaadu', 'aame', 'ledu', 'cheppadu', 'vachadu', 'emiti', 'naaku', 'kaadu'})),
@@ -176,6 +195,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('ಸುಮಾರು', 'ಅಂದಾಜು'),
                  'uncertainty': ('ಬಹುಶಃ', 'ಅನುಮಾನ', 'ಸಂಶಯ'),
                  'reported speech': ('ಹೇಳಿದರು', 'ಹೇಳಿದನು', 'ಹೇಳಿದಳು', 'ತಿಳಿಸಿದರು', 'ಪ್ರಕಾರ')},
+        first_person=('ನಾನು', 'ನನ್ನ', 'ನನಗೆ', 'ನಾವು', 'ನಮ್ಮ'),
+        roles={'accused': ('ಆರೋಪಿ-',), 'complainant': ('ದೂರುದಾರ-',), 'witness': ('ಸಾಕ್ಷಿ-',)},
         police_terms='Kannada: ದೂರುದಾರ = complainant; ಆರೋಪಿ = accused; ಸಾಕ್ಷಿ = witness; ಕಲಂ = section; '
                      'ಪೊಲೀಸ್ ಠಾಣೆ = police station.',
         romanised=frozenset({'naanu', 'avanu', 'avalu', 'illa', 'helidru', 'bandru', 'yenu', 'nanage'})),
@@ -188,6 +209,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('ഏകദേശം', 'ഉദ്ദേശം', '-ോളം'),
                  'uncertainty': ('ഒരുപക്ഷേ', 'സംശയം', 'തോന്നുന്നു'),
                  'reported speech': ('പറഞ്ഞു', 'അറിയിച്ചു', 'കേട്ടു', 'പ്രകാരം', 'അനുസരിച്ച്')},
+        first_person=('ഞാൻ', 'എന്റെ', 'എന്നെ', 'എനിക്ക്', 'ഞങ്ങൾ', 'ഞങ്ങളുടെ'),
+        roles={'accused': ('പ്രതി', 'പ്രതിയെ', 'പ്രതികൾ'), 'complainant': ('പരാതിക്കാര-',), 'witness': ('സാക്ഷി-',)},
         police_terms='Malayalam: പരാതിക്കാരൻ = complainant; പ്രതി = accused; സാക്ഷി = witness; വകുപ്പ് = section; '
                      'പോലീസ് സ്റ്റേഷൻ = police station.',
         romanised=frozenset({'njan', 'avan', 'aval', 'illa', 'paranju', 'vannu', 'enikku', 'entha'})),
@@ -199,6 +222,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('ପ୍ରାୟ', 'ଆନୁମାନିକ', 'ପାଖାପାଖି'),
                  'uncertainty': ('ବୋଧହୁଏ', 'ହୁଏତ', 'ସନ୍ଦେହ'),
                  'reported speech': ('କହିଲେ', 'କହିଲା', 'କହିଥିଲେ', 'ଜଣାଇଲେ', 'ଶୁଣିଲି', 'ଅନୁଯାୟୀ', 'ଅନୁସାରେ')},
+        first_person=('ମୁଁ', 'ମୋର', 'ମୋତେ', 'ମୋ', 'ଆମେ', 'ଆମର'),
+        roles={'accused': ('ଅଭିଯୁକ୍ତ-',), 'complainant': ('ଅଭିଯୋଗକାରୀ-',), 'witness': ('ସାକ୍ଷୀ-',)},
         police_terms='Odia: ଅଭିଯୋଗକାରୀ = complainant; ଅଭିଯୁକ୍ତ = accused; ସାକ୍ଷୀ = witness; ଧାରା = section; '
                      'ଥାନା = police station.'),
     Language(
@@ -210,6 +235,8 @@ LANGUAGES = {lang.code: lang for lang in (
                  'approximation': ('लगभग', 'करिब', 'झण्डै'),
                  'uncertainty': ('सायद', 'होला', 'शंका', 'मलाई लाग्छ'),
                  'reported speech': ('भने', 'भन्नुभयो', 'भन्यो', 'बताए', 'बतायो', 'सुनें', 'अनुसार')},
+        first_person=('म', 'मैले', 'मलाई', 'मेरो', 'मेरा', 'हामी', 'हाम्रो'),
+        roles={'accused': ('अभियुक्त-', 'आरोपी-'), 'complainant': ('उजुरीकर्ता-',), 'witness': ('साक्षी-',)},
         police_terms='Nepali: उजुरीकर्ता = complainant; अभियुक्त = accused; साक्षी = witness; दफा = section; '
                      'प्रहरी = police.'),
     # Registry only: translation and OCR codes, no word lists yet (a native speaker should write them).
@@ -298,6 +325,9 @@ def marker_pattern(terms, boundary):
     """One alternation for a tuple of term fragments, honouring the '-suffix' and 'stem-' conventions."""
     parts = []
     for term in sorted(terms, key=len, reverse=True):
+        if term.startswith('re:'):  # a raw expression, bounded on both sides (v8.1)
+            parts.append(f'(?<!{boundary})(?:{term[3:]})(?!{boundary})')
+            continue
         before = f'(?<!{boundary})' if not term.startswith('-') else ''
         after = f'(?!{boundary})' if not term.endswith('-') else ''
         core = unicodedata.normalize('NFC', term.strip('-')).casefold()

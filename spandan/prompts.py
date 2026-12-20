@@ -25,6 +25,7 @@ REGISTRY = (
     ('spandan.validation', 'TRANSLATION_PROMPT'),
     ('spandan.validation', 'REVIEW_PROMPT'),
     ('spandan.validation', 'FRAME_PROMPT'),
+    ('spandan.validation', 'ROLE_PROMPT'),
     ('spandan.claims', 'EXTRACT'),
     ('spandan.claims', 'VERIFY'),
     ('spandan.evidence', 'EXTRACT'),

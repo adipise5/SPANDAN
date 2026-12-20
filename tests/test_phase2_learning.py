@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from spandan import learning, rules
@@ -80,7 +81,9 @@ class AcceptanceTests(unittest.TestCase):
                 {'category': 'reported speech', 'lang': 'en', 'terms': ['saw']}], ensure_ascii=False), encoding='utf-8')
             args = type('A', (), {'pairs': str(learn.symbolic.DEFAULT_PAIRS), 'frozen': None, 'proposals': str(terms),
                                   'ledger': str(Path(folder) / 'l.jsonl'), 'seed': 13})
-            first, second = learn.run_markers(args)
+            # v8.1's speaker check already catches the case this term fixes; measure against the v7 rules.
+            with mock.patch.object(rules, 'role_checks', lambda *a, **k: []):
+                first, second = learn.run_markers(args)
             self.assertEqual(first['decision'], 'accept')
             self.assertLess(first['evaluation']['after']['escapes'], first['evaluation']['before']['escapes'])
             self.assertEqual(second['decision'], 'reject')

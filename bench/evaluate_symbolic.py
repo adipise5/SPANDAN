@@ -75,8 +75,12 @@ def rate_block(flags, docs):
             'ci95_doc_bootstrap': [round(x, 4) for x in boot]}
 
 
+INJECT = inject_all  # v8.4: --injectors heldout swaps in spandan_bench.inject_heldout
+
+
 def slice_cases(pairs, slice_name, seed=13):
     """(clean pairs, injected cases) for one slice, or for no slice when slice_name is None."""
+    inject_all = INJECT
     if slice_name is None:
         return pairs, list(inject_all(pairs, seed=seed))
     if slice_name in ENGLISH_SLICES:
@@ -96,7 +100,7 @@ def evaluate(pairs, ablated=(), seed=13, slice_name=None):
         'escape_by_type': {}, 'escape_by_language': {},
         'held_by_check_clean': dict(Counter(n for _, ch in clean for n, ok in ch if not ok and n not in ablated)),
     }
-    for error_type in INJECTORS:
+    for error_type in sorted({c['error_type'] for c in cases}, key=list(INJECTORS).index):
         rows = [(c, ch) for c, ch in injected if c['error_type'] == error_type]
         result['escape_by_type'][error_type] = rate_block([int(not held(ch, ablated)) for _, ch in rows],
                                                           [c['doc'] for c, _ in rows])
@@ -116,15 +120,21 @@ def main():
     parser.add_argument('--pairs', default=str(DEFAULT_PAIRS))
     parser.add_argument('--out', required=True)
     parser.add_argument('--ablate', action='append', default=[])
+    parser.add_argument('--injectors', choices=['dev', 'heldout'], default='dev',
+                        help='heldout: v8.4 speaker/entity variants written after the v8 rules were frozen')
     parser.add_argument('--seed', type=int, default=13)
     parser.add_argument('--repo', default=str(HERE.parent), help='checkout whose spandan package is measured')
     parser.add_argument('--slice', action='append', default=[], choices=[*SLICES, 'all'])
     args = parser.parse_args()
+    if args.injectors == 'heldout':
+        global INJECT
+        from spandan_bench import inject_heldout
+        INJECT = inject_heldout.inject_all
     pairs = [json.loads(line) for line in Path(args.pairs).read_text(encoding='utf-8').splitlines() if line.strip()]
     each = 'each' in args.ablate
     fixed = tuple(a for a in args.ablate if a != 'each')
     report = {'repo': Path(args.repo).name, 'rules_version': RULES_VERSION, 'validator_version': VALIDATOR_VERSION, 'seed': args.seed,
-              'pairs': len(pairs), 'documents': len({p['doc'] for p in pairs}),
+              'injectors': args.injectors, 'pairs': len(pairs), 'documents': len({p['doc'] for p in pairs}),
               'languages': dict(Counter(p['lang'] for p in pairs)), 'ablated': list(fixed),
               'note': 'Model-free: L0 and L1 only. Model gates (L2, L3) are measured by bench/evaluate_gates.py.',
               'tidy_repairs_on_clean': sum(_tidy(p['english']) != p['english'] for p in pairs),

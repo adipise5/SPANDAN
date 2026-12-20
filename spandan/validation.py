@@ -1,5 +1,6 @@
 import collections
 import json
+import os
 import time
 import unicodedata
 
@@ -12,9 +13,10 @@ from . import normalise
 from .brief import registration_numbers
 
 from .intake import MAX_PASSAGE, script_spans
-from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, NLIInputTooLong, Review, Translation,
-                     models_available, single_model)
-from .rules import LEARNED, RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, value_anchors
+from .models import (PROMPT_VERSION, Frames, Language, ModelError, ModelOutputLimit, NLIInputTooLong, Review,
+                     RoleAnswers, Translation, models_available, single_model)
+from .rules import (LEARNED, RULES_VERSION, TOKEN, WORDS, check_anchors, digest, digit_numbers, first_person,
+                    party_roles, value_anchors)
 
 # v3.1: placeholder integrity and role binding, identifier preservation, roles not invented, and no copying from a
 # neighbouring passage were added to the rule layer (L1). Records written by v2 stay readable and are not re-judged.
@@ -154,6 +156,18 @@ FRAME_PROMPT = (
 )
 
 
+# v8.3: one narrow question to the checker, asked of the SOURCE only, for acts between two people. The answer must
+# quote the source; the quotes are compared with the English actor and target on anchors that rules can read (first
+# person, party role), so a free-text judgement never decides. Comparing whole statements extracted from both sides
+# failed on correct translations in the real-document test; this compares two short quotes per act.
+ROLE_PROMPT = (
+    'Read only the source passage. For each listed act, find who performed it and who or what it was done to, as '
+    'the source says. Copy actor_quote and target_quote exactly from the source, as short as possible (the words '
+    'naming the person, including a pronoun or a suffix-bearing word). Use null when the source does not say. Never '
+    'translate, guess or use any other text. Return one answer per listed act, in order, with the act as given.'
+)
+
+
 def _compact(text):
     return regex.sub(r'\s+', ' ', text.strip())
 
@@ -192,7 +206,7 @@ def _layer(record, layer, *checks):
 REPAIR_ROUNDS = 2
 NOT_REPAIRABLE_SLOTS = {'language', 'length', 'service', 'transcription'}
 REPAIRABLE_REVIEW_CHECKS = {'Independent review', 'Self-review (one model)', 'Cross-translation consistency',
-                            'Placeholders restored', 'Source-English NLI'}
+                            'Placeholders restored', 'Source-English NLI', 'Role question'}
 
 
 def typed_defects(checks):
@@ -430,6 +444,29 @@ def _transliterated(text):
     marked = sum(bool(regex.search(r'[āīūṛṇṅñśṣḍṭḥṁēō]', word, regex.I)) for word in words)
     function = len(ROMANIZED.findall(text))
     return marked / len(words) > 0.15 or function / len(words) > 0.2
+
+
+PERSON_WORDS = regex.compile(r'\b(?:he|she|him|her|they|them|someone|man|men|woman|women|person|persons|people|boy|'
+                             r'girl|son|daughter|wife|husband|neighbou?r|brother|sister|father|mother|friend|youth|'
+                             r'officer|constable|driver|owner|victim|thief|thieves)\b', regex.I)
+
+
+def _person_like(text):
+    from .entities import english_names
+    return bool(first_person(text, 'en') or party_roles(text, english=True) or PERSON_WORDS.search(text)
+                or english_names('x ' + text))
+
+
+def _role_conflict(quote, english, code):
+    """Why a source quote and an English actor/target name different people, or None when they agree or the
+    anchors cannot tell (a pronoun on either side decides nothing)."""
+    src_first, eng_first = first_person(quote, code) > 0, first_person(english, 'en') > 0
+    src_roles, eng_roles = party_roles(quote, code), party_roles(english, english=True)
+    if src_roles and eng_roles and not src_roles & eng_roles:
+        return f'{"/".join(sorted(src_roles))} versus {"/".join(sorted(eng_roles))}'
+    if src_first != eng_first and ((src_first and eng_roles) or (eng_first and src_roles)):
+        return 'first person versus ' + '/'.join(sorted(src_roles or eng_roles))
+    return None
 
 
 def _police_terms(code):
@@ -908,6 +945,9 @@ class Validator:
         held = self._source_english_check(item, source, english)
         if held:
             return held
+        held = self._role_question(chat, item, source, english_frames, code)
+        if held:
+            return held
         if single:
             return 'pass', 'statement', 'Every required layer passed.'
         # Second opinion that does not rest on one yes/no judgement: model B writes its own English and the NLI model
@@ -931,6 +971,38 @@ class Validator:
                                             '"' + english[:200] + '" with "' + alternative.english[:200] + '" and '
                                             'record what the person actually said.')
         return 'pass', 'statement', 'Every required layer passed.'
+
+    @staticmethod
+    def _role_question(chat, item, source, english_frames, code):
+        """v8.3: for acts between two people, model B names actor and target from the source (exact quotes); a
+        quote whose first person or party role contradicts the English holds the passage. Returns a hold or None."""
+        if os.environ.get('SPANDAN_ROLE_QUESTION', '1') == '0':
+            return None
+        statements = [s for s in english_frames.statements
+                      if s.actor and s.object and _person_like(s.actor) and _person_like(s.object)][:5]
+        if not statements:
+            return None
+        result = chat(None, 'Role question', ROLE_PROMPT,
+                      {'source': source, 'acts': [s.act for s in statements]}, RoleAnswers, 400)
+        plain = _compact(unicodedata.normalize('NFC', source)).casefold()
+        conflicts, compared = [], 0
+        for statement, answer in zip(statements, result.answers):
+            for side, english_side, quote in (('actor', statement.actor, answer.actor_quote),
+                                              ('target', statement.object, answer.target_quote)):
+                if not quote or _compact(unicodedata.normalize('NFC', quote)).casefold() not in plain:
+                    continue  # not a quote from the source: not used, either way
+                compared += 1
+                why = _role_conflict(quote, english_side, code)
+                if why:
+                    conflicts.append(f'{statement.act}: the source names "{quote}" as the {side}, '
+                                     f'the English "{english_side}" ({why})')
+        ok = not conflicts
+        detail = (f'The {compared} actor/target quote(s) from the source agree with the English.' if ok
+                  else 'The source and the English disagree on who did what: ' + '; '.join(conflicts[:3]) + '.')
+        if _layer(item, 'L2', _check('Role question', ok, detail, 'actor', acts=len(statements), compared=compared,
+                                     answers=[a.model_dump() for a in result.answers])):
+            return None
+        return 'clarify', 'actor', 'Role question: ' + detail
 
     def _source_english_check(self, item, source, english):
         """v7.7: with the optional cross-lingual NLI model installed, the original passage must not contradict the

@@ -62,6 +62,8 @@ class FixedModels:
             return schema(language='en', confidence=0.99)
         if role in self.translations:
             return schema(id=data['id'], english=self.translations[role])
+        if role == 'Role question':  # v8.3: no actor/target quotes, so nothing to compare
+            return schema.model_validate({'answers': []})
         if role == 'Independent review':
             issues = [{'slot': self.review[0], 'detail': self.review[1]}] if self.review else []
             return schema.model_validate({'faithful': not issues, 'issues': issues})

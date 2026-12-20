@@ -1,12 +1,13 @@
 {
- "prompt_version": "typed-prompts-v4",
- "digest": "d700386edf645e540d42cdd1ee191485ca670d368d85374c025519ccb9905c85",
+ "prompt_version": "typed-prompts-v5",
+ "digest": "2a74e05a33b4c727b800de2fc6600416024ffc6a3fe8514d7efa01dc60660b8e",
  "prompts": {
   "spandan.models.SYSTEM_SUFFIX": "a245b10c00323feb2639a86de6787a45db3e1e5e88dae2a12a656fef4c3f4ce7",
   "spandan.validation.LANGUAGE_PROMPT": "3fb6a09f3d45bfb02cb035fbd50cfe647960e8fa57c94ab1455be1a162e59d9d",
   "spandan.validation.TRANSLATION_PROMPT": "d2c5351f988cf6704379dc6f0534f09d8c8a2f8e2678b6b3b652c8b352951f5b",
   "spandan.validation.REVIEW_PROMPT": "80c63738b7dbe0446bdb577beb9de7403622b099ac0fc4cc9a42f58d1d524bb9",
   "spandan.validation.FRAME_PROMPT": "82d55376e7b9136b576837c824536470b5be5ca5d75eeeeb77cccb49e6b3e3dd",
+  "spandan.validation.ROLE_PROMPT": "ad49163e6234afe07841354f8fbe0d0eaa48bc2ac6d0ae2895d627187d5f0fee",
   "spandan.claims.EXTRACT": "da22b9a3084e3e88838cfa935a14c00a103e21f00235f83df58c3877c19e08fa",
   "spandan.claims.VERIFY": "fe7f4a96fa2bd58e83ace961ddef974379652de163f34ce04228b08a0b182448",
   "spandan.evidence.EXTRACT": "ab8afcebef11b2e3d30447dbb38d5ebe16e9daa54eb80e2b732865971696ff7c",

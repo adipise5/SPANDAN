@@ -8,7 +8,7 @@ import regex
 
 from . import languages as _languages
 
-RULES_VERSION = 'typed-anchors-v3.2'  # v7.9: per-language word packs (languages.py) for the other Indic languages
+RULES_VERSION = 'typed-anchors-v4'  # v8.1 speaker and party roles; v8.2 names and objects; v7.9 language packs
 TOKEN = re.compile(r'⟦(?:ID|EMAIL|PHONE|VEHICLE|ACCOUNT|DOB|TERM)\d+⟧')
 GLOSSARY = {'चोरी': 'theft', 'धमकी': 'threat', 'पंचनामा': 'panchnama',
             'ચોરી': 'theft', 'ધમકી': 'threat', 'પંચનામું': 'panchnama'}
@@ -456,7 +456,96 @@ def failed_wording(source, english):
     return failed['detail'] if failed else None
 
 
+# v8.1: who is speaking and which party is which. The speaker errors that the meaning markers could not see ("I saw"
+# -> "He saw", "my phone" -> "his phone", "the accused hit" -> "the complainant hit") were 16 of 20 missed on the
+# fictional dev set in v6 and v7. Two narrow anchors, never a whole-statement comparison (that failed on correct
+# translations in the real-document test):
+#   first person: the English must keep at least as many I/me/my/we/our as the source has (Gujarati and Hindi drop
+#     the subject, so the English may have more, never fewer);
+#   party roles: a party named in the source (accused, complainant, witness) must be named in the English, and the
+#     English may not name a complainant or witness the source does not (an invented accused is the separate
+#     'Roles not invented' check).
+FIRST_PERSON = {
+    # મારી is also the verb "kill/beat" (મારી નાખવાની = to kill): counted only when no such verb follows.
+    'gu': ('હું', 'મેં', 'મને', 'મારા', 'મારો', r're:મારી(?!\s*(?:નાખ|નાંખ|નાખવ|નાંખવ|દીધ|દેવ))', 'મારું', 'મારુ', 'અમે', 'અમને', 'અમારા', 'અમારો', 'અમારી',
+           'અમારું', 'મારાથી', 'મારામાં', 'મારાં'),
+    'hi': ('मैं', 'मैंने', 'मुझे', 'मुझसे', 'मेरा', 'मेरी', 'मेरे', 'हम', 'हमने', 'हमें', 'हमारा', 'हमारी', 'हमारे'),
+    'en': ('i', 'me', 'my', 'mine', 'myself', 'we', 'us', 'our', 'ours', "i'm", "i've", "i'd"),
+}
+ROLE_WORDS = {
+    'gu': {'accused': ('આરોપી-',), 'complainant': ('ફરિયાદી-', 'ફરીયાદી-'), 'witness': ('સાહેદ-', 'સાક્ષી-')},
+    'hi': {'accused': ('आरोपी-', 'अभियुक्त-', 'मुलजिम-'), 'complainant': ('शिकायतकर्ता-', 'फरियादी-', 'परिवादी-'),
+           'witness': ('गवाह-', 'साक्षी-')},
+}
+ENGLISH_ROLES = {
+    'accused': regex.compile(r"(?<!\b(?:he|she|they|i|we|you|who|was|were|is|are|has|have|had|been|being|falsely|"
+                             r"wrongly)\s+)\baccused\b", regex.I),
+    'complainant': regex.compile(r'\b(?:complainants?|informants?)\b', regex.I),
+    'witness': regex.compile(r'\bwitness(?:es)?\b(?!ed)', regex.I),
+}
+
+
+def _role_patterns(language):
+    lang = _languages.get(language) if language not in (None, *_languages.LEGACY) else None
+    if lang and lang.first_person:
+        first, roles = lang.first_person + FIRST_PERSON['en'], lang.roles
+    else:
+        first = FIRST_PERSON['gu'] + FIRST_PERSON['hi'] + FIRST_PERSON['en']
+        roles = {r: ROLE_WORDS['gu'][r] + ROLE_WORDS['hi'][r] for r in ROLE_WORDS['gu']}
+    return (regex.compile(_languages.marker_pattern(first, BOUNDARY), regex.I),
+            {role: regex.compile(_languages.marker_pattern(terms, BOUNDARY), regex.I) for role, terms in roles.items()})
+
+
+def first_person(text, language=None):
+    text = unicodedata.normalize('NFC', TOKEN.sub(' ', text)).casefold().replace('’', "'")
+    return len(_role_patterns(language)[0].findall(text))
+
+
+# Looser source spellings, used only to excuse a role the English names (romanised 'fariyaadi', code-mixed
+# 'complaintીને'); never to demand one, since 'complaint' is also the document itself.
+LOOSE_ROLES = {role: regex.compile(_languages.marker_pattern(terms, BOUNDARY), regex.I) for role, terms in {
+    'accused': ('aarop-', 'arop-', 'accus-', 'mulzim-', 'muljim-'),
+    'complainant': ('fariya-', 'fariyaa-', 'phariya-', 'complain-', 'shikayat-', 'informant-'),
+    'witness': ('saahed-', 'sahed-', 'gavah-', 'gawah-', 'gawaah-', 'sakshi-', 'saakshi-', 'witness-'),
+}.items()}
+
+
+def party_roles(text, language=None, english=False, loose=False):
+    text = unicodedata.normalize('NFC', TOKEN.sub(' ', text))
+    patterns = ENGLISH_ROLES if english else _role_patterns(language)[1]
+    found = {role for role, pattern in patterns.items() if pattern.search(text)}
+    if not english:  # an English word in the source (code-mixed text) counts too
+        found |= {role for role, pattern in ENGLISH_ROLES.items() if pattern.search(text)}
+    if loose:
+        found |= {role for role, pattern in LOOSE_ROLES.items() if pattern.search(text)}
+    return found
+
+
+def role_checks(source, candidate, language=None):
+    """L1 (v8.1): first person kept, and the parties named in the source keep their roles in the English."""
+    in_source, in_english = first_person(source, language), first_person(candidate, 'en')
+    source_roles, english_roles = party_roles(source, language), party_roles(candidate, english=True)
+    lost_roles = sorted(source_roles - english_roles)
+    added_roles = sorted((english_roles - party_roles(source, language, loose=True)) - {'accused'})
+    return [
+        {'name': 'Speaker kept', 'ok': in_english >= in_source,
+         'detail': 'The English keeps every first-person reference (I, me, my, we) of the source.'
+                   if in_english >= in_source else
+                   f'The source speaks in the first person {in_source} time(s) but the English only {in_english}: '
+                   'the statement may now be attributed to someone else.',
+         'source_first_person': in_source, 'english_first_person': in_english, 'slot': 'speaker'},
+        {'name': 'Party roles kept', 'ok': not lost_roles and not added_roles,
+         'detail': 'Every party named in the source (accused, complainant, witness) keeps its role in the English.'
+                   if not lost_roles and not added_roles else
+                   'The English ' + '; '.join(
+                       ([f'drops the {", ".join(lost_roles)} named in the source'] if lost_roles else []) +
+                       ([f'names a {", ".join(added_roles)} the source does not'] if added_roles else [])) + '.',
+         'source_roles': sorted(source_roles), 'english_roles': sorted(english_roles), 'slot': 'actor'},
+    ]
+
+
 def check_anchors(source, candidate, language=None):
+    from . import entities as _entities  # v8.2 (imported here: entities imports languages only, rules is imported early)
     """L1: no number written in digits may be dropped or changed, amounts keep their order, and meaning markers
     survive. A time or a police word that the English changes is held here too."""
     expected, observed = digit_numbers(source), digit_numbers(candidate)
@@ -479,5 +568,8 @@ def check_anchors(source, candidate, language=None):
          'detail': 'Negation, approximation, uncertainty and reported-speech markers survive translation.',
          'expected': expected_markers, 'observed': actual_markers, 'slot': marker_slot},
         *number_checks(source, candidate, language),
+        *role_checks(source, candidate, language),
+        *_entities.name_checks(source, candidate, language),
+        *_entities.object_checks(source, candidate, language),
         *_wording_checks(source, candidate),
     ]
